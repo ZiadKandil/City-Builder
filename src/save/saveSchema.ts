@@ -1,6 +1,6 @@
 import type { WorldState } from "../sim/worldState";
 
-export const CURRENT_SAVE_VERSION = 1;
+export const CURRENT_SAVE_VERSION = 2;
 
 export type SlotId = "auto" | "previous-auto" | "slot-1" | "slot-2" | "slot-3" | "slot-4" | "slot-5";
 

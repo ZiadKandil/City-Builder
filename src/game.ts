@@ -13,6 +13,10 @@ import { Dock } from "./ui/dock";
 import { MenuScreen } from "./ui/menuScreen";
 import { RenameCard } from "./ui/renameCard";
 import { Toaster } from "./ui/toaster";
+import { CityReport } from "./ui/cityReport";
+import { metricById, weakestMetric } from "./sim/cityMetrics";
+import { createElement, onPress } from "./ui/dom";
+import { icon } from "./ui/icons";
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
@@ -32,6 +36,8 @@ export class Game {
   private readonly menu: MenuScreen;
   private readonly renameCard: RenameCard;
   private readonly toaster: Toaster;
+  private readonly cityReport: CityReport;
+  private readonly reportButton: HTMLButtonElement;
   private readonly gestures: MapGestures;
   private lastFrameTime = performance.now();
   private lastHudRefresh = 0;
@@ -60,8 +66,14 @@ export class Game {
       onToolChosen: (tool) => this.chooseTool(tool),
       onUndo: () => this.toaster.show("Nothing to undo."),
       onRotate: () => this.view.cameraRig.rotateQuarterTurn(1),
-      onCategoryOpened: () => undefined,
+      onCategoryOpened: () => this.closeReport(),
     });
+    this.reportButton = createElement("button", "report-button", icon("report"));
+    this.reportButton.setAttribute("aria-label", "City report");
+    this.reportButton.dataset.testid = "report-button";
+    onPress(this.reportButton, () => this.toggleReport());
+    overlay.appendChild(this.reportButton);
+    this.cityReport = new CityReport(overlay, () => this.closeReport());
     this.renameCard = new RenameCard(overlay);
     this.toaster = new Toaster(overlay);
     this.menu = new MenuScreen(root, {
@@ -119,7 +131,10 @@ export class Game {
   private refreshHud(): void {
     const world = this.simulation.world;
     const date = this.simulation.currentDate();
+    this.simulation.refreshHappiness();
+    const metrics = this.simulation.metrics();
     const rankings = this.simulation.rankings();
+    const weakest = weakestMetric(metrics);
     this.hud.update({
       cityName: world.cityName,
       dateLabel: formatShortDate(date),
@@ -131,7 +146,36 @@ export class Game {
       safetyRank: rankings.playerSafetyRank,
       totalCities: rankings.totalCities,
       statistics: world.statistics,
+      weakestAspect: weakest ? { name: weakest.name, score: weakest.score! } : null,
+      safetyScore: metricById(metrics, "safety").score,
+      healthScore: metricById(metrics, "health").score,
     });
+    this.cityReport.update({
+      metrics,
+      happinessPercent: world.statistics.happinessPercent,
+      overallRank: rankings.playerOverallRank,
+      liveabilityRank: rankings.playerLiveabilityRank,
+      safetyRank: rankings.playerSafetyRank,
+      totalCities: rankings.totalCities,
+    });
+  }
+
+  private toggleReport(): void {
+    if (this.cityReport.isOpen) {
+      this.closeReport();
+      return;
+    }
+    this.dock.closeTray();
+    this.cityReport.open({ metrics: [], happinessPercent: null, overallRank: 0, liveabilityRank: 0, safetyRank: 0, totalCities: 0 });
+    this.reportButton.classList.add("active");
+    document.body.classList.add("report-open");
+    this.refreshHud();
+  }
+
+  private closeReport(): void {
+    this.cityReport.close();
+    this.reportButton.classList.remove("active");
+    document.body.classList.remove("report-open");
   }
 
   private setPlaying(playing: boolean): void {
@@ -148,6 +192,7 @@ export class Game {
     this.view.resetWorld(world.seed);
     this.view.cameraRig.restore(world.camera);
     this.dock.closeTray();
+    this.closeReport();
     this.renameCard.close();
     this.menu.close();
     this.setPlaying(true);

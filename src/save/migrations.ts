@@ -1,8 +1,24 @@
 import { CURRENT_SAVE_VERSION, type SaveFile } from "./saveSchema";
+import { createEmptyServiceCoverage } from "../sim/worldState";
 
 export type SaveMigration = (olderSave: Record<string, unknown>) => Record<string, unknown>;
 
-export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {};
+function addCityAspectStatistics(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { statistics: Record<string, unknown> };
+  world.statistics = {
+    services: createEmptyServiceCoverage(),
+    entertainmentVarietyCount: 0,
+    trafficCongestionPercent: 0,
+    pollutionPercent: 0,
+    povertyPercent: 0,
+    ...world.statistics,
+  };
+  return save;
+}
+
+export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
+  1: addCityAspectStatistics,
+};
 
 export class SaveTooNewError extends Error {
   constructor(public readonly foundVersion: number) {

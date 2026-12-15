@@ -1,5 +1,6 @@
 import { dateFromElapsedMinutes, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, type CalendarDate } from "./calendar";
 import { buildRankingTable, type RankingTable } from "./rankings";
+import { computeCityMetrics, overallHappiness, type CityMetric } from "./cityMetrics";
 import type { GameSpeed, WorldState } from "./worldState";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
@@ -9,7 +10,7 @@ export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type
 
 export class Simulation {
   private accumulatedSeconds = 0;
-  private rankingCache: { month: number; population: number; happiness: number | null; name: string; table: RankingTable } | null = null;
+  private rankingCache: { month: number; statisticsKey: string; name: string; table: RankingTable } | null = null;
   private listeners: Array<(event: SimulationEvent) => void> = [];
 
   constructor(public world: WorldState) {}
@@ -46,6 +47,14 @@ export class Simulation {
     if (after.absoluteMonth !== before.absoluteMonth) this.emit({ type: "new-month", date: after });
   }
 
+  metrics(): CityMetric[] {
+    return computeCityMetrics(this.world.statistics);
+  }
+
+  refreshHappiness(): void {
+    this.world.statistics.happinessPercent = overallHappiness(this.metrics());
+  }
+
   currentDate(): CalendarDate {
     return dateFromElapsedMinutes(this.world.elapsedGameMinutes);
   }
@@ -54,11 +63,12 @@ export class Simulation {
     const month = this.currentDate().absoluteMonth;
     const statistics = this.world.statistics;
     const cache = this.rankingCache;
-    if (cache && cache.month === month && cache.population === statistics.population && cache.happiness === statistics.happinessPercent && cache.name === this.world.cityName) {
+    const statisticsKey = JSON.stringify(statistics);
+    if (cache && cache.month === month && cache.statisticsKey === statisticsKey && cache.name === this.world.cityName) {
       return cache.table;
     }
     const table = buildRankingTable(this.world.cityName, statistics, month);
-    this.rankingCache = { month, population: statistics.population, happiness: statistics.happinessPercent, name: this.world.cityName, table };
+    this.rankingCache = { month, statisticsKey, name: this.world.cityName, table };
     return table;
   }
 

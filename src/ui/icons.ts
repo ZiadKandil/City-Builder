@@ -30,6 +30,8 @@ export const ICONS = {
   folder: svg('<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.3l2 2.3H19a1.5 1.5 0 0 1 1.5 1.5v9.7A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5z"/>'),
   home: svg('<path d="M4 11 12 4.5 20 11M6 9.5v10h12v-10"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  report: svg('<path d="M4.5 20.5h15"/><path d="M7 17v-5M12 17V7M17 17v-8"/>'),
+  shield: svg('<path d="M12 3.5 5 6.3v5.2c0 4.3 2.9 7.6 7 9 4.1-1.4 7-4.7 7-9V6.3z"/>'),
   edit: svg('<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="M13 7l4 4"/>'),
 } as const;
 

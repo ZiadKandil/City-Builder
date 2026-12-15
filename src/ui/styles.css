@@ -180,13 +180,11 @@ body.in-game .ui-layer > * {
 }
 
 .hud-row-stats .chip {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   justify-content: center;
-  padding: 0 4px;
-}
-
-.hud-row-stats .chip-money {
-  flex: 1.25 1 0;
+  padding: 0 6px;
+  gap: 3px;
+  font-size: 11.5px;
 }
 
 .chip-value {
@@ -606,4 +604,171 @@ body.tray-open .rotate-button {
   font-size: 12.5px;
   color: rgba(243, 246, 249, 0.78);
   line-height: 1.3;
+}
+
+.report-button {
+  position: absolute;
+  left: calc(var(--safe-left) + 10px);
+  bottom: calc(var(--dock-height) + var(--safe-bottom) + 10px);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: bottom 0.2s;
+}
+
+.report-button .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.report-button.active {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+body.tray-open .report-button {
+  bottom: calc(var(--dock-height) + var(--safe-bottom) + 142px);
+}
+
+.city-report {
+  position: absolute;
+  left: calc(var(--safe-left) + 8px);
+  right: calc(var(--safe-right) + 8px);
+  bottom: calc(var(--dock-height) + var(--safe-bottom) + 60px);
+  max-height: 56vh;
+  background: var(--panel-solid);
+  border-radius: 14px;
+  padding: 9px 8px 8px 12px;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.city-report.visible {
+  display: flex;
+}
+
+body.report-open .rotate-button {
+  display: none;
+}
+
+.report-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.report-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.report-header strong {
+  font-size: 14px;
+}
+
+.report-header span {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.report-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.metric-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 5px 6px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.metric-row.expanded {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.metric-line {
+  display: grid;
+  grid-template-columns: 86px 1fr 34px 36px;
+  align-items: center;
+  gap: 7px;
+}
+
+.metric-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.metric-bar {
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.metric-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--grade-colour, #6b7785);
+}
+
+.metric-value {
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-grade {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--grade-colour, var(--text-dim));
+  white-space: nowrap;
+}
+
+.grade-good {
+  --grade-colour: #4cc38a;
+}
+
+.grade-fair {
+  --grade-colour: #e3c14d;
+}
+
+.grade-poor {
+  --grade-colour: #ee8a3c;
+}
+
+.grade-bad {
+  --grade-colour: #e2594f;
+}
+
+.metric-details {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 0 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+.metric-details span:first-child {
+  color: var(--text);
 }

@@ -14,6 +14,9 @@ export interface HudSnapshot {
   safetyRank: number;
   totalCities: number;
   statistics: CityStatistics;
+  weakestAspect: { name: string; score: number } | null;
+  safetyScore: number | null;
+  healthScore: number | null;
 }
 
 export interface HudHandlers {
@@ -197,7 +200,13 @@ export class Hud {
       case "happiness":
         return {
           title: statistics.happinessPercent === null ? "Happiness" : `Happiness ${Math.round(statistics.happinessPercent)}%`,
-          lines: statistics.happinessPercent === null ? ["Nobody lives here yet."] : ["Depends on homes, jobs, services, fun and traffic."],
+          lines:
+            statistics.happinessPercent === null
+              ? ["Nobody lives here yet.", "Open the City Report (chart button) to see every aspect."]
+              : [
+                  `Safety ${snapshot.safetyScore ?? "–"}% · Health ${snapshot.healthScore ?? "–"}%`,
+                  snapshot.weakestAspect ? `Weakest: ${snapshot.weakestAspect.name} ${snapshot.weakestAspect.score}%. See the City Report.` : "See the City Report for every aspect.",
+                ],
         };
     }
   }

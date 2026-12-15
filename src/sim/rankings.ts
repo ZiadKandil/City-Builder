@@ -1,5 +1,6 @@
 import { hashToUnit, valueNoise } from "./random";
 import type { CityStatistics } from "./worldState";
+import { computeCityMetrics, metricById, overallHappiness } from "./cityMetrics";
 
 export interface CityScores {
   liveability: number;
@@ -50,11 +51,10 @@ function combineScores(liveability: number, safety: number): number {
 }
 
 export function computePlayerScores(statistics: CityStatistics): CityScores {
-  if (statistics.population <= 0 || statistics.happinessPercent === null) {
-    return { liveability: 0, safety: 0, overall: 0 };
-  }
-  const liveability = clampScore(statistics.happinessPercent);
-  const safety = clampScore(statistics.happinessPercent * 0.8);
+  if (statistics.population <= 0) return { liveability: 0, safety: 0, overall: 0 };
+  const metrics = computeCityMetrics(statistics);
+  const liveability = clampScore(overallHappiness(metrics) ?? 0);
+  const safety = clampScore(metricById(metrics, "safety").score ?? 0);
   return { liveability, safety, overall: combineScores(liveability, safety) };
 }
 

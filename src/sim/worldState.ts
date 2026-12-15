@@ -7,6 +7,15 @@ export interface CameraState {
   rotationQuarterTurns: number;
 }
 
+export type ServiceKind = "police" | "fire" | "health" | "education" | "parks" | "civic" | "entertainment";
+
+export const SERVICE_KINDS: ServiceKind[] = ["police", "fire", "health", "education", "parks", "civic", "entertainment"];
+
+export interface ServiceCoverage {
+  coveredHomesPercent: number;
+  capacityPercent: number;
+}
+
 export interface CityStatistics {
   population: number;
   housingCapacity: number;
@@ -18,6 +27,11 @@ export interface CityStatistics {
   monthlyBalanceUsd: number;
   monthlyIncomeUsd: number;
   monthlyUpkeepUsd: number;
+  services: Record<ServiceKind, ServiceCoverage>;
+  entertainmentVarietyCount: number;
+  trafficCongestionPercent: number;
+  pollutionPercent: number;
+  povertyPercent: number;
 }
 
 export interface WorldState {
@@ -43,7 +57,18 @@ export function createEmptyStatistics(): CityStatistics {
     monthlyBalanceUsd: 0,
     monthlyIncomeUsd: 0,
     monthlyUpkeepUsd: 0,
+    services: createEmptyServiceCoverage(),
+    entertainmentVarietyCount: 0,
+    trafficCongestionPercent: 0,
+    pollutionPercent: 0,
+    povertyPercent: 0,
   };
+}
+
+export function createEmptyServiceCoverage(): Record<ServiceKind, ServiceCoverage> {
+  const services = {} as Record<ServiceKind, ServiceCoverage>;
+  for (const kind of SERVICE_KINDS) services[kind] = { coveredHomesPercent: 0, capacityPercent: 0 };
+  return services;
 }
 
 export function createNewWorld(seed: number, cityName: string, cityId: string, nowIso: string): WorldState {

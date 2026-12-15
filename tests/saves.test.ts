@@ -58,3 +58,30 @@ describe("save storage", () => {
     expect((await storage.read("previous-auto"))?.summary.cityName).toBe("Old Town");
   });
 });
+
+describe("real save upgrades", () => {
+  it("upgrades a first-version save to include safety, health and other city aspects", () => {
+    const firstVersionSave = {
+      version: 1,
+      slotId: "slot-1",
+      savedAtIso: "2026-12-15T00:00:00.000Z",
+      summary: { cityName: "Old City", population: 0, dateLabel: "1 Jan 2027" },
+      world: {
+        cityId: "c",
+        cityName: "Old City",
+        seed: 1,
+        foundedAtIso: "",
+        elapsedGameMinutes: 900,
+        speed: 1,
+        camera: { targetX: 5, targetZ: 6, viewHeightMetres: 200, rotationQuarterTurns: 1 },
+        statistics: { population: 0, housingCapacity: 0, jobsFilled: 0, jobsTotal: 0, parkingUsed: 0, parkingTotal: 0, happinessPercent: null, monthlyBalanceUsd: 0, monthlyIncomeUsd: 0, monthlyUpkeepUsd: 0 },
+      },
+    };
+    const upgraded = migrateSave(firstVersionSave);
+    expect(upgraded.version).toBe(2);
+    expect(upgraded.world.statistics.services.police).toEqual({ coveredHomesPercent: 0, capacityPercent: 0 });
+    expect(upgraded.world.statistics.services.health).toBeDefined();
+    expect(upgraded.world.elapsedGameMinutes).toBe(900);
+    expect(upgraded.world.camera.rotationQuarterTurns).toBe(1);
+  });
+});
