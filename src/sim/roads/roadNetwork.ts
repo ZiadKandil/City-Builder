@@ -1,4 +1,7 @@
 import type { RoadView } from "./roadLayout";
+import type { Rectangle } from "./roadFootprint";
+
+export type BuildingBlockLookup = (rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>) => number[];
 import { crossSectionOf, tileKey, type RoadTile } from "./roadTypes";
 
 export type RoadChanges = Map<string, RoadTile | null>;
@@ -6,6 +9,7 @@ export type RoadChanges = Map<string, RoadTile | null>;
 export class RoadNetwork implements RoadView {
   private readonly tiles = new Map<string, RoadTile>();
   version = 0;
+  buildingLookup: BuildingBlockLookup | null = null;
   private widestCache = { version: -1, value: 0 };
 
   constructor(initial: RoadTile[] = []) {
@@ -23,6 +27,10 @@ export class RoadNetwork implements RoadView {
       this.widestCache = { version: this.version, value: widest };
     }
     return this.widestCache.value;
+  }
+
+  buildingsBlocking(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[] {
+    return this.buildingLookup ? this.buildingLookup(rectangles, tiles) : [];
   }
 
   getByKey(key: string): RoadTile | undefined {
@@ -65,5 +73,9 @@ export class OverlayRoadView implements RoadView {
 
   widestCorridorHalf(): number {
     return this.base.widestCorridorHalf?.() ?? 0;
+  }
+
+  buildingsBlocking(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[] {
+    return this.base.buildingsBlocking?.(rectangles, tiles) ?? [];
   }
 }

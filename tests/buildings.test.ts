@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+
+import { proposeBuilding, type BuildingProposal } from "../src/sim/buildings/buildingPlacement";
+import { constructionMinutes, footprintTiles, rotateClockwise, type Building } from "../src/sim/buildings/buildingTypes";
+import { influenceSummary } from "../src/sim/buildings/serviceCoverage";
+import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade } from "../src/sim/roads/roadEditing";
+import { NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
+import { Simulation } from "../src/sim/simulation";
+import { createNewWorld } from "../src/sim/worldState";
+import { migrateSave } from "../src/save/migrations";
+import { AVENUE, STREET } from "./support/testCity";
+
+function newSimulation(): Simulation {
+  const world = createNewWorld(5, "Testville", "test", "2027-01-01T00:00:00.000Z");
+  world.roads = [];
+  const simulation = new Simulation(world);
+  buildRoad(simulation, [-6, 0], [8, 0]);
+  return simulation;
+}
+
+function buildRoad(simulation: Simulation, from: [number, number], to: [number, number], spec = STREET) {
+  const proposal = proposeRoad(simulation.roads, planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] }), spec);
+  if (proposal.valid) simulation.applyRoadChanges(proposal.changes, proposal.title);
+  return proposal;
+}
+
+function propose(simulation: Simulation, typeId: string, anchor: [number, number], options: { facing?: Building["facing"] | null; existing?: Building | null } = {}): BuildingProposal {
+  return proposeBuilding(simulation, {
+    typeId,
+    anchor: { x: anchor[0], z: anchor[1] },
+    facing: options.facing ?? null,
+    existing: options.existing ?? null,
+    newId: simulation.allocateBuildingId(),
+    elapsedMinutes: simulation.world.elapsedGameMinutes,
+    variant: 0,
+  });
+}
+
+function place(simulation: Simulation, typeId: string, anchor: [number, number], facing: Building["facing"] | null = null): Building {
+  const proposal = propose(simulation, typeId, anchor, { facing });
+  expect(proposal.reason).toBeNull();
+  simulation.applyBuildingChanges(new Map([[proposal.building.id, proposal.building]]), typeId);
+  return proposal.building;
+}
+
+function finishConstruction(simulation: Simulation): void {
+  simulation.world.elapsedGameMinutes += 24 * 60;
+  simulation.refreshInfrastructureStatistics();
+}
+
+describe("placing buildings", () => {
+  it("turns the entrance toward the road automatically", () => {
+    const simulation = newSimulation();
+    const south = propose(simulation, "apartment-building", [0, 1]);
+    expect(south.valid).toBe(true);
+    expect(south.building.facing).toBe(NORTH);
+    expect(footprintTiles(south.building).every((tile) => tile.z >= 1)).toBe(true);
+    const north = propose(simulation, "apartment-building", [0, -2]);
+    expect(north.building.facing).toBe(SOUTH);
+    expect(north.costUsd).toBe(85_000);
+  });
+
+  it("refuses roads, the highway, other buildings and places without a road", () => {
+    const simulation = newSimulation();
+    expect(propose(simulation, "apartment-building", [0, 0]).reason).toMatch(/road is in the way/);
+    expect(propose(simulation, "apartment-building", [0, 8]).reason).toMatch(/face a road/);
+    expect(propose(simulation, "park", [0, -14]).reason).toMatch(/highway/);
+    place(simulation, "apartment-building", [0, 1]);
+    const overlapping = propose(simulation, "office-block", [1, 1]);
+    expect(overlapping.valid).toBe(false);
+    expect(overlapping.blockingBuildings).toHaveLength(1);
+  });
+
+  it("refuses an entrance turned away from the road", () => {
+    const simulation = newSimulation();
+    const turned = propose(simulation, "apartment-building", [0, 1], { facing: SOUTH });
+    expect(turned.valid).toBe(false);
+    expect(turned.reason).toMatch(/face a road/);
+  });
+
+  it("keeps a front yard clear of a wide avenue", () => {
+    const simulation = newSimulation();
+    buildRoad(simulation, [-6, 10], [8, 10], AVENUE);
+    expect(propose(simulation, "apartment-building", [0, 11]).valid).toBe(true);
+    expect(propose(simulation, "apartment-building", [0, 11], { facing: WEST }).valid).toBe(false);
+  });
+});
+
+describe("roads next to buildings", () => {
+  it("refuses roads through buildings and widening into them", () => {
+    const simulation = newSimulation();
+    const home = place(simulation, "apartment-building", [0, 1]);
+    const through = proposeRoad(simulation.roads, planPath({ x: -4, z: 2 }, { x: 4, z: 2 }), STREET);
+    expect(through.valid).toBe(false);
+    expect(through.blockingBuildingIds).toContain(home.id);
+    expect(through.reason).toMatch(/Remove or move/);
+    const roadTile = simulation.roads.get(0, 0)!;
+    const segment = connectedRoadTiles(simulation.roads, roadTile);
+    let widened = proposeUpgrade(simulation.roads, segment, "widen");
+    expect(widened.valid).toBe(true);
+    simulation.applyRoadChanges(widened.changes, "widen");
+    widened = proposeUpgrade(simulation.roads, segment, "widen");
+    expect(widened.valid).toBe(false);
+    expect(widened.blockingBuildingIds).toContain(home.id);
+  });
+});
+
+describe("construction, moving and undo", () => {
+  it("counts homes and jobs only once construction is finished", () => {
+    const simulation = newSimulation();
+    const home = place(simulation, "apartment-building", [0, 1]);
+    expect(simulation.world.statistics.housingCapacity).toBe(0);
+    expect(simulation.world.statistics.monthlyUpkeepUsd).toBeGreaterThan(400);
+    const finished: number[] = [];
+    simulation.onEvent((event) => {
+      if (event.type === "building-complete") finished.push(event.building.id);
+    });
+    simulation.setSpeed(4);
+    const stepsToFinish = Math.ceil(constructionMinutes(home.typeId) / (0.1 * 6 * 4)) + 5;
+    for (let step = 0; step < stepsToFinish; step++) simulation.step(0.1);
+    expect(finished).toEqual([home.id]);
+    expect(simulation.world.statistics.housingCapacity).toBe(120);
+  });
+
+  it("moves and rotates for free, keeping progress, and undo puts it back", () => {
+    const simulation = newSimulation();
+    const home = place(simulation, "apartment-building", [0, 1]);
+    simulation.world.elapsedGameMinutes += 60;
+    const moved = propose(simulation, home.typeId, [4, -2], { existing: home });
+    expect(moved.valid).toBe(true);
+    expect(moved.costUsd).toBe(0);
+    expect(moved.building.constructionStartMinutes).toBe(home.constructionStartMinutes);
+    simulation.applyBuildingChanges(new Map([[home.id, moved.building]]), "Move");
+    expect(simulation.buildings.atTile(0, 1)).toBeUndefined();
+    expect(simulation.buildings.get(home.id)!.facing).toBe(SOUTH);
+    simulation.undo();
+    expect(simulation.buildings.get(home.id)!.x).toBe(home.x);
+    expect(simulation.buildings.atTile(0, 1)?.id).toBe(home.id);
+    expect(rotateClockwise(NORTH)).not.toBe(NORTH);
+  });
+
+  it("removes and restores a building with undo", () => {
+    const simulation = newSimulation();
+    const home = place(simulation, "apartment-building", [0, 1]);
+    simulation.applyBuildingChanges(new Map([[home.id, null]]), "Remove");
+    expect(simulation.buildings.size).toBe(0);
+    expect(simulation.world.buildings).toHaveLength(0);
+    simulation.undo();
+    expect(simulation.buildings.size).toBe(1);
+  });
+});
+
+describe("influence zones", () => {
+  it("reports homes inside the zone and city coverage", () => {
+    const simulation = newSimulation();
+    const near = place(simulation, "apartment-building", [0, 1]);
+    buildRoad(simulation, [20, -6], [40, -6]);
+    const far = place(simulation, "apartment-building", [30, -5]);
+    const police = place(simulation, "police-station", [4, 1]);
+    finishConstruction(simulation);
+    const summary = influenceSummary(police, simulation.buildings.all(), simulation.world.elapsedGameMinutes)!;
+    expect(summary.homesInRange.map((home) => home.id)).toEqual([near.id]);
+    expect(summary.homesOutOfRange.map((home) => home.id)).toEqual([far.id]);
+    expect(summary.cityCoveragePercent).toBe(50);
+    expect(simulation.world.statistics.services.police.coveredHomesPercent).toBe(50);
+    expect(simulation.world.statistics.jobsTotal).toBe(50);
+  });
+});
+
+describe("building saves", () => {
+  it("adds an empty building list to older saves", () => {
+    const upgraded = migrateSave({ version: 5, world: { roads: [] } }) as unknown as { version: number; world: { buildings: unknown[] } };
+    expect(upgraded.version).toBe(6);
+    expect(upgraded.world.buildings).toEqual([]);
+  });
+});

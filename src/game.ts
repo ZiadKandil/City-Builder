@@ -26,7 +26,7 @@ import { isRoadTool, RoadTools } from "./tools/roadTools";
 import { groundGridOpacity } from "./render/ground";
 import { pointInsideRoad } from "./sim/roads/roadFootprint";
 import { findHighwayConnections, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "./sim/highway/highwayLayout";
-import { cityGatePillars } from "./render/cityGateRenderer";
+import { cityGatePillars } from "./sim/roads/cityGateLayout";
 import type { RoadTile } from "./sim/roads/roadTypes";
 
 const AUTOSAVE_INTERVAL_MS = 45_000;

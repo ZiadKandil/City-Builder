@@ -1,8 +1,10 @@
 import type { RoadChanges } from "./roads/roadNetwork";
+import type { BuildingChanges } from "./buildings/buildingTypes";
 
 export interface UndoEntry {
   label: string;
   roadsBefore: RoadChanges;
+  buildingsBefore: BuildingChanges;
 }
 
 const MAX_UNDO_ENTRIES = 40;

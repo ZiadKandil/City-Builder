@@ -1,4 +1,5 @@
 import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
+import type { Building } from "./buildings/buildingTypes";
 import { HIGHWAY_SOUTH_EDGE_Z, SOUTH_CONNECTION_ROW } from "./highway/highwayLayout";
 
 export type GameSpeed = 0 | 1 | 2 | 4;
@@ -47,6 +48,7 @@ export interface WorldState {
   camera: CameraState;
   statistics: CityStatistics;
   roads: RoadTile[];
+  buildings: Building[];
 }
 
 export function createEmptyStatistics(): CityStatistics {
@@ -86,6 +88,7 @@ export function createNewWorld(seed: number, cityName: string, cityId: string, n
     camera: { targetX: 8, targetZ: HIGHWAY_SOUTH_EDGE_Z + 8, viewHeightMetres: 220, rotationQuarterTurns: 0 },
     statistics: createEmptyStatistics(),
     roads: createEntranceAvenue(),
+    buildings: [],
   };
 }
 

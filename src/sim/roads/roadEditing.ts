@@ -1,4 +1,5 @@
-import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps } from "./roadFootprint";
+import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rectangle } from "./roadFootprint";
+import { cityGatePillarRectangles } from "./cityGateLayout";
 import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { findTool } from "../catalog";
@@ -35,6 +36,7 @@ export interface RoadProposal {
   valid: boolean;
   reason: string | null;
   blockers: RoadTile[];
+  blockingBuildingIds: number[];
   title: string;
   summary: string;
 }
@@ -223,7 +225,28 @@ function widestCorridorHalf(view: RoadView, changes: RoadChanges): number {
   return Math.max(widest, view.widestCorridorHalf?.() ?? 0);
 }
 
-export function validateChanges(view: RoadView, changes: RoadChanges): { valid: boolean; reason: string | null; blockers: RoadTile[] } {
+const BUILDING_IN_THE_WAY = "A building is in the way. Remove or move it first.";
+
+function buildingsInTheWay(view: RoadView, proposed: RoadView, changes: RoadChanges): number[] {
+  if (!view.buildingsBlocking) return [];
+  const rectangles: Rectangle[] = [];
+  const tiles: TileCoordinate[] = [];
+  const measured = new Set<string>();
+  for (const [, tile] of changes) {
+    if (!tile) continue;
+    tiles.push({ x: tile.x, z: tile.z });
+    for (const offset of [{ dx: 0, dz: 0 }, ...Object.values(DIRECTION_STEP)]) {
+      const neighbour = proposed.get(tile.x + offset.dx, tile.z + offset.dz);
+      if (!neighbour || measured.has(tileKey(neighbour.x, neighbour.z))) continue;
+      measured.add(tileKey(neighbour.x, neighbour.z));
+      rectangles.push(...roadFootprint(proposed, neighbour));
+      if (neighbour.cityGate) rectangles.push(...cityGatePillarRectangles(neighbour));
+    }
+  }
+  return view.buildingsBlocking(rectangles, tiles);
+}
+
+export function validateChanges(view: RoadView, changes: RoadChanges): { valid: boolean; reason: string | null; blockers: RoadTile[]; blockingBuildingIds: number[] } {
   const proposed = new OverlayRoadView(view, changes);
   const blockers = new Map<string, RoadTile>();
   let reason: string | null = null;
@@ -250,7 +273,9 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
       }
     }
   }
-  return { valid: reason === null, reason, blockers: [...blockers.values()] };
+  const blockingBuildingIds = buildingsInTheWay(view, proposed, changes);
+  if (blockingBuildingIds.length > 0) reason ??= BUILDING_IN_THE_WAY;
+  return { valid: reason === null, reason, blockers: [...blockers.values()], blockingBuildingIds };
 }
 
 function upkeepChange(view: RoadView, changes: RoadChanges): number {
@@ -276,12 +301,12 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
 function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, tileCount: number, title: string, summary: string, emptyReason: string): RoadProposal {
   dropStaleTrafficControls(changes);
   pruneUnchanged(view, changes);
-  const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [] } : validateChanges(view, changes);
+  const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [], blockingBuildingIds: [] } : validateChanges(view, changes);
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };
 }
 
 function refusedProposal(title: string, tileCount: number, reason: string, blockers: RoadTile[] = []): RoadProposal {
-  return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount, title, summary: `${tileCount} tile${tileCount === 1 ? "" : "s"}`, valid: false, reason, blockers };
+  return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount, title, summary: `${tileCount} tile${tileCount === 1 ? "" : "s"}`, valid: false, reason, blockers, blockingBuildingIds: [] };
 }
 
 function nearbyConnectionBlockers(view: RoadView, changes: RoadChanges, connectionTile: RoadTile): RoadTile[] {
@@ -392,7 +417,7 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
     const only = changes.get(tileKey(path[0].x, path[0].z));
     const isNewIsolated = only && only.connections === 0 && !view.get(path[0].x, path[0].z);
     if (isNewIsolated) {
-      return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount: 1, title, summary: "1 tile", valid: false, reason: "Drag along the ground to draw a road.", blockers: [] };
+      return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount: 1, title, summary: "1 tile", valid: false, reason: "Drag along the ground to draw a road.", blockers: [], blockingBuildingIds: [] };
     }
   }
   const costUsd = paidTiles * spec.costPerTileUsd + slipRoadCost;
@@ -430,7 +455,7 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
     widen: `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}`,
   };
   const proposal = finishProposal(view, changes, upgradedTiles * UPGRADE_COST_PER_TILE_USD[upgrade], upgradedTiles, titles[upgrade], summaries[upgrade], tiles.some((coordinate) => view.get(coordinate.x, coordinate.z)) ? emptyReasons[upgrade] : "Drag along an existing road.");
-  if (!proposal.valid && proposal.blockers.length > 0) {
+  if (!proposal.valid && proposal.blockers.length > 0 && proposal.blockingBuildingIds.length === 0) {
     proposal.reason = upgrade === "widen" ? "Not enough room to widen here. Remove or move what's in the way first." : `Not enough room here. Remove or move what's in the way first.`;
   }
   return proposal;
@@ -460,6 +485,7 @@ export function proposeDemolish(view: RoadView, tiles: TileCoordinate[]): RoadPr
   proposal.valid = removed > 0;
   proposal.reason = removed > 0 ? null : proposal.reason;
   proposal.blockers = [];
+  proposal.blockingBuildingIds = [];
   return proposal;
 }
 

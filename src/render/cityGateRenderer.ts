@@ -1,40 +1,18 @@
 import { BoxGeometry, BufferGeometry, CanvasTexture, DoubleSide, Group, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, type Scene } from "three";
 import { mergePainted, paintGeometry } from "./geometryKit";
-import { crossSectionOf, EAST, tileCentre, type RoadTile } from "../sim/roads/roadTypes";
+import { tileCentre, type RoadTile } from "../sim/roads/roadTypes";
+import { CITY_GATE_PILLAR_WIDTH, cityGateHalfSpan, runsEastWest } from "../sim/roads/cityGateLayout";
 
 const STONE = 0xdcd2bd;
 const STONE_SHADE = 0xb8ad97;
 const BRONZE = 0x6e5a3a;
 const LANTERN_GLASS = 0xffd98a;
 const FLAG_COLOURS = [0x1f8a70, 0xf3f1ea, 0xd9a521];
-const PILLAR_WIDTH = 1.6;
 const PILLAR_HEIGHT = 10;
 const BEAM_BOTTOM = 8;
 const BEAM_TOP = 9.9;
 const BEAM_DEPTH = 1.2;
 const ARCH_LOWEST = 7.2;
-const PILLAR_CLEARANCE_METRES = 1.5;
-
-export interface GatePillar {
-  x: number;
-  z: number;
-}
-
-function runsEastWest(tile: RoadTile): boolean {
-  return (tile.connections & EAST) !== 0;
-}
-
-export function cityGateHalfSpan(tile: RoadTile): number {
-  return crossSectionOf(tile).corridorHalf + PILLAR_CLEARANCE_METRES + PILLAR_WIDTH / 2;
-}
-
-export function cityGatePillars(tile: RoadTile): GatePillar[] {
-  const halfSpan = cityGateHalfSpan(tile);
-  const centreX = tileCentre(tile.x);
-  const centreZ = tileCentre(tile.z);
-  if (runsEastWest(tile)) return [{ x: centreX, z: centreZ - halfSpan }, { x: centreX, z: centreZ + halfSpan }];
-  return [{ x: centreX - halfSpan, z: centreZ }, { x: centreX + halfSpan, z: centreZ }];
-}
 
 function box(width: number, height: number, depth: number, x: number, y: number, z: number, colour: number): BufferGeometry {
   const geometry = new BoxGeometry(width, height, depth);
@@ -46,19 +24,19 @@ function buildStructure(halfSpan: number): BufferGeometry {
   const parts: BufferGeometry[] = [];
   for (const side of [-1, 1]) {
     const x = side * halfSpan;
-    parts.push(box(PILLAR_WIDTH + 0.6, 1.2, PILLAR_WIDTH + 0.6, x, 0.6, 0, STONE_SHADE));
-    parts.push(box(PILLAR_WIDTH, PILLAR_HEIGHT - 1.2, PILLAR_WIDTH, x, 1.2 + (PILLAR_HEIGHT - 1.2) / 2, 0, STONE));
-    parts.push(box(PILLAR_WIDTH + 0.4, 0.5, PILLAR_WIDTH + 0.4, x, PILLAR_HEIGHT + 0.25, 0, STONE_SHADE));
+    parts.push(box(CITY_GATE_PILLAR_WIDTH + 0.6, 1.2, CITY_GATE_PILLAR_WIDTH + 0.6, x, 0.6, 0, STONE_SHADE));
+    parts.push(box(CITY_GATE_PILLAR_WIDTH, PILLAR_HEIGHT - 1.2, CITY_GATE_PILLAR_WIDTH, x, 1.2 + (PILLAR_HEIGHT - 1.2) / 2, 0, STONE));
+    parts.push(box(CITY_GATE_PILLAR_WIDTH + 0.4, 0.5, CITY_GATE_PILLAR_WIDTH + 0.4, x, PILLAR_HEIGHT + 0.25, 0, STONE_SHADE));
     for (const face of [-1, 1]) {
-      parts.push(box(0.12, 0.9, 0.12, x, 4.2, face * (PILLAR_WIDTH / 2 + 0.25), BRONZE));
-      parts.push(box(0.4, 0.6, 0.4, x, 3.6, face * (PILLAR_WIDTH / 2 + 0.3), LANTERN_GLASS));
+      parts.push(box(0.12, 0.9, 0.12, x, 4.2, face * (CITY_GATE_PILLAR_WIDTH / 2 + 0.25), BRONZE));
+      parts.push(box(0.4, 0.6, 0.4, x, 3.6, face * (CITY_GATE_PILLAR_WIDTH / 2 + 0.3), LANTERN_GLASS));
     }
   }
   const beamWidth = halfSpan * 2;
   parts.push(box(beamWidth, BEAM_TOP - BEAM_BOTTOM, BEAM_DEPTH, 0, (BEAM_TOP + BEAM_BOTTOM) / 2, 0, STONE));
-  parts.push(box(beamWidth + PILLAR_WIDTH + 0.6, 0.35, BEAM_DEPTH + 0.4, 0, BEAM_TOP + 0.17, 0, STONE_SHADE));
+  parts.push(box(beamWidth + CITY_GATE_PILLAR_WIDTH + 0.6, 0.35, BEAM_DEPTH + 0.4, 0, BEAM_TOP + 0.17, 0, STONE_SHADE));
   const archSegments = 16;
-  const innerHalf = halfSpan - PILLAR_WIDTH / 2;
+  const innerHalf = halfSpan - CITY_GATE_PILLAR_WIDTH / 2;
   for (let index = 0; index < archSegments; index++) {
     const t0 = index / archSegments;
     const t1 = (index + 1) / archSegments;
@@ -130,7 +108,7 @@ export class CityGateRenderer {
     const structure = new Mesh(buildStructure(halfSpan), this.material);
     structure.castShadow = true;
     structure.receiveShadow = true;
-    const plateWidth = Math.min(halfSpan * 2 - PILLAR_WIDTH - 0.8, 15);
+    const plateWidth = Math.min(halfSpan * 2 - CITY_GATE_PILLAR_WIDTH - 0.8, 15);
     const plateMaterial = new MeshStandardMaterial({ map: nameTexture(cityName), roughness: 0.5, side: DoubleSide });
     const group = new Group();
     group.add(structure);

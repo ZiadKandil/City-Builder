@@ -1,3 +1,4 @@
+import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import { migrateSave, SaveTooNewError, type SaveMigration } from "../src/save/migrations";
@@ -78,7 +79,7 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(firstVersionSave);
-    expect(upgraded.version).toBe(5);
+    expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.roads).toEqual([]);
     expect(upgraded.world.statistics.services.police).toEqual({ coveredHomesPercent: 0, capacityPercent: 0 });
     expect(upgraded.world.statistics.services.health).toBeDefined();
@@ -105,7 +106,7 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(roadsSave);
-    expect(upgraded.version).toBe(5);
+    expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.roads).toEqual([{ x: 1, z: 2, kind: "street", connections: 10, pavement: true, parking: false, lanesPerDirection: 1, trafficLights: false, crossing: false, cityGate: false }]);
   });
 
@@ -129,7 +130,7 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(save);
-    expect(upgraded.version).toBe(5);
+    expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.roads.map((road) => [road.x, road.z, road.connections])).toEqual([[0, -11, 4], [0, -10, 1]]);
   });
 });

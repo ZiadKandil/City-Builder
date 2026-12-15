@@ -6,12 +6,22 @@ import { RoadNetwork, type RoadChanges } from "./roads/roadNetwork";
 import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
 import { TrafficSystem } from "./traffic/trafficSystem";
+import { BuildingSet } from "./buildings/buildingSet";
+import { constructionMinutes, isComplete, type Building, type BuildingChanges } from "./buildings/buildingTypes";
+import { buildingsOverlappingRectangles } from "./buildings/buildingPlacement";
+import { computeBuildingTotals } from "./buildings/serviceCoverage";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
 const TRAFFIC_STATISTICS_INTERVAL_SECONDS = 1;
 
-export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate };
+export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
+
+export interface UndoResult {
+  label: string;
+  changedKeys: string[];
+  buildingsChanged: boolean;
+}
 
 export class Simulation {
   private accumulatedSeconds = 0;
@@ -21,11 +31,23 @@ export class Simulation {
   private secondsSinceTrafficStatistics = 0;
 
   readonly roads: RoadNetwork;
+  readonly buildings: BuildingSet;
   readonly traffic: TrafficSystem;
+  private nextCompletionMinutes = Infinity;
   readonly undoHistory = new UndoHistory();
 
   constructor(public world: WorldState) {
+    world.buildings ??= [];
     this.roads = new RoadNetwork(world.roads);
+    this.buildings = new BuildingSet(world.buildings);
+    this.roads.buildingLookup = (rectangles, tiles) => {
+      const ids = new Set(buildingsOverlappingRectangles(this.buildings, rectangles).map((building) => building.id));
+      for (const tile of tiles) {
+        const building = this.buildings.atTile(tile.x, tile.z);
+        if (building) ids.add(building.id);
+      }
+      return [...ids];
+    };
     this.traffic = new TrafficSystem(world.seed);
     this.traffic.sync(this.roads);
     this.refreshInfrastructureStatistics();
@@ -38,17 +60,39 @@ export class Simulation {
 
   applyRoadChanges(changes: RoadChanges, label: string): RoadChanges {
     const before = this.roads.apply(changes);
-    this.undoHistory.push({ label, roadsBefore: before });
+    this.undoHistory.push({ label, roadsBefore: before, buildingsBefore: new Map() });
     this.syncRoads();
     return before;
   }
 
-  undo(): { label: string; changedKeys: string[] } | null {
+  applyBuildingChanges(changes: BuildingChanges, label: string): BuildingChanges {
+    const before = this.buildings.apply(changes);
+    this.undoHistory.push({ label, roadsBefore: new Map(), buildingsBefore: before });
+    this.syncBuildings();
+    return before;
+  }
+
+  allocateBuildingId(): number {
+    return this.buildings.nextId();
+  }
+
+  undo(): UndoResult | null {
     const entry = this.undoHistory.pop();
     if (!entry) return null;
-    this.roads.apply(entry.roadsBefore);
-    this.syncRoads();
-    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys()] };
+    if (entry.roadsBefore.size > 0) {
+      this.roads.apply(entry.roadsBefore);
+      this.syncRoads();
+    }
+    if (entry.buildingsBefore.size > 0) {
+      this.buildings.apply(entry.buildingsBefore);
+      this.syncBuildings();
+    }
+    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys()], buildingsChanged: entry.buildingsBefore.size > 0 };
+  }
+
+  syncBuildings(): void {
+    this.world.buildings = this.buildings.serialise();
+    this.refreshInfrastructureStatistics();
   }
 
   syncRoads(): void {
@@ -59,10 +103,28 @@ export class Simulation {
 
   refreshInfrastructureStatistics(): void {
     const totals = computeRoadTotals(this.roads, this.roads.all());
+    const elapsed = this.world.elapsedGameMinutes;
+    const buildingTotals = computeBuildingTotals(this.buildings.all(), elapsed);
     const statistics = this.world.statistics;
     statistics.parkingTotal = totals.parkingBays;
-    statistics.monthlyUpkeepUsd = totals.upkeepUsd;
+    statistics.housingCapacity = buildingTotals.housingCapacity;
+    statistics.jobsTotal = buildingTotals.jobsTotal;
+    statistics.services = buildingTotals.services;
+    statistics.entertainmentVarietyCount = buildingTotals.entertainmentVarietyCount;
+    statistics.monthlyUpkeepUsd = totals.upkeepUsd + buildingTotals.upkeepUsd;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
+    this.nextCompletionMinutes = Infinity;
+    for (const building of this.buildings.all()) {
+      if (!isComplete(building, elapsed)) this.nextCompletionMinutes = Math.min(this.nextCompletionMinutes, building.constructionStartMinutes + constructionMinutes(building.typeId));
+    }
+  }
+
+  private announceCompletions(previousMinutes: number): void {
+    if (this.world.elapsedGameMinutes < this.nextCompletionMinutes) return;
+    const elapsed = this.world.elapsedGameMinutes;
+    const finished = [...this.buildings.all()].filter((building) => isComplete(building, elapsed) && !isComplete(building, previousMinutes));
+    this.refreshInfrastructureStatistics();
+    for (const building of finished) this.emit({ type: "building-complete", building });
   }
 
   onEvent(listener: (event: SimulationEvent) => void): () => void {
@@ -90,8 +152,10 @@ export class Simulation {
 
   step(stepSeconds: number): void {
     if (this.world.speed === 0) return;
-    const before = dateFromElapsedMinutes(this.world.elapsedGameMinutes);
+    const previousMinutes = this.world.elapsedGameMinutes;
+    const before = dateFromElapsedMinutes(previousMinutes);
     this.world.elapsedGameMinutes += stepSeconds * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED * this.world.speed;
+    this.announceCompletions(previousMinutes);
     const after = dateFromElapsedMinutes(this.world.elapsedGameMinutes);
     if (after.absoluteDay !== before.absoluteDay) this.emit({ type: "new-day", date: after });
     if (after.absoluteMonth !== before.absoluteMonth) this.emit({ type: "new-month", date: after });

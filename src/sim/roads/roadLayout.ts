@@ -1,3 +1,4 @@
+import type { Rectangle } from "./roadFootprint";
 import {
   armDirections,
   CORNER_CENTRELINE_RADIUS_METRES,
@@ -20,6 +21,7 @@ import {
 export interface RoadView {
   get(x: number, z: number): RoadTile | undefined;
   widestCorridorHalf?(): number;
+  buildingsBlocking?(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[];
 }
 
 export type TileShape = "straight" | "dead-end" | "arc-corner" | "junction";

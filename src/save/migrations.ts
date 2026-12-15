@@ -45,11 +45,18 @@ function clearHighwayCorridor(save: Record<string, unknown>): Record<string, unk
   return save;
 }
 
+function addBuildings(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as Record<string, unknown>;
+  if (!Array.isArray(world.buildings)) world.buildings = [];
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
   3: addTrafficControls,
   4: clearHighwayCorridor,
+  5: addBuildings,
 };
 
 export class SaveTooNewError extends Error {
