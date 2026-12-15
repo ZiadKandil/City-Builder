@@ -10,6 +10,7 @@ import {
   MIN_LANES_PER_DIRECTION,
   oppositeDirection,
   reachInTiles,
+  ROAD_KIND_RANK,
   ROAD_KIND_LABELS,
   tileKey,
   type Direction,
@@ -45,7 +46,6 @@ export interface RoadBuildSpec {
 export const UPGRADE_COST_PER_TILE_USD: Record<RoadUpgrade, number> = { pavement: 300, parking: 650, widen: 1000 };
 
 const BASE_UPKEEP_USD: Record<RoadKind, number> = { "small-street": 4, street: 6, avenue: 14 };
-const KIND_RANK: Record<RoadKind, number> = { "small-street": 0, street: 1, avenue: 2 };
 
 export function defaultPavementFor(kind: RoadKind): boolean {
   return kind !== "small-street";
@@ -104,7 +104,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -204,7 +204,7 @@ export function proposeRoad(view: RoadView, path: TileCoordinate[], spec: RoadBu
         tile.pavement = tile.pavement || defaultPavementFor(spec.kind);
         tile.lanesPerDirection = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], tile.lanesPerDirection);
         paid = true;
-      } else if (!alongSameAxis && KIND_RANK[spec.kind] > KIND_RANK[existing.kind]) {
+      } else if (!alongSameAxis && ROAD_KIND_RANK[spec.kind] > ROAD_KIND_RANK[existing.kind]) {
         tile.kind = spec.kind;
         tile.lanesPerDirection = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], tile.lanesPerDirection);
         tile.pavement = tile.pavement || defaultPavementFor(spec.kind);

@@ -1,0 +1,519 @@
+import { armTrim, cornerCentrelineRadius, layoutTile, neighbourOf, shapeOf, type RoadView, type TileLayout } from "../roads/roadLayout";
+import {
+  armDirections,
+  crossSectionAsStraight,
+  crossSectionOf,
+  DIRECTION_STEP,
+  HALF_TILE,
+  isStraight,
+  isVertical,
+  oppositeDirection,
+  ROAD_KIND_RANK,
+  SPEED_LIMIT_METRES_PER_SECOND,
+  tileCentre,
+  tileKey,
+  type CrossSection,
+  type Direction,
+  type RoadTile,
+} from "../roads/roadTypes";
+import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../units";
+import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint } from "./pathGeometry";
+
+export type TurnKind = "straight" | "left" | "right" | "u-turn";
+export type CrossingKind = "zebra" | "junction" | "signal";
+export type SignalGroup = "north-south" | "east-west";
+
+export interface JunctionMovement {
+  junctionKey: string;
+  approach: Direction;
+  exit: Direction;
+  stopDistance: number;
+  conflicts: number[];
+  approachRank: number;
+  signalGroup: SignalGroup;
+}
+
+export interface CrossingOnLink {
+  crossingId: number;
+  enter: number;
+  exit: number;
+}
+
+export interface LaneLink {
+  id: number;
+  tileKey: string;
+  path: PolylinePath;
+  speedLimit: number;
+  next: number[];
+  previous: number[];
+  laneNeighbours: number[];
+  laneIndex: number;
+  laneCount: number;
+  turn: TurnKind;
+  junction: JunctionMovement | null;
+  crossings: CrossingOnLink[];
+  laneGroupKey: string;
+}
+
+export interface JunctionInfo {
+  key: string;
+  x: number;
+  z: number;
+  signalised: boolean;
+  links: number[];
+  approaches: Direction[];
+}
+
+export interface CrossingZone {
+  id: number;
+  kind: CrossingKind;
+  tileKey: string;
+  junctionKey: string | null;
+  armDirection: Direction;
+  centre: PathPoint;
+  along: PathPoint;
+  across: PathPoint;
+  halfLength: number;
+  halfWidth: number;
+  sideA: PathPoint;
+  sideB: PathPoint;
+  links: number[];
+}
+
+export interface ParkingBay {
+  id: number;
+  x: number;
+  z: number;
+  headingX: number;
+  headingZ: number;
+  linkId: number;
+  alongLink: number;
+  sideOffset: number;
+}
+
+export interface LaneGraph {
+  links: LaneLink[];
+  junctions: Map<string, JunctionInfo>;
+  crossings: CrossingZone[];
+  bays: ParkingBay[];
+  totalLaneLength: number;
+}
+
+const CONNECTION_TOLERANCE_METRES = 0.6;
+const LOOSE_CONNECTION_TOLERANCE_METRES = 4.2;
+const CROSSING_HALF_WIDTH_METRES = 1.5;
+const STOP_LINE_SETBACK_METRES = 2.2;
+const CONFLICT_CLEARANCE_METRES = 2.6;
+const COMFORTABLE_LATERAL_ACCELERATION = 2.2;
+const ARC_SEGMENTS = 10;
+const TURN_SEGMENTS = 12;
+
+function laneOffset(section: CrossSection, laneIndex: number): number {
+  return section.medianHalf + (laneIndex + 0.5) * LANE_WIDTH_METRES;
+}
+
+function kerbRelative(laneIndex: number, fromCount: number, toCount: number): number {
+  const fromKerb = fromCount - 1 - laneIndex;
+  return Math.max(0, toCount - 1 - Math.min(fromKerb, toCount - 1));
+}
+
+export function walkLateral(section: CrossSection): number {
+  return section.pavementWidth > 0 ? section.corridorHalf - 1.25 : section.carriagewayHalf - 0.35;
+}
+
+function stepVector(direction: Direction): PathPoint {
+  const step = DIRECTION_STEP[direction];
+  return { x: step.dx, z: step.dz };
+}
+
+function turnBetween(approach: Direction, exit: Direction): TurnKind {
+  if (exit === approach) return "u-turn";
+  if (exit === oppositeDirection(approach)) return "straight";
+  const travel = stepVector(oppositeDirection(approach));
+  const exitVector = stepVector(exit);
+  const cross = travel.x * exitVector.z - travel.z * exitVector.x;
+  return cross > 0 ? "right" : "left";
+}
+
+function curveSpeedLimit(path: PolylinePath, roadLimit: number): number {
+  const turn = path.totalTurnRadians();
+  if (turn < 0.2) return roadLimit;
+  const radius = path.length / turn;
+  return Math.min(roadLimit, Math.max(3, Math.sqrt(COMFORTABLE_LATERAL_ACCELERATION * radius)));
+}
+
+class LaneGraphBuilder {
+  readonly links: LaneLink[] = [];
+  readonly junctions = new Map<string, JunctionInfo>();
+  readonly crossings: CrossingZone[] = [];
+  readonly bays: ParkingBay[] = [];
+
+  constructor(private readonly view: RoadView, private readonly tiles: RoadTile[]) {}
+
+  build(): LaneGraph {
+    for (const tile of this.tiles) this.buildTile(tile);
+    this.connectLinks();
+    this.attachCrossings();
+    this.computeConflicts();
+    let totalLaneLength = 0;
+    for (const link of this.links) totalLaneLength += link.path.length;
+    return { links: this.links, junctions: this.junctions, crossings: this.crossings, bays: this.bays, totalLaneLength };
+  }
+
+  private addLink(tile: RoadTile, points: PathPoint[], roadLimit: number, laneIndex: number, laneCount: number, turn: TurnKind, laneGroupKey: string, junction: JunctionMovement | null): LaneLink | null {
+    if (points.length < 2) return null;
+    const path = new PolylinePath(points);
+    if (path.length < 0.3) return null;
+    const link: LaneLink = {
+      id: this.links.length,
+      tileKey: tileKey(tile.x, tile.z),
+      path,
+      speedLimit: curveSpeedLimit(path, roadLimit),
+      next: [],
+      previous: [],
+      laneNeighbours: [],
+      laneIndex,
+      laneCount,
+      turn,
+      junction,
+      crossings: [],
+      laneGroupKey,
+    };
+    this.links.push(link);
+    return link;
+  }
+
+  private buildTile(tile: RoadTile): void {
+    const layout = layoutTile(this.view, tile);
+    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    if (layout.shape === "straight") this.buildStraight(layout, centre);
+    else if (layout.shape === "arc-corner") this.buildCorner(layout, centre);
+    else if (layout.shape === "dead-end") this.buildDeadEnd(layout, centre);
+    else this.buildJunction(layout, centre);
+  }
+
+  private upstreamSection(tile: RoadTile, travel: Direction): CrossSection {
+    const own = crossSectionAsStraight(tile, travel);
+    const upstream = neighbourOf(this.view, tile, oppositeDirection(travel));
+    if (!upstream || !(upstream.connections & travel)) return own;
+    const shape = shapeOf(upstream);
+    if (shape === "junction") return own;
+    return crossSectionAsStraight(upstream, travel);
+  }
+
+  private buildStraight(layout: TileLayout, centre: PathPoint): void {
+    const tile = layout.tile;
+    const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
+    for (const travel of armDirections(tile.connections)) {
+      const forwardArm = layout.arms.find((arm) => arm.direction === travel)!;
+      const backArm = layout.arms.find((arm) => arm.direction === oppositeDirection(travel))!;
+      const forwardOpen = forwardArm.end - forwardArm.start > 0.01;
+      const backOpen = backArm.end - backArm.start > 0.01;
+      const from = backOpen ? -backArm.end : forwardArm.start;
+      const to = forwardOpen ? forwardArm.end : -backArm.start;
+      if (to - from < 0.3) continue;
+      const along = stepVector(travel);
+      const right = rightOf(along);
+      const own = crossSectionAsStraight(tile, travel);
+      const upstream = this.upstreamSection(tile, travel);
+      const ownCount = own.lanesPerDirection;
+      const upstreamCount = upstream.lanesPerDirection;
+      const groupKey = `${tileKey(tile.x, tile.z)}:${travel}`;
+      const created: LaneLink[] = [];
+      const pairs: Array<{ entry: number; lane: number }> = [];
+      if (upstreamCount >= ownCount) for (let entry = 0; entry < upstreamCount; entry++) pairs.push({ entry, lane: Math.max(0, ownCount - 1 - Math.min(upstreamCount - 1 - entry, ownCount - 1)) });
+      else for (let lane = 0; lane < ownCount; lane++) pairs.push({ entry: kerbRelative(lane, ownCount, upstreamCount), lane });
+      for (const { entry, lane } of pairs) {
+        const start = offsetPoint(centre, along, from, right, laneOffset(upstream, entry));
+        const end = offsetPoint(centre, along, to, right, laneOffset(own, lane));
+        const points = entry === lane && upstream.medianHalf === own.medianHalf ? [start, end] : [start, offsetPoint(centre, along, from + Math.min(6, (to - from) * 0.4), right, laneOffset(upstream, entry)), end];
+        const link = this.addLink(tile, points, speed, lane, ownCount, "straight", groupKey, null);
+        if (link) created.push(link);
+      }
+      for (const link of created) {
+        for (const other of created) if (other !== link && Math.abs(other.laneIndex - link.laneIndex) === 1) link.laneNeighbours.push(other.id);
+      }
+      if (own.parkingWidth > 0) this.addParkingBays(layout, centre, travel, created, own);
+    }
+  }
+
+  private addParkingBays(layout: TileLayout, centre: PathPoint, travel: Direction, created: LaneLink[], section: CrossSection): void {
+    const kerbLink = created.find((link) => link.laneIndex === section.lanesPerDirection - 1);
+    if (!kerbLink) return;
+    const along = stepVector(travel);
+    const right = rightOf(along);
+    const bayLateral = section.carriagewayHalf - PARKING_LANE_WIDTH_METRES / 2;
+    for (const arm of layout.arms) {
+      if (arm.parkingBuildOut || arm.end - arm.start < PARKING_BAY_LENGTH_METRES - 0.1) continue;
+      const sign = arm.direction === travel ? 1 : -1;
+      const bayAlong = sign * PARKING_BAY_LENGTH_METRES / 2;
+      const position = offsetPoint(centre, along, bayAlong, right, bayLateral);
+      const projection = kerbLink.path.closestDistanceTo(position);
+      this.bays.push({
+        id: this.bays.length,
+        x: position.x,
+        z: position.z,
+        headingX: along.x,
+        headingZ: along.z,
+        linkId: kerbLink.id,
+        alongLink: projection.along,
+        sideOffset: bayLateral - laneOffset(section, section.lanesPerDirection - 1),
+      });
+    }
+  }
+
+  private buildCorner(layout: TileLayout, centre: PathPoint): void {
+    const tile = layout.tile;
+    const [first, second] = layout.arms;
+    const section = layout.section;
+    const radius = cornerCentrelineRadius(section);
+    const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
+    for (const [entryArm, exitArm] of [[first.direction, second.direction], [second.direction, first.direction]] as const) {
+      const entryVector = stepVector(entryArm);
+      const exitVector = stepVector(exitArm);
+      const pivot = { x: centre.x + (entryVector.x + exitVector.x) * radius, z: centre.z + (entryVector.z + exitVector.z) * radius };
+      const travelIn = { x: -entryVector.x, z: -entryVector.z };
+      const groupKey = `${tileKey(tile.x, tile.z)}:${entryArm}`;
+      const created: LaneLink[] = [];
+      for (let lane = 0; lane < section.lanesPerDirection; lane++) {
+        const offset = laneOffset(section, lane);
+        const start = offsetPoint(centre, entryVector, radius, rightOf(travelIn), offset);
+        const end = offsetPoint(centre, exitVector, radius, rightOf(exitVector), offset);
+        const link = this.addLink(tile, arcPoints(pivot, start, end, ARC_SEGMENTS), speed, lane, section.lanesPerDirection, turnBetween(entryArm, exitArm), groupKey, null);
+        if (link) created.push(link);
+      }
+      for (const link of created) {
+        for (const other of created) if (other !== link && Math.abs(other.laneIndex - link.laneIndex) === 1) link.laneNeighbours.push(other.id);
+      }
+    }
+  }
+
+  private buildDeadEnd(layout: TileLayout, centre: PathPoint): void {
+    const tile = layout.tile;
+    const arm = layout.arms[0];
+    if (!arm) return;
+    const section = arm.section;
+    const outward = stepVector(arm.direction);
+    const inward = { x: -outward.x, z: -outward.z };
+    const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
+    const outerEnd = arm.end;
+    for (let lane = 0; lane < section.lanesPerDirection; lane++) {
+      const offset = laneOffset(section, lane);
+      const turnRadius = offset;
+      const loopStart = Math.min(outerEnd - 0.5, turnRadius + 0.8);
+      const loopCentre = offsetPoint(centre, outward, loopStart, outward, 0);
+      const points: PathPoint[] = [offsetPoint(centre, outward, outerEnd, rightOf(inward), offset), offsetPoint(centre, outward, loopStart, rightOf(inward), offset)];
+      const deepest = offsetPoint(loopCentre, inward, turnRadius, inward, 0);
+      appendPoints(points, arcPoints(loopCentre, points[1], deepest, ARC_SEGMENTS / 2));
+      appendPoints(points, arcPoints(loopCentre, deepest, offsetPoint(centre, outward, loopStart, rightOf(outward), offset), ARC_SEGMENTS / 2));
+      appendPoints(points, [offsetPoint(centre, outward, outerEnd, rightOf(outward), offset)]);
+      this.addLink(tile, points, Math.min(speed, 4), lane, section.lanesPerDirection, "u-turn", `${tileKey(tile.x, tile.z)}:dead-end:${lane}`, null);
+    }
+  }
+
+  private buildJunction(layout: TileLayout, centre: PathPoint): void {
+    const tile = layout.tile;
+    const key = tileKey(tile.x, tile.z);
+    const junction: JunctionInfo = { key, x: centre.x, z: centre.z, signalised: !!tile.trafficLights, links: [], approaches: layout.arms.map((arm) => arm.direction) };
+    this.junctions.set(key, junction);
+    const armInfo = new Map<Direction, { section: CrossSection; trim: number; outer: number; crossingDistance: number; rank: number }>();
+    for (const arm of layout.arms) {
+      const trim = armTrim(this.view, tile, arm.direction);
+      const outer = Math.max(HALF_TILE, trim);
+      const neighbour = neighbourOf(this.view, tile, arm.direction);
+      armInfo.set(arm.direction, {
+        section: arm.section,
+        trim,
+        outer,
+        crossingDistance: Math.min(outer, trim + CROSSING_HALF_WIDTH_METRES),
+        rank: junction.signalised ? 0 : ROAD_KIND_RANK[(neighbour ?? tile).kind],
+      });
+    }
+    const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
+    for (const arm of layout.arms) {
+      const approach = arm.direction;
+      const incoming = armInfo.get(approach)!;
+      const travel = { x: -stepVector(approach).x, z: -stepVector(approach).z };
+      const inCount = incoming.section.lanesPerDirection;
+      for (const exitArm of layout.arms) {
+        const exit = exitArm.direction;
+        if (exit === approach) continue;
+        const outgoing = armInfo.get(exit)!;
+        const outCount = outgoing.section.lanesPerDirection;
+        const turn = turnBetween(approach, exit);
+        const exitVector = stepVector(exit);
+        for (let lane = 0; lane < inCount; lane++) {
+          const isInner = lane === 0;
+          const isKerb = lane === inCount - 1;
+          if (inCount > 1 && turn === "left" && !isInner) continue;
+          if (inCount > 1 && turn === "right" && !isKerb) continue;
+          const outLane = turn === "left" ? 0 : turn === "right" ? outCount - 1 : kerbRelative(lane, inCount, outCount);
+          const inOffset = laneOffset(incoming.section, lane);
+          const outOffset = laneOffset(outgoing.section, outLane);
+          const start = offsetPoint(centre, stepVector(approach), incoming.outer, rightOf(travel), inOffset);
+          const coreEntry = offsetPoint(centre, stepVector(approach), incoming.trim, rightOf(travel), inOffset);
+          const coreExit = offsetPoint(centre, exitVector, outgoing.trim, rightOf(exitVector), outOffset);
+          const end = offsetPoint(centre, exitVector, outgoing.outer, rightOf(exitVector), outOffset);
+          const points: PathPoint[] = [start];
+          if (turn === "straight") appendPoints(points, [coreEntry, coreExit]);
+          else {
+            const span = Math.hypot(coreExit.x - coreEntry.x, coreExit.z - coreEntry.z);
+            const handle = span * 0.5;
+            appendPoints(points, cubicBezierPoints(coreEntry, offsetPoint(coreEntry, travel, handle, travel, 0), offsetPoint(coreExit, exitVector, -handle, exitVector, 0), coreExit, TURN_SEGMENTS));
+          }
+          appendPoints(points, [end]);
+          const stopLine = incoming.crossingDistance + CROSSING_HALF_WIDTH_METRES + STOP_LINE_SETBACK_METRES - 1.5;
+          const movement: JunctionMovement = {
+            junctionKey: key,
+            approach,
+            exit,
+            stopDistance: incoming.outer - stopLine,
+            conflicts: [],
+            approachRank: incoming.rank,
+            signalGroup: isVertical(approach) ? "north-south" : "east-west",
+          };
+          const link = this.addLink(tile, points, roadLimit, outLane, outCount, turn, `${key}:${approach}:${lane}`, movement);
+          if (link) junction.links.push(link.id);
+        }
+      }
+      const across = rightOf(travel);
+      const crossingCentre = offsetPoint(centre, stepVector(approach), incoming.crossingDistance, across, 0);
+      const lateral = walkLateral(incoming.section);
+      this.crossings.push({
+        id: this.crossings.length,
+        kind: junction.signalised ? "signal" : "junction",
+        tileKey: key,
+        junctionKey: key,
+        armDirection: approach,
+        centre: crossingCentre,
+        along: stepVector(approach),
+        across,
+        halfLength: incoming.section.carriagewayHalf,
+        halfWidth: CROSSING_HALF_WIDTH_METRES,
+        sideA: offsetPoint(crossingCentre, across, lateral, across, 0),
+        sideB: offsetPoint(crossingCentre, across, -lateral, across, 0),
+        links: [],
+      });
+    }
+  }
+
+  private connectLinks(): void {
+    const starts = new Map<string, LaneLink[]>();
+    const cell = (value: number) => Math.floor(value / LOOSE_CONNECTION_TOLERANCE_METRES);
+    for (const link of this.links) {
+      const start = link.path.start;
+      const bucketKey = `${cell(start.x)},${cell(start.z)}`;
+      const bucket = starts.get(bucketKey);
+      if (bucket) bucket.push(link);
+      else starts.set(bucketKey, [link]);
+    }
+    for (const link of this.links) {
+      const end = link.path.end;
+      const heading = link.path.endHeading();
+      const candidates: Array<{ link: LaneLink; distance: number }> = [];
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          for (const other of starts.get(`${cell(end.x) + dx},${cell(end.z) + dz}`) ?? []) {
+            if (other.tileKey === link.tileKey) continue;
+            const otherHeading = other.path.startHeading();
+            if (otherHeading.x * heading.x + otherHeading.z * heading.z < 0.85) continue;
+            const distance = Math.hypot(other.path.start.x - end.x, other.path.start.z - end.z);
+            if (distance <= LOOSE_CONNECTION_TOLERANCE_METRES) candidates.push({ link: other, distance });
+          }
+        }
+      }
+      if (candidates.length === 0) continue;
+      const closest = Math.min(...candidates.map((candidate) => candidate.distance));
+      const chosen = closest <= CONNECTION_TOLERANCE_METRES ? candidates.filter((candidate) => candidate.distance <= CONNECTION_TOLERANCE_METRES) : candidates.filter((candidate) => candidate.distance <= closest + 0.01);
+      for (const { link: target } of chosen) {
+        link.next.push(target.id);
+        target.previous.push(link.id);
+      }
+    }
+  }
+
+  private attachCrossings(): void {
+    for (const tile of this.tiles) {
+      if (!tile.crossing || !isStraight(tile.connections)) continue;
+      const axis: Direction = tile.connections & 1 ? 1 : 2;
+      const section = crossSectionOf(tile);
+      const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+      const along = stepVector(axis);
+      const across = rightOf(along);
+      const lateral = walkLateral(section);
+      this.crossings.push({
+        id: this.crossings.length,
+        kind: "zebra",
+        tileKey: tileKey(tile.x, tile.z),
+        junctionKey: null,
+        armDirection: axis,
+        centre,
+        along,
+        across,
+        halfLength: section.carriagewayHalf,
+        halfWidth: CROSSING_HALF_WIDTH_METRES,
+        sideA: offsetPoint(centre, across, lateral, across, 0),
+        sideB: offsetPoint(centre, across, -lateral, across, 0),
+        links: [],
+      });
+    }
+    const linksByTile = new Map<string, LaneLink[]>();
+    for (const link of this.links) {
+      const bucket = linksByTile.get(link.tileKey);
+      if (bucket) bucket.push(link);
+      else linksByTile.set(link.tileKey, [link]);
+    }
+    const sample = { x: 0, z: 0, headingX: 0, headingZ: 0 };
+    for (const crossing of this.crossings) {
+      const [x, z] = crossing.tileKey.split(",").map(Number);
+      const candidates = new Set<LaneLink>(linksByTile.get(crossing.tileKey) ?? []);
+      for (const direction of [1, 2, 4, 8] as Direction[]) {
+        const step = DIRECTION_STEP[direction];
+        for (const link of linksByTile.get(tileKey(x + step.dx, z + step.dz)) ?? []) candidates.add(link);
+      }
+      for (const link of candidates) {
+        let enter = Infinity;
+        let exit = -Infinity;
+        for (let along = 0; along <= link.path.length + 0.001; along += 0.5) {
+          link.path.sample(along, sample);
+          const offsetX = sample.x - crossing.centre.x;
+          const offsetZ = sample.z - crossing.centre.z;
+          const alongDistance = Math.abs(offsetX * crossing.along.x + offsetZ * crossing.along.z);
+          const acrossDistance = Math.abs(offsetX * crossing.across.x + offsetZ * crossing.across.z);
+          if (alongDistance <= crossing.halfWidth + 1.2 && acrossDistance <= crossing.halfLength + 0.5) {
+            enter = Math.min(enter, along);
+            exit = Math.max(exit, along);
+          }
+        }
+        if (enter <= exit) {
+          link.crossings.push({ crossingId: crossing.id, enter, exit });
+          crossing.links.push(link.id);
+        }
+      }
+    }
+    for (const link of this.links) link.crossings.sort((first, second) => first.enter - second.enter);
+  }
+
+  private computeConflicts(): void {
+    for (const junction of this.junctions.values()) {
+      const links = junction.links.map((id) => this.links[id]);
+      for (let first = 0; first < links.length; first++) {
+        for (let second = first + 1; second < links.length; second++) {
+          const a = links[first];
+          const b = links[second];
+          const sameStart = Math.hypot(a.path.start.x - b.path.start.x, a.path.start.z - b.path.start.z) < 0.3;
+          if (sameStart) continue;
+          const sameEnd = Math.hypot(a.path.end.x - b.path.end.x, a.path.end.z - b.path.end.z) < 0.3;
+          if (sameEnd || minimumDistanceBetween(a.path, b.path, 0.75).distance < CONFLICT_CLEARANCE_METRES) {
+            a.junction!.conflicts.push(b.id);
+            b.junction!.conflicts.push(a.id);
+          }
+        }
+      }
+    }
+  }
+}
+
+export function buildLaneGraph(view: RoadView, tiles: Iterable<RoadTile>): LaneGraph {
+  return new LaneGraphBuilder(view, [...tiles]).build();
+}

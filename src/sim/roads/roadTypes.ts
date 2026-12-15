@@ -10,6 +10,8 @@ export interface RoadTile {
   pavement: boolean;
   parking: boolean;
   lanesPerDirection: number;
+  trafficLights?: boolean;
+  crossing?: boolean;
 }
 
 export type Direction = 1 | 2 | 4 | 8;
@@ -32,6 +34,8 @@ export const ROAD_KIND_LABELS: Record<RoadKind, string> = {
   avenue: "Avenue",
 };
 
+export const ROAD_KIND_RANK: Record<RoadKind, number> = { "small-street": 0, street: 1, avenue: 2 };
+export const SPEED_LIMIT_METRES_PER_SECOND: Record<RoadKind, number> = { "small-street": 30 / 3.6, street: 40 / 3.6, avenue: 60 / 3.6 };
 export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 1, street: 1, avenue: 2 };
 export const MEDIAN_WIDTH_METRES = 2;
 export const KERB_RETURN_RADIUS_METRES = 3;
