@@ -1,7 +1,17 @@
 import type { Vehicle } from "../../src/sim/traffic/vehicles";
 import type { Pedestrian } from "../../src/sim/traffic/pedestrians";
 
-function corners(vehicle: Vehicle, shrink: number): Array<{ x: number; z: number }> {
+interface SolidBody {
+  x: number;
+  z: number;
+  headingX: number;
+  headingZ: number;
+  length: number;
+  width: number;
+  opacity: number;
+}
+
+function corners(vehicle: SolidBody, shrink: number): Array<{ x: number; z: number }> {
   const halfLength = vehicle.length / 2 - shrink;
   const halfWidth = vehicle.width / 2 - shrink;
   const rightX = -vehicle.headingZ;
@@ -30,8 +40,8 @@ function separated(first: Array<{ x: number; z: number }>, second: Array<{ x: nu
   return false;
 }
 
-export function overlappingVehiclePairs(vehicles: Vehicle[], shrink = 0.15): Array<[Vehicle, Vehicle]> {
-  const pairs: Array<[Vehicle, Vehicle]> = [];
+export function overlappingVehiclePairs<Body extends SolidBody>(vehicles: Body[], shrink = 0.15): Array<[Body, Body]> {
+  const pairs: Array<[Body, Body]> = [];
   const solid = vehicles.filter((vehicle) => vehicle.opacity > 0.99);
   for (let first = 0; first < solid.length; first++) {
     for (let second = first + 1; second < solid.length; second++) {

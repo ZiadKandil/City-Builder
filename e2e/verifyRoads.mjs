@@ -86,10 +86,10 @@ await tap("placement-cancel");
 await tap("active-tool");
 check(!(await visible("active-tool")), "tapping Deselect clears the tool");
 
-await page.evaluate(() => window.cityGame.debugBuildRoad("street", [-4, -9], [0, -9]));
-await lookAt(-16, -136, 180, 0);
+await page.evaluate(() => window.cityGame.debugBuildRoad("street", [3, -9], [7, -9]));
+await lookAt(80, -136, 180, 0);
 await page.waitForTimeout(400);
-const segmentPoint = await screenOf(-1, -8);
+const segmentPoint = await screenOf(5, -8);
 await page.mouse.click(segmentPoint.x, segmentPoint.y);
 await page.waitForTimeout(300);
 check(await visible("road-card"), "tapping a road opens its card");
@@ -101,28 +101,28 @@ check((await clippedCardText()).length === 0, `no clipped text in the road card 
 await shot("r05-road-card");
 await tap("road-action-widen");
 await page.waitForTimeout(300);
-check((await roadAt(-1, -8)).lanesPerDirection === 2, "Widen adds a lane in each direction");
+check((await roadAt(5, -8)).lanesPerDirection === 2, "Widen adds a lane in each direction");
 await tap("road-action-widen");
 await page.waitForTimeout(300);
-check((await roadAt(-1, -8)).lanesPerDirection === 2, "widening into the road next to it is refused");
+check((await roadAt(5, -8)).lanesPerDirection === 2, "widening into the road next to it is refused");
 await page.waitForFunction(() => document.querySelector(".toast").textContent.includes("Remove or move"), null, { timeout: 8000 }).catch(() => undefined);
 const toastText = await page.locator(".toast").textContent();
 check(toastText.includes("Remove or move"), `the refusal says to remove or move what is in the way (${toastText})`);
 await shot("r06-widen-blocked");
 await tap("dock-undo");
 await page.waitForTimeout(300);
-check((await roadAt(-1, -8)).lanesPerDirection === 1, "Undo restores the previous lanes");
+check((await roadAt(5, -8)).lanesPerDirection === 1, "Undo restores the previous lanes");
 
 await page.mouse.click(5, 300);
-await lookAt(344, -184, 220, 1);
+await lookAt(344, -152, 220, 1);
 await page.waitForTimeout(900);
 await tap("dock-roads");
 await tap("tool-avenue");
-await dragTiles([18, -12], [24, -12]);
+await dragTiles([18, -10], [24, -10]);
 await page.waitForTimeout(300);
 await tap("placement-confirm");
 await page.waitForTimeout(300);
-check((await roadAt(21, -12))?.kind === "avenue", "drawing works correctly after rotating the view");
+check((await roadAt(21, -10))?.kind === "avenue", "drawing works correctly after rotating the view");
 await shot("r07-rotated-avenue");
 
 await lookAt(344, -64, 220, 1);

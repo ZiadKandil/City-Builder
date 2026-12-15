@@ -17,6 +17,7 @@ import {
   type RoadTile,
 } from "../roads/roadTypes";
 import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
+import { findHighwayConnections, rampSegments, type Carriageway, type RampRole } from "../highway/highwayLayout";
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
 
 export type TurnKind = "straight" | "left" | "right" | "u-turn";
@@ -41,6 +42,14 @@ export interface CrossingOnLink {
   exit: number;
 }
 
+export interface HighwayLinkInfo {
+  connectionKey: string;
+  carriageway: Carriageway;
+  role: RampRole;
+  alongStart: number;
+  alongEnd: number;
+}
+
 export interface LaneLink {
   id: number;
   tileKey: string;
@@ -55,6 +64,7 @@ export interface LaneLink {
   junction: JunctionMovement | null;
   crossings: CrossingOnLink[];
   laneGroupKey: string;
+  highway: HighwayLinkInfo | null;
 }
 
 export interface JunctionInfo {
@@ -202,6 +212,7 @@ class LaneGraphBuilder {
 
   build(): LaneGraph {
     for (const tile of this.tiles) this.buildTile(tile);
+    this.buildRamps();
     this.connectLinks();
     this.attachCrossings();
     this.computeConflicts();
@@ -228,9 +239,36 @@ class LaneGraphBuilder {
       junction,
       crossings: [],
       laneGroupKey,
+      highway: null,
     };
     this.links.push(link);
     return link;
+  }
+
+  private buildRamps(): void {
+    for (const connection of findHighwayConnections(this.tiles)) {
+      rampSegments(connection).forEach((segment, index) => {
+        const path = new PolylinePath(segment.points);
+        const key = `highway:${connection.key}:${segment.role}:${index}`;
+        const curved = segment.role === "exit-curve" || segment.role === "entry-curve";
+        this.links.push({
+          id: this.links.length,
+          tileKey: key,
+          path,
+          speedLimit: curved ? curveSpeedLimit(path, segment.speedLimit) : segment.speedLimit,
+          next: [],
+          previous: [],
+          laneNeighbours: [],
+          laneIndex: 0,
+          laneCount: 1,
+          turn: "straight",
+          junction: null,
+          crossings: [],
+          laneGroupKey: key,
+          highway: { connectionKey: connection.key, carriageway: connection.carriageway, role: segment.role, alongStart: segment.alongStart, alongEnd: segment.alongEnd },
+        });
+      });
+    }
   }
 
   private buildTile(tile: RoadTile): void {

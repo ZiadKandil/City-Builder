@@ -6,10 +6,17 @@ import { PedestrianSystem, type Pedestrian } from "./pedestrians";
 import { junctionSignalOffset, signalAspect, type SignalAspect } from "./signals";
 import { VehicleSystem, type CrossingState, type NearbyPedestrian, type TrafficEnvironment, type Vehicle } from "./vehicles";
 import { buildWalkGraph, type WalkGraph } from "./walkGraph";
+import { HighwayTraffic, type HighwayObstacle, type HighwayVehicle } from "../highway/highwayTraffic";
+import { findHighwayConnections, HIGHWAY_LANES } from "../highway/highwayLayout";
+import { carriagewayAlongOf } from "./vehicles";
 
 const GRID_CELL_METRES = 8;
 const SPAWN_INTERVAL_SECONDS = 0.5;
 const FREE_FLOW_SPEED_RATIO = 0.6;
+const DIVERGE_OVERLAP_FRACTION = 0.55;
+const MERGE_OVERLAP_FRACTION = 0;
+const EXIT_SHARE_PER_DEFICIT = 0.6;
+const MINIMUM_EXIT_SHARE = 0.03;
 
 export interface TrafficSummary {
   movingVehicles: number;
@@ -30,7 +37,11 @@ export class TrafficSystem {
   locator = new LinkLocator(this.graph);
   readonly vehicles: VehicleSystem;
   readonly pedestrians: PedestrianSystem;
+  readonly highway: HighwayTraffic;
   time = 0;
+  arrivalsFromHighway = 0;
+  departuresToHighway = 0;
+  private divergeLinkByConnection = new Map<string, number>();
   private builtVersion = -1;
   private crossingStates: CrossingState[] = [];
   private spawnTimer = 0;
@@ -42,6 +53,8 @@ export class TrafficSystem {
   constructor(seed: number) {
     this.vehicles = new VehicleSystem(createRandom(seed ^ 0x51f15e));
     this.pedestrians = new PedestrianSystem(createRandom(seed ^ 0x2c1b3d));
+    this.highway = new HighwayTraffic(createRandom(seed ^ 0x4817a3));
+    this.highway.configure([]);
     this.environment = {
       graph: this.graph,
       locator: this.locator,
@@ -49,6 +62,8 @@ export class TrafficSystem {
       crossingStates: this.crossingStates,
       signalAspectFor: (link) => this.signalAspectFor(link),
       pedestriansNear: (x, z, radius) => this.pedestriansNear(x, z, radius),
+      mergeAllowed: (carriageway, along, speed, length) => this.highway.canMerge(carriageway, along, speed, length),
+      highwayLeaderAhead: (carriageway, along) => this.highway.leaderAhead(carriageway, along),
     };
   }
 
@@ -61,6 +76,11 @@ export class TrafficSystem {
     this.signalOffsets.clear();
     this.crossingStates = this.graph.crossings.map(emptyCrossingState);
     this.vehicles.setFleetTarget(this.graph);
+    const connections = findHighwayConnections(network.all());
+    this.highway.configure(connections);
+    this.vehicles.arrivalsByHighway = connections.length > 0;
+    this.divergeLinkByConnection.clear();
+    for (const link of this.graph.links) if (link.highway?.role === "diverge") this.divergeLinkByConnection.set(link.highway.connectionKey, link.id);
     this.vehicles.remapToGraph(this.graph, this.locator);
     this.pedestrians.remapToGraph(this.walk);
     this.environment.graph = this.graph;
@@ -99,13 +119,21 @@ export class TrafficSystem {
   capturePreviousPoses(): void {
     this.vehicles.capturePreviousPoses();
     this.pedestrians.capturePreviousPoses();
+    this.highway.capturePreviousPoses();
   }
 
   private advanceWithoutCapture(dt: number): void {
     this.time += dt;
     this.environment.time = this.time;
     this.rebuildPedestrianGrid();
+    this.stepHighway(dt);
     this.vehicles.step(this.environment, dt);
+    for (const merged of this.vehicles.takeMerged()) {
+      const link = this.graph.links[merged.linkId];
+      if (!link?.highway) continue;
+      this.highway.adoptMergedVehicle(merged, link.highway.carriageway, link.highway.alongEnd);
+      this.departuresToHighway++;
+    }
     this.rebuildVehicleGrid();
     const reports = this.vehicles.crossingReports;
     const vehicleStates = this.graph.crossings.map((_, index) => {
@@ -137,6 +165,35 @@ export class TrafficSystem {
       if (this.graph.links.length > 0) this.vehicles.spawn(this.graph, this.time);
       if (this.walk.edges.length > 0) this.pedestrians.spawn(this.walk);
     }
+  }
+
+  private stepHighway(dt: number): void {
+    const obstacles: HighwayObstacle[] = [];
+    for (const vehicle of this.vehicles.vehicles) {
+      const link = this.graph.links[vehicle.linkId];
+      const info = link?.highway;
+      if (!info || (info.role !== "diverge" && info.role !== "merge")) continue;
+      const fraction = vehicle.distance / Math.max(link.path.length, 0.1);
+      const overlaps = info.role === "diverge" ? fraction < DIVERGE_OVERLAP_FRACTION : fraction >= MERGE_OVERLAP_FRACTION;
+      if (overlaps) obstacles.push({ carriageway: info.carriageway, lane: HIGHWAY_LANES - 1, along: carriagewayAlongOf(link, vehicle.distance), speed: vehicle.speed, length: vehicle.length });
+    }
+    this.highway.setObstacles(obstacles);
+    const target = this.vehicles.fleetTarget;
+    const deficit = target > 0 ? (target - this.vehicles.vehicles.length) / target : 0;
+    this.highway.exitShare = this.divergeLinkByConnection.size > 0 && target > 0 ? Math.max(MINIMUM_EXIT_SHARE, deficit * EXIT_SHARE_PER_DEFICIT) : 0;
+    this.highway.step(dt, (vehicle, connectionKey, overshoot) => this.acceptHighwayExit(vehicle, connectionKey, overshoot));
+  }
+
+  private acceptHighwayExit(vehicle: HighwayVehicle, connectionKey: string, overshoot: number): boolean {
+    const linkId = this.divergeLinkByConnection.get(connectionKey);
+    if (linkId === undefined) return false;
+    if (this.vehicles.vehicles.length > this.vehicles.fleetTarget + 10) return false;
+    const link = this.graph.links[linkId];
+    const distance = Math.min(overshoot, link.path.length - 1);
+    if (!this.vehicles.hasRoomAtStart(linkId, distance, vehicle.length)) return false;
+    this.vehicles.adoptFromHighway(vehicle, linkId, distance, this.graph);
+    this.arrivalsFromHighway++;
+    return true;
   }
 
   crossingState(crossingId: number): CrossingState | undefined {
@@ -238,6 +295,7 @@ export class TrafficSystem {
   clear(): void {
     this.vehicles.clear();
     this.pedestrians.clear();
+    this.highway.reset();
     this.builtVersion = -1;
     this.time = 0;
   }

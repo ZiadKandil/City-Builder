@@ -78,7 +78,7 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(firstVersionSave);
-    expect(upgraded.version).toBe(4);
+    expect(upgraded.version).toBe(5);
     expect(upgraded.world.roads).toEqual([]);
     expect(upgraded.world.statistics.services.police).toEqual({ coveredHomesPercent: 0, capacityPercent: 0 });
     expect(upgraded.world.statistics.services.health).toBeDefined();
@@ -105,7 +105,31 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(roadsSave);
-    expect(upgraded.version).toBe(4);
-    expect(upgraded.world.roads).toEqual([{ x: 1, z: 2, kind: "street", connections: 10, pavement: true, parking: false, lanesPerDirection: 1, trafficLights: false, crossing: false }]);
+    expect(upgraded.version).toBe(5);
+    expect(upgraded.world.roads).toEqual([{ x: 1, z: 2, kind: "street", connections: 10, pavement: true, parking: false, lanesPerDirection: 1, trafficLights: false, crossing: false, cityGate: false }]);
+  });
+
+  it("clears roads that sat where the highway now runs when upgrading a version-4 save", () => {
+    const tile = (x: number, z: number, connections: number) => ({ x, z, kind: "street", connections, pavement: true, parking: false, lanesPerDirection: 1, trafficLights: false, crossing: false });
+    const save = {
+      version: 4,
+      slotId: "auto",
+      savedAtIso: "2026-12-15T00:00:00.000Z",
+      summary: { cityName: "Old Town", population: 0, dateLabel: "1 Jan 2027" },
+      world: {
+        cityId: "o",
+        cityName: "Old Town",
+        seed: 3,
+        foundedAtIso: "",
+        elapsedGameMinutes: 0,
+        speed: 1,
+        camera: { targetX: 0, targetZ: 0, viewHeightMetres: 200, rotationQuarterTurns: 0 },
+        statistics: {},
+        roads: [tile(0, -13, 5), tile(0, -12, 5), tile(0, -11, 5), tile(0, -10, 1)],
+      },
+    };
+    const upgraded = migrateSave(save);
+    expect(upgraded.version).toBe(5);
+    expect(upgraded.world.roads.map((road) => [road.x, road.z, road.connections])).toEqual([[0, -11, 4], [0, -10, 1]]);
   });
 });

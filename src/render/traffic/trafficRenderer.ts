@@ -26,7 +26,8 @@ const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;
 const INDICATOR_BLINKS_PER_SECOND = 1.5;
-const TELEPORT_DISTANCE_METRES = 12;
+const TELEPORT_DISTANCE_METRES = 25;
+const CULLING_MARGIN_METRES = 12;
 const ASPHALT_SURFACE_HEIGHT = ROAD_HEIGHTS.asphalt;
 
 const PAINT_COLOURS = [0xf2f2f0, 0xf2f2f0, 0xb8bcc2, 0x8d9299, 0x2a2c30, 0x1f2f4f, 0x8c1c1c, 0x2f4a36, 0xc9b99a, 0x2f6db5, 0x6d6f73];
@@ -125,6 +126,15 @@ function paletteColour(palette: number[], seed: number, into: Color): Color {
   return into.setHex(palette[Math.floor(seed * palette.length) % palette.length]);
 }
 
+export interface VisibleBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "braking" | "indicator" | "x" | "z" | "headingX" | "headingZ" | "previousX" | "previousZ" | "previousHeadingX" | "previousHeadingZ"> & { state: string };
+
 export class TrafficRenderer {
   private readonly bodies = new Map<VehicleKind, InstancedLayer>();
   private readonly lamps = new Map<VehicleKind, InstancedLayer>();
@@ -154,8 +164,8 @@ export class TrafficRenderer {
     this.signalLamps = createLayer(scene, buildSignalLampGeometry(), lampMaterial(SIGNAL_LAMP_ON, SIGNAL_LAMP_OFF, SIGNAL_ROLE_STATE), SIGNAL_CAPACITY, true, false);
   }
 
-  update(traffic: TrafficSystem, interpolation: number, realTimeSeconds: number): void {
-    this.updateVehicles(traffic.vehicles.vehicles, interpolation, realTimeSeconds);
+  update(traffic: TrafficSystem, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
+    this.updateVehicles([traffic.vehicles.vehicles, traffic.highway.vehicles], interpolation, realTimeSeconds, visible);
     this.updatePedestrians(traffic.pedestrians.pedestrians, interpolation);
     this.updateSignals(traffic);
   }
@@ -172,10 +182,11 @@ export class TrafficRenderer {
     };
   }
 
-  private updateVehicles(vehicles: Vehicle[], interpolation: number, realTimeSeconds: number): void {
+  private updateVehicles(groups: ReadonlyArray<readonly RenderableVehicle[]>, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
     const counts = new Map<VehicleKind, number>(VEHICLE_KINDS.map((kind) => [kind, 0]));
     const blinkOn = (realTimeSeconds * INDICATOR_BLINKS_PER_SECOND) % 1 < 0.5 ? 1 : 0;
-    for (const vehicle of vehicles) {
+    for (const vehicles of groups) for (const vehicle of vehicles) {
+      if (vehicle.x < visible.minX - CULLING_MARGIN_METRES || vehicle.x > visible.maxX + CULLING_MARGIN_METRES || vehicle.z < visible.minZ - CULLING_MARGIN_METRES || vehicle.z > visible.maxZ + CULLING_MARGIN_METRES) continue;
       const body = this.bodies.get(vehicle.kind)!;
       const lamp = this.lamps.get(vehicle.kind)!;
       const index = counts.get(vehicle.kind)!;

@@ -25,6 +25,9 @@ import { ActiveToolBar } from "./ui/activeToolBar";
 import { isRoadTool, RoadTools } from "./tools/roadTools";
 import { groundGridOpacity } from "./render/ground";
 import { pointInsideRoad } from "./sim/roads/roadFootprint";
+import { findHighwayConnections, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "./sim/highway/highwayLayout";
+import { cityGatePillars } from "./render/cityGateRenderer";
+import type { RoadTile } from "./sim/roads/roadTypes";
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
@@ -191,6 +194,15 @@ export class Game {
     };
   }
 
+  debugHighway() {
+    const traffic = this.simulation.traffic;
+    return {
+      arrivals: traffic.arrivalsFromHighway,
+      departures: traffic.departuresToHighway,
+      vehicles: traffic.highway.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, lane: vehicle.lane, x: vehicle.x, z: vehicle.z, speed: vehicle.speed })),
+    };
+  }
+
   debugSetTrafficControl(tileX: number, tileZ: number, control: "traffic-light" | "crosswalk"): { valid: boolean; reason: string | null } {
     const proposal = proposeTrafficControl(this.simulation.roads, { x: tileX, z: tileZ }, control);
     if (proposal.valid) {
@@ -224,7 +236,10 @@ export class Game {
     } else if (this.menu.isOpen && !this.simulation.world.cityName) {
       this.view.cameraRig.target.x += MENU_BACKDROP_DRIFT_METRES_PER_SECOND * deltaSeconds;
     }
-    this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000);
+    const visible = this.view.cameraRig.visibleGroundBounds(20);
+    this.refreshStaticWorld();
+    this.view.highway.update(visible.minX, visible.maxX, visible.minZ, visible.maxZ);
+    this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
     this.view.render(deltaSeconds);
     this.framesRendered++;
     requestAnimationFrame(this.frame);
@@ -417,9 +432,45 @@ export class Game {
     this.lastAutosave = Math.min(this.lastAutosave, performance.now() - AUTOSAVE_INTERVAL_MS + 3000);
   }
 
+  private staticWorldVersion = -1;
+  private staticWorldSimulation: Simulation | null = null;
+
+  private refreshStaticWorld(): void {
+    const roads = this.simulation.roads;
+    if (this.staticWorldVersion !== roads.version || this.staticWorldSimulation !== this.simulation) {
+      this.staticWorldVersion = roads.version;
+      this.staticWorldSimulation = this.simulation;
+      this.view.highway.setConnections(findHighwayConnections(roads.all()));
+    }
+    const name = this.simulation.world.cityName;
+    this.view.highway.setCityName(name);
+    this.view.cityGate.update(this.cityGateTile(), name);
+  }
+
+  private cityGateTileCache: { version: number; simulation: Simulation | null; tile: RoadTile | null } = { version: -1, simulation: null, tile: null };
+
+  private cityGateTile(): RoadTile | null {
+    const roads = this.simulation.roads;
+    const cache = this.cityGateTileCache;
+    if (cache.version !== roads.version || cache.simulation !== this.simulation) {
+      let found: RoadTile | null = null;
+      for (const tile of roads.all()) if (tile.cityGate) found = tile;
+      this.cityGateTileCache = { version: roads.version, simulation: this.simulation, tile: found };
+    }
+    return this.cityGateTileCache.tile;
+  }
+
   private refreshTreeClearance(): void {
     const roads = this.simulation.roads;
-    this.view.trees.setHiddenTreeFilter(roads.size === 0 ? null : (tree) => pointInsideRoad(roads, tree.x, tree.z, 1.2 * tree.scale));
+    const gate = this.cityGateTile();
+    const pillars = gate ? cityGatePillars(gate) : [];
+    const insideHighway = (z: number, margin: number) => z > HIGHWAY_NORTH_EDGE_Z - margin && z < HIGHWAY_SOUTH_EDGE_Z + margin;
+    this.view.trees.setHiddenTreeFilter((tree) => {
+      const margin = 1.2 * tree.scale;
+      if (insideHighway(tree.z, margin)) return true;
+      if (pillars.some((pillar) => Math.hypot(pillar.x - tree.x, pillar.z - tree.z) < 3 + margin)) return true;
+      return roads.size > 0 && pointInsideRoad(roads, tree.x, tree.z, margin);
+    });
   }
 
   private undo(): void {

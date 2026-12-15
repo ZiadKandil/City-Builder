@@ -1,9 +1,10 @@
 import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeDemolish, proposeRoad, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
 import { describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
+import { isHighwayConnection } from "../sim/highway/highwayLayout";
 
 import type { Simulation } from "../sim/simulation";
 import type { CameraRig } from "../render/cameraRig";
@@ -30,6 +31,8 @@ const TRAFFIC_CONTROL_TOOLS: Record<string, TrafficControl> = {
   "traffic-light": "traffic-light",
   crosswalk: "crosswalk",
 };
+
+const TAP_TOOLS = new Set(["slip-roads", "city-gate", ...Object.keys(TRAFFIC_CONTROL_TOOLS)]);
 
 const FLOW_DESCRIPTIONS = {
   empty: "quiet, no cars right now",
@@ -58,7 +61,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id in UPGRADE_TOOLS || tool.id in TRAFFIC_CONTROL_TOOLS || tool.id === "remove-road";
+  return tool.id in ROAD_TOOL_SPECS || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
 }
 
 export class RoadTools {
@@ -179,6 +182,12 @@ export class RoadTools {
     if (tool.id === "remove-road") return proposeDemolish(network, path);
     const control = TRAFFIC_CONTROL_TOOLS[tool.id];
     if (control) return proposeTrafficControl(network, this.dragEnd, control);
+    if (tool.id === "slip-roads") return proposeSlipRoads(network, this.dragEnd);
+    if (tool.id === "city-gate") {
+      let currentGate: RoadTile | null = null;
+      for (const tile of network.all()) if (tile.cityGate) currentGate = tile;
+      return proposeCityGate(network, this.dragEnd, currentGate);
+    }
     return null;
   }
 
@@ -216,8 +225,9 @@ export class RoadTools {
       warning = "No pavement: people will walk on the road and slow traffic.";
     }
     const isRemoval = this.activeTool?.id === "remove-road";
-    const isTrafficControl = !!this.activeTool && this.activeTool.id in TRAFFIC_CONTROL_TOOLS;
+    const isTrafficControl = !!this.activeTool && TAP_TOOLS.has(this.activeTool.id) && this.activeTool.id !== "slip-roads";
     if (isTrafficControl && proposal.valid) detailLines.push(proposal.summary);
+    if (proposal.valid && proposal.title.includes("Slip Roads")) detailLines.push("Exit and entrance ramps join the highway");
     this.context.placementCard.show(
       {
         title: isTrafficControl ? proposal.title : `${proposal.title} · ${proposal.summary}`,
@@ -308,8 +318,9 @@ export class RoadTools {
     const controlActions = [
       ...(tile.trafficLights ? [{ id: "remove-traffic-light", label: "Lights", detail: "Remove", enabled: true }] : []),
       ...(tile.crossing ? [{ id: "remove-crosswalk", label: "Crosswalk", detail: "Remove", enabled: true }] : []),
+      ...(tile.cityGate ? [{ id: "remove-city-gate", label: "Gate", detail: "Remove", enabled: true }] : []),
     ];
-    const controlText = [tile.trafficLights ? "traffic lights" : null, tile.crossing ? "zebra crosswalk" : null].filter(Boolean).join(" · ");
+    const controlText = [tile.trafficLights ? "traffic lights" : null, tile.crossing ? "zebra crosswalk" : null, tile.cityGate ? "City Gate" : null, isHighwayConnection(tile) ? "slip roads to the highway" : null].filter(Boolean).join(" · ");
     const parkingText = tile.parking ? `${segmentTiles.reduce((total, entry) => total + parkingBaysOf(roads, entry), 0)} parking bays` : "no parking";
     this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
     this.context.roadCard.show(
@@ -351,12 +362,15 @@ function inspectorProposal(actionId: string, roads: Simulation["roads"], segment
   if (actionId === "remove") return proposeDemolish(roads, segment);
   if (actionId === "remove-traffic-light") return proposeTrafficControlRemoval(roads, tile, "traffic-light");
   if (actionId === "remove-crosswalk") return proposeTrafficControlRemoval(roads, tile, "crosswalk");
+  if (actionId === "remove-city-gate") return proposeCityGateRemoval(roads, tile);
   return proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
 }
 
 function firstUseHint(toolId: string): string {
   if (toolId === "traffic-light") return "Tap a junction where three or four roads meet.";
   if (toolId === "crosswalk") return "Tap a straight piece of road.";
+  if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
+  if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";
 }

@@ -2,6 +2,7 @@ import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps } from "./
 import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { findTool } from "../catalog";
+import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
 import {
   armDirections,
   crossSectionOf,
@@ -59,8 +60,17 @@ function trafficControlTool(control: TrafficControl): { costUsd: number; upkeepM
   return { costUsd: tool?.costUsd ?? 0, upkeepMonthlyUsd: tool?.upkeepMonthlyUsd ?? 0 };
 }
 
+function catalogPrice(toolId: string): { costUsd: number; upkeepMonthlyUsd: number } {
+  const tool = findTool(toolId);
+  return { costUsd: tool?.costUsd ?? 0, upkeepMonthlyUsd: tool?.upkeepMonthlyUsd ?? 0 };
+}
+
 export function tileUpkeepUsd(tile: RoadTile): number {
-  const controls = (tile.trafficLights ? trafficControlTool("traffic-light").upkeepMonthlyUsd : 0) + (tile.crossing ? trafficControlTool("crosswalk").upkeepMonthlyUsd : 0);
+  const controls =
+    (tile.trafficLights ? trafficControlTool("traffic-light").upkeepMonthlyUsd : 0) +
+    (tile.crossing ? trafficControlTool("crosswalk").upkeepMonthlyUsd : 0) +
+    (tile.cityGate ? catalogPrice("city-gate").upkeepMonthlyUsd : 0) +
+    (isHighwayConnection(tile) ? catalogPrice("slip-roads").upkeepMonthlyUsd : 0);
   return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3 + controls;
 }
 
@@ -98,6 +108,46 @@ export function proposeTrafficControlRemoval(view: RoadView, coordinate: TileCoo
   if (tile && present) changes.set(tileKey(tile.x, tile.z), control === "traffic-light" ? { ...tile, trafficLights: false } : { ...tile, crossing: false });
   const title = control === "traffic-light" ? "Remove Traffic Lights" : "Remove Crosswalk";
   return finishProposal(view, changes, 0, present ? 1 : 0, title, "", "Nothing to remove here.");
+}
+
+export function slipRoadPath(coordinate: TileCoordinate): TileCoordinate[] | null {
+  if (coordinate.z < HIGHWAY_FIRST_ROW - 1 || coordinate.z > HIGHWAY_LAST_ROW + 1) return null;
+  const middleRow = (HIGHWAY_FIRST_ROW + HIGHWAY_LAST_ROW) / 2;
+  if (coordinate.z >= middleRow) return [2, 1, 0, -1].map((step) => ({ x: coordinate.x, z: SOUTH_CONNECTION_ROW + step }));
+  return [0, 1, 2, 3].map((step) => ({ x: coordinate.x, z: NORTH_CONNECTION_ROW - 2 + step }));
+}
+
+export function proposeSlipRoads(view: RoadView, coordinate: TileCoordinate): RoadProposal {
+  const path = slipRoadPath(coordinate);
+  const avenue = findTool("avenue");
+  if (!path) return refusedProposal("Slip Roads", 0, "Tap the highway where you want slip roads.");
+  return proposeRoad(view, path, { kind: "avenue", parking: false, costPerTileUsd: avenue?.costUsd ?? 0 });
+}
+
+export function proposeCityGate(view: RoadView, coordinate: TileCoordinate, currentGate: RoadTile | null): RoadProposal {
+  const tile = view.get(coordinate.x, coordinate.z);
+  const changes: RoadChanges = new Map();
+  let problem: string | null = null;
+  if (!tile || !isStraight(tile.connections)) problem = "The City Gate stands over a straight piece of road.";
+  else if (tile.cityGate) problem = "The City Gate is already here.";
+  if (tile && !problem) {
+    changes.set(tileKey(tile.x, tile.z), { ...tile, cityGate: true });
+    if (currentGate && (currentGate.x !== tile.x || currentGate.z !== tile.z)) changes.set(tileKey(currentGate.x, currentGate.z), { ...currentGate, cityGate: false });
+  }
+  const moving = !!currentGate && !problem;
+  const proposal = finishProposal(view, changes, problem ? 0 : catalogPrice("city-gate").costUsd, 1, moving ? "Move City Gate" : "City Gate", "An arch over the road that welcomes everyone to your city", "Tap a road.");
+  if (problem) {
+    proposal.valid = false;
+    proposal.reason = problem;
+  }
+  return proposal;
+}
+
+export function proposeCityGateRemoval(view: RoadView, coordinate: TileCoordinate): RoadProposal {
+  const tile = view.get(coordinate.x, coordinate.z);
+  const changes: RoadChanges = new Map();
+  if (tile?.cityGate) changes.set(tileKey(tile.x, tile.z), { ...tile, cityGate: false });
+  return finishProposal(view, changes, 0, tile?.cityGate ? 1 : 0, "Remove City Gate", "", "Nothing to remove here.");
 }
 
 export function planPath(start: TileCoordinate, end: TileCoordinate): TileCoordinate[] {
@@ -149,7 +199,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -218,7 +268,8 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
     if (!tile) continue;
     const staleCrossing = tile.crossing && !isStraight(tile.connections);
     const staleLights = tile.trafficLights && armDirections(tile.connections).length < 3;
-    if (staleCrossing || staleLights) changes.set(key, { ...tile, crossing: staleCrossing ? false : tile.crossing, trafficLights: staleLights ? false : tile.trafficLights });
+    const staleGate = tile.cityGate && !isStraight(tile.connections);
+    if (staleCrossing || staleLights || staleGate) changes.set(key, { ...tile, crossing: staleCrossing ? false : tile.crossing, trafficLights: staleLights ? false : tile.trafficLights, cityGate: staleGate ? false : tile.cityGate });
   }
 }
 
@@ -229,10 +280,40 @@ function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, t
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };
 }
 
-export function proposeRoad(view: RoadView, path: TileCoordinate[], spec: RoadBuildSpec): RoadProposal {
+function refusedProposal(title: string, tileCount: number, reason: string, blockers: RoadTile[] = []): RoadProposal {
+  return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount, title, summary: `${tileCount} tile${tileCount === 1 ? "" : "s"}`, valid: false, reason, blockers };
+}
+
+function nearbyConnectionBlockers(view: RoadView, changes: RoadChanges, connectionTile: RoadTile): RoadTile[] {
+  const own = connectionFromTile(connectionTile);
+  if (!own) return [];
+  const overlay = new OverlayRoadView(view, changes);
+  const blockers: RoadTile[] = [];
+  for (let dx = -HIGHWAY_CONNECTION_SPACING_TILES + 1; dx < HIGHWAY_CONNECTION_SPACING_TILES; dx++) {
+    if (dx === 0) continue;
+    const other = overlay.get(connectionTile.x + dx, connectionTile.z);
+    const otherConnection = other ? connectionFromTile(other) : null;
+    if (other && otherConnection && connectionsTooClose(own, otherConnection)) blockers.push(other);
+  }
+  return blockers;
+}
+
+export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spec: RoadBuildSpec): RoadProposal {
   const changes: RoadChanges = new Map();
-  const title = spec.parking ? "Street + Parking" : ROAD_KIND_LABELS[spec.kind];
+  const baseTitle = spec.parking ? "Street + Parking" : ROAD_KIND_LABELS[spec.kind];
+  let title = baseTitle;
   let paidTiles = 0;
+  let path = requestedPath;
+  let highwayLink: { coordinate: TileCoordinate; direction: Direction } | null = null;
+  const bandIndex = path.findIndex((coordinate) => isHighwayRow(coordinate.z));
+  if (bandIndex === 0) return refusedProposal(title, path.length, "The highway runs here. Start your road outside it and drag up to the highway to connect.");
+  if (bandIndex > 0) {
+    const last = path[bandIndex - 1];
+    const direction = highwayDirectionFromRow(last.z) as Direction | 0;
+    if (direction === 0 || directionBetween(last, path[bandIndex]) !== direction) return refusedProposal(title, path.length, "Roads can only meet the highway straight on.");
+    path = path.slice(0, bandIndex);
+    highwayLink = { coordinate: last, direction };
+  }
   path.forEach((coordinate, index) => {
     const previous = path[index - 1];
     const next = path[index + 1];
@@ -293,14 +374,28 @@ export function proposeRoad(view: RoadView, path: TileCoordinate[], spec: RoadBu
     neighbour.connections |= oppositeDirection(direction);
     changes.set(tileKey(neighbour.x, neighbour.z), neighbour);
   }
-  if (path.length === 1) {
+  let slipRoadCost = 0;
+  if (highwayLink) {
+    const key = tileKey(highwayLink.coordinate.x, highwayLink.coordinate.z);
+    const linkTile = changes.get(key);
+    if (!linkTile || (linkTile.connections & ~highwayLink.direction) === 0) return refusedProposal(title, path.length, "Drag a longer road to connect it to the highway.");
+    const alreadyLinked = !!view.get(linkTile.x, linkTile.z) && isHighwayConnection(view.get(linkTile.x, linkTile.z)!);
+    linkTile.connections |= highwayLink.direction;
+    if (!alreadyLinked) {
+      slipRoadCost = catalogPrice("slip-roads").costUsd;
+      title = `${baseTitle} + Slip Roads`;
+      const blockers = nearbyConnectionBlockers(view, changes, linkTile);
+      if (blockers.length > 0) return refusedProposal(title, path.length, `Too close to another highway connection. Leave ${HIGHWAY_CONNECTION_SPACING_TILES} tiles between slip roads.`, blockers);
+    }
+  }
+  if (path.length === 1 && !highwayLink) {
     const only = changes.get(tileKey(path[0].x, path[0].z));
     const isNewIsolated = only && only.connections === 0 && !view.get(path[0].x, path[0].z);
     if (isNewIsolated) {
       return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount: 1, title, summary: "1 tile", valid: false, reason: "Drag along the ground to draw a road.", blockers: [] };
     }
   }
-  const costUsd = paidTiles * spec.costPerTileUsd;
+  const costUsd = paidTiles * spec.costPerTileUsd + slipRoadCost;
   return finishProposal(view, changes, costUsd, path.length, title, `${path.length} tile${path.length === 1 ? "" : "s"}`, "This road is already here.");
 }
 

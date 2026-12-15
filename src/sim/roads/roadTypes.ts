@@ -12,6 +12,7 @@ export interface RoadTile {
   lanesPerDirection: number;
   trafficLights?: boolean;
   crossing?: boolean;
+  cityGate?: boolean;
 }
 
 export type Direction = 1 | 2 | 4 | 8;

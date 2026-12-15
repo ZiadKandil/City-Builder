@@ -1,5 +1,7 @@
 import { CURRENT_SAVE_VERSION, type SaveFile } from "./saveSchema";
 import { createEmptyServiceCoverage } from "../sim/worldState";
+import { isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../sim/highway/highwayLayout";
+import { NORTH, SOUTH } from "../sim/roads/roadTypes";
 
 export type SaveMigration = (olderSave: Record<string, unknown>) => Record<string, unknown>;
 
@@ -31,10 +33,23 @@ function addTrafficControls(save: Record<string, unknown>): Record<string, unkno
   return save;
 }
 
+function clearHighwayCorridor(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { roads?: Array<{ x: number; z: number; connections: number; cityGate?: boolean }> };
+  const roads = (world.roads ?? []).filter((tile) => !isHighwayRow(tile.z));
+  for (const tile of roads) {
+    if (tile.z === SOUTH_CONNECTION_ROW) tile.connections &= ~NORTH;
+    if (tile.z === NORTH_CONNECTION_ROW) tile.connections &= ~SOUTH;
+    tile.cityGate = false;
+  }
+  world.roads = roads;
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
   3: addTrafficControls,
+  4: clearHighwayCorridor,
 };
 
 export class SaveTooNewError extends Error {

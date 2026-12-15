@@ -1,4 +1,5 @@
-import type { RoadTile } from "./roads/roadTypes";
+import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
+import { HIGHWAY_SOUTH_EDGE_Z, SOUTH_CONNECTION_ROW } from "./highway/highwayLayout";
 
 export type GameSpeed = 0 | 1 | 2 | 4;
 
@@ -82,8 +83,19 @@ export function createNewWorld(seed: number, cityName: string, cityId: string, n
     foundedAtIso: nowIso,
     elapsedGameMinutes: 0,
     speed: 1,
-    camera: { targetX: 0, targetZ: 0, viewHeightMetres: 220, rotationQuarterTurns: 0 },
+    camera: { targetX: 8, targetZ: HIGHWAY_SOUTH_EDGE_Z + 8, viewHeightMetres: 220, rotationQuarterTurns: 0 },
     statistics: createEmptyStatistics(),
-    roads: [],
+    roads: createEntranceAvenue(),
   };
+}
+
+const ENTRANCE_AVENUE_TILES = 3;
+
+export function createEntranceAvenue(): RoadTile[] {
+  const tiles: RoadTile[] = [];
+  for (let step = 0; step < ENTRANCE_AVENUE_TILES; step++) {
+    const isLast = step === ENTRANCE_AVENUE_TILES - 1;
+    tiles.push({ x: 0, z: SOUTH_CONNECTION_ROW + step, kind: "avenue", connections: NORTH | (isLast ? 0 : SOUTH), pavement: true, parking: false, lanesPerDirection: 2, trafficLights: false, crossing: false, cityGate: false });
+  }
+  return tiles;
 }

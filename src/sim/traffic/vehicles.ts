@@ -7,7 +7,7 @@ import { planRoute } from "./routing";
 import type { SignalAspect } from "./signals";
 
 export type VehicleKind = "sedan" | "suv" | "van" | "truck";
-export type VehicleState = "driving" | "appearing" | "vanishing" | "parking" | "parked" | "leaving";
+export type VehicleState = "driving" | "appearing" | "vanishing" | "parking" | "parked" | "leaving" | "merged";
 type DestinationMode = "wander" | "park" | "leave";
 
 interface Destination {
@@ -76,6 +76,25 @@ export interface TrafficEnvironment {
   crossingStates: CrossingState[];
   signalAspectFor(link: LaneLink): SignalAspect | null;
   pedestriansNear(x: number, z: number, radius: number): NearbyPedestrian[];
+  mergeAllowed(carriageway: 0 | 1, along: number, speed: number, length: number): boolean;
+  highwayLeaderAhead(carriageway: 0 | 1, along: number): { along: number; speed: number; length: number } | null;
+}
+
+export interface HighwayHandover {
+  id: number;
+  kind: VehicleKind;
+  length: number;
+  width: number;
+  colourSeed: number;
+  speed: number;
+  x: number;
+  z: number;
+  headingX: number;
+  headingZ: number;
+  previousX: number;
+  previousZ: number;
+  previousHeadingX: number;
+  previousHeadingZ: number;
 }
 
 interface OccupancyEntry {
@@ -115,6 +134,7 @@ const LANE_CHANGE_LATERAL_SPEED = 1.2;
 const PARKING_LATERAL_SPEED = 0.9;
 const STOP_LINE_CLEARANCE = 0.4;
 const SIBLING_SHARED_METRES = 9;
+const MERGE_AWARENESS_METRES = 30;
 const PEDESTRIAN_STOP_CLEARANCE = 0.3;
 const EXIT_SPACE_MARGIN_METRES = 2.5;
 const LANE_CHANGE_GIVE_UP_METRES = 7;
@@ -133,6 +153,13 @@ const GIVE_UP_AFTER_STOPPED_SECONDS = 150;
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.55], ["suv", 0.25], ["van", 0.12], ["truck", 0.08]];
 const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
 const PARKABLE_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van"];
+const HIGHWAY_LEAVING_SHARE = 0.12;
+const FADE_IN_DEFICIT_WITH_HIGHWAY = 0.25;
+
+export function carriagewayAlongOf(link: LaneLink, distance: number): number {
+  const info = link.highway!;
+  return info.alongStart + (distance / Math.max(link.path.length, 0.1)) * (info.alongEnd - info.alongStart);
+}
 
 function idmAcceleration(profile: Profile, speed: number, desiredSpeed: number, gap: number, closingSpeed: number): number {
   const free = 1 - Math.pow(speed / Math.max(desiredSpeed, 0.1), 4);
@@ -144,6 +171,8 @@ function idmAcceleration(profile: Profile, speed: number, desiredSpeed: number, 
 export class VehicleSystem {
   vehicles: Vehicle[] = [];
   fleetTarget = 0;
+  arrivalsByHighway = false;
+  private mergedOut: Vehicle[] = [];
   private nextId = 1;
   private occupancy = new Map<number, OccupancyEntry[]>();
   private junctionOccupants = new Map<string, Map<number, number>>();
@@ -188,7 +217,8 @@ export class VehicleSystem {
       if (vehicle.state === "parked") this.updateParked(vehicle, environment);
       else this.updateMoving(vehicle, environment, dt);
     }
-    this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0));
+    for (const vehicle of this.vehicles) if (vehicle.state === "merged") this.mergedOut.push(vehicle);
+    this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0) && vehicle.state !== "merged");
     for (const vehicle of this.vehicles) this.place(vehicle, graph);
   }
 
@@ -235,7 +265,9 @@ export class VehicleSystem {
       const previousLength = environment.graph.links[previousId].path.length;
       return previousOccupants.every((entry) => previousLength - entry.distance + bay.alongLink > 22 || entry.vehicle.speed < 0.3);
     });
-    if (!clear || !behind) {
+    const bayLinkLength = environment.graph.links[bay.linkId].path.length;
+    const ahead = environment.graph.links[bay.linkId].next.every((nextId) => (this.occupancy.get(nextId) ?? []).every((entry) => bayLinkLength + entry.distance > bay.alongLink + vehicle.length + 3));
+    if (!clear || !behind || !ahead) {
       vehicle.parkedUntil = environment.time + 1.5;
       return;
     }
@@ -382,6 +414,10 @@ export class VehicleSystem {
         if (nextId === undefined) vehicle.route = [];
       }
       if (nextId === undefined) {
+        if (link.next.length === 0 && link.highway?.role === "merge") {
+          vehicle.state = "merged";
+          return;
+        }
         if (link.next.length === 0) {
           vehicle.distance = link.path.length;
           vehicle.speed = 0;
@@ -426,13 +462,16 @@ export class VehicleSystem {
       if (ahead >= 0) return ahead - bumper > 3 + Math.max(0, vehicle.speed - entry.vehicle.speed) * 1.5;
       return -ahead - bumper > 4 + Math.max(0, entry.vehicle.speed - vehicle.speed) * 2 + entry.vehicle.speed * 0.6;
     });
+    const continuationId = vehicle.route[1] !== undefined && targetLink.next.includes(vehicle.route[1]) ? vehicle.route[1] : targetLink.next[0];
+    const continuationLeader = continuationId === undefined ? undefined : (this.occupancy.get(continuationId) ?? []).find((entry) => entry.vehicle !== vehicle);
+    const safeAhead = !continuationLeader || targetLink.path.length - mapped + continuationLeader.distance - (continuationLeader.vehicle.length + vehicle.length) / 2 > 3 + Math.max(0, vehicle.speed - continuationLeader.vehicle.speed) * 1.5;
     const safeBehind = targetLink.previous.every((previousId) => (this.occupancy.get(previousId) ?? []).every((entry) => {
       if (entry.vehicle === vehicle) return true;
       const behind = mapped + this.linkLength(previousId) - entry.distance;
       return behind - (entry.vehicle.length + vehicle.length) / 2 > 4 + Math.max(0, entry.vehicle.speed - vehicle.speed) * 2 + entry.vehicle.speed * 0.6;
     }));
     const remaining = link.path.length - vehicle.distance;
-    if (!safe || !safeBehind) {
+    if (!safe || !safeAhead || !safeBehind) {
       if (remaining < LANE_CHANGE_GIVE_UP_METRES + (vehicle.speed * vehicle.speed) / 4) {
         vehicle.route = [];
         vehicle.destination = vehicle.destination && vehicle.destination.mode === "park" ? vehicle.destination : null;
@@ -489,6 +528,7 @@ export class VehicleSystem {
         junctionHandled = true;
       }
       this.considerCrossings(vehicle, link, offset, fromAlong, environment, stopAt);
+      if (link.highway?.role === "merge") this.handleMerge(vehicle, link, currentLink, offset, environment, profile, obstacle, stopAt);
       const destination = vehicle.destination;
       if (destination && destination.mode === "park" && destination.linkId === link.id && offset + destination.along > -1) {
         obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, 0);
@@ -498,7 +538,7 @@ export class VehicleSystem {
       const plannedId = vehicle.route[routeIndex];
       offset += link.path.length;
       if (plannedId === undefined && link.next.length === 0) {
-        stopAt(offset);
+        if (link.highway?.role !== "merge") stopAt(offset);
         break;
       }
       const nextId = plannedId ?? link.next[0];
@@ -526,6 +566,29 @@ export class VehicleSystem {
     return Math.max(-EMERGENCY_DECELERATION, acceleration);
   }
 
+  private handleMerge(vehicle: Vehicle, mergeLink: LaneLink, currentLink: LaneLink, offset: number, environment: TrafficEnvironment, profile: Profile, obstacle: (distance: number, speed: number) => void, stopAt: (distance: number) => void): void {
+    const info = mergeLink.highway!;
+    const myAlong = currentLink.highway ? carriagewayAlongOf(currentLink, vehicle.distance) : info.alongStart - offset;
+    const onMergeLink = mergeLink === currentLink;
+    if (!onMergeLink && vehicle.committedLinkId !== mergeLink.id) {
+      const allowed = environment.mergeAllowed(info.carriageway, myAlong, vehicle.speed, vehicle.length);
+      const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
+      const distanceToGate = offset - vehicle.length / 2;
+      if (!allowed) {
+        if (distanceToGate > brakingDistance * 0.6 + 1) {
+          stopAt(offset);
+          vehicle.indicator = -1;
+          return;
+        }
+      } else if (distanceToGate < brakingDistance + 8) {
+        vehicle.committedLinkId = mergeLink.id;
+      }
+    }
+    vehicle.indicator = -1;
+    const leader = environment.highwayLeaderAhead(info.carriageway, myAlong);
+    if (leader && (onMergeLink || leader.along > info.alongStart)) obstacle(leader.along - leader.length / 2 - myAlong, leader.speed);
+  }
+
   private considerLeaders(vehicle: Vehicle, link: LaneLink, offset: number, fromAlong: number, obstacle: (distance: number, speed: number) => void): void {
     const occupants = this.occupancy.get(link.id);
     if (occupants) {
@@ -536,6 +599,7 @@ export class VehicleSystem {
         break;
       }
     }
+    if (link.turn === "u-turn" && !link.junction) this.considerTurningNeighbours(vehicle, link, offset, fromAlong, obstacle);
     if (!link.junction) return;
     for (const siblingId of this.siblingLinks.get(link.laneGroupKey) ?? []) {
       if (siblingId === link.id) continue;
@@ -552,25 +616,44 @@ export class VehicleSystem {
   private considerMerges(vehicle: Vehicle, link: LaneLink, previousLink: LaneLink, offset: number, obstacle: (distance: number, speed: number) => void): void {
     if (link.previous.length < 2 || link.junction || previousLink.junction) return;
     const myDistanceToMerge = offset;
+    const mergeAwarenessMetres = link.highway ? Math.max(MERGE_AWARENESS_METRES, ...link.previous.map((id) => this.linkLength(id))) : MERGE_AWARENESS_METRES;
     for (const otherId of link.previous) {
       if (otherId === previousLink.id) continue;
       const occupants = this.occupancy.get(otherId);
       if (!occupants) continue;
       const otherLength = this.linkLength(otherId);
+      let nearestAhead: { vehicle: Vehicle; distanceToMerge: number } | null = null;
       for (let index = occupants.length - 1; index >= 0; index--) {
         const entry = occupants[index];
         if (entry.vehicle === vehicle) continue;
         const theirDistanceToMerge = otherLength - entry.distance;
-        if (theirDistanceToMerge > 30) break;
+        if (theirDistanceToMerge > mergeAwarenessMetres) break;
         const theyAreAhead = theirDistanceToMerge < myDistanceToMerge - 0.5 || (Math.abs(theirDistanceToMerge - myDistanceToMerge) <= 0.5 && entry.vehicle.id < vehicle.id);
-        if (theyAreAhead) obstacle(myDistanceToMerge - theirDistanceToMerge - entry.vehicle.length / 2, entry.vehicle.speed);
-        break;
+        if (!theyAreAhead) break;
+        nearestAhead = { vehicle: entry.vehicle, distanceToMerge: theirDistanceToMerge };
       }
+      if (nearestAhead) obstacle(myDistanceToMerge - nearestAhead.distanceToMerge - nearestAhead.vehicle.length / 2, nearestAhead.vehicle.speed);
     }
   }
 
   private linkLengthLookup: ((id: number) => number) | null = null;
   private readonly siblingLinks = new Map<string, number[]>();
+  private readonly deadEndTurnLinks = new Map<string, number[]>();
+
+  private considerTurningNeighbours(vehicle: Vehicle, link: LaneLink, offset: number, fromAlong: number, obstacle: (distance: number, speed: number) => void): void {
+    for (const otherId of this.deadEndTurnLinks.get(link.tileKey) ?? []) {
+      if (otherId === link.id) continue;
+      const otherLength = Math.max(this.linkLength(otherId), 0.1);
+      for (const entry of this.occupancy.get(otherId) ?? []) {
+        if (entry.vehicle === vehicle) continue;
+        const equivalentAlong = (entry.distance / otherLength) * link.path.length;
+        if (equivalentAlong < fromAlong - 0.001) continue;
+        if (Math.abs(equivalentAlong - fromAlong) <= 0.001 && entry.vehicle.id < vehicle.id) continue;
+        obstacle(offset + equivalentAlong - entry.vehicle.length / 2, entry.vehicle.speed);
+        break;
+      }
+    }
+  }
 
   private linkLength(id: number): number {
     return this.linkLengthLookup ? this.linkLengthLookup(id) : 0;
@@ -866,6 +949,11 @@ export class VehicleSystem {
     const links = graph.links;
     if (links.length === 0) return null;
     const excess = this.vehicles.length > this.fleetTarget + 3;
+    const highwayExits = links.filter((link) => link.highway?.role === "merge");
+    if (highwayExits.length > 0 && (excess || this.random() < HIGHWAY_LEAVING_SHARE)) {
+      const exit = highwayExits[Math.floor(this.random() * highwayExits.length)];
+      return { mode: "leave", linkId: exit.id, along: Infinity, bayId: null };
+    }
     if (excess) {
       const exits = links.filter((link) => link.turn === "u-turn");
       if (exits.length > 0) {
@@ -881,8 +969,9 @@ export class VehicleSystem {
       }
     }
     const candidate = links[Math.floor(this.random() * links.length)];
-    if (candidate.junction || candidate.turn === "u-turn") {
-      const fallback = links.find((link, index) => index >= candidate.id && !link.junction && link.turn !== "u-turn") ?? links.find((link) => !link.junction && link.turn !== "u-turn");
+    const unsuitable = (link: LaneLink) => !!link.junction || link.turn === "u-turn" || link.highway !== null;
+    if (unsuitable(candidate)) {
+      const fallback = links.find((link, index) => index >= candidate.id && !unsuitable(link)) ?? links.find((link) => !unsuitable(link));
       if (!fallback) return { mode: "wander", linkId: candidate.id, along: candidate.path.length / 2, bayId: null };
       return { mode: "wander", linkId: fallback.id, along: fallback.path.length / 2, bayId: null };
     }
@@ -892,7 +981,13 @@ export class VehicleSystem {
   attachGraph(graph: LaneGraph): void {
     this.linkLengthLookup = (id: number) => graph.links[id]?.path.length ?? 0;
     this.siblingLinks.clear();
+    this.deadEndTurnLinks.clear();
     for (const link of graph.links) {
+      if (link.turn === "u-turn" && !link.junction) {
+        const turns = this.deadEndTurnLinks.get(link.tileKey);
+        if (turns) turns.push(link.id);
+        else this.deadEndTurnLinks.set(link.tileKey, [link.id]);
+      }
       if (!link.junction) continue;
       const bucket = this.siblingLinks.get(link.laneGroupKey);
       if (bucket) bucket.push(link.id);
@@ -923,6 +1018,7 @@ export class VehicleSystem {
         this.vehicles.push(vehicle);
         continue;
       }
+      if (this.arrivalsByHighway && this.vehicles.length > this.fleetTarget * (1 - FADE_IN_DEFICIT_WITH_HIGHWAY)) return;
       const spot = this.findFreeSpot(graph);
       if (!spot) return;
       const vehicle = this.createVehicle(spot.linkId, spot.along);
@@ -941,7 +1037,7 @@ export class VehicleSystem {
 
   private findFreeSpot(graph: LaneGraph): { linkId: number; along: number } | null {
     const deadEnds = graph.links.filter((link) => link.turn === "u-turn");
-    const candidates = deadEnds.length > 0 && this.random() < 0.6 ? deadEnds : graph.links.filter((link) => !link.junction && link.turn === "straight" && link.path.length > 10);
+    const candidates = deadEnds.length > 0 && this.random() < 0.6 ? deadEnds : graph.links.filter((link) => !link.junction && link.turn === "straight" && link.path.length > 10 && link.highway === null);
     for (let attempt = 0; attempt < 12; attempt++) {
       const link = candidates[Math.floor(this.random() * candidates.length)];
       if (!link) return null;
@@ -1056,7 +1152,42 @@ export class VehicleSystem {
     }
   }
 
+  takeMerged(): Vehicle[] {
+    const merged = this.mergedOut;
+    this.mergedOut = [];
+    return merged;
+  }
+
+  hasRoomAtStart(linkId: number, distance: number, length: number): boolean {
+    const occupants = this.occupancy.get(linkId) ?? [];
+    return occupants.every((entry) => entry.distance - entry.vehicle.length / 2 > distance + length / 2 + 12 || entry.distance + entry.vehicle.length / 2 < distance - length / 2 - 4);
+  }
+
+  adoptFromHighway(source: HighwayHandover, linkId: number, distance: number, graph: LaneGraph): void {
+    const vehicle = this.createVehicle(linkId, distance);
+    vehicle.id = source.id;
+    vehicle.kind = source.kind;
+    vehicle.length = source.length;
+    vehicle.width = source.width;
+    vehicle.colourSeed = source.colourSeed;
+    vehicle.speed = source.speed;
+    this.place(vehicle, graph);
+    vehicle.previousX = source.previousX;
+    vehicle.previousZ = source.previousZ;
+    vehicle.previousHeadingX = source.previousHeadingX;
+    vehicle.previousHeadingZ = source.previousHeadingZ;
+    this.vehicles.push(vehicle);
+    this.vehicleById.set(vehicle.id, vehicle);
+    const bucket = this.occupancy.get(linkId);
+    if (bucket) {
+      bucket.push({ vehicle, distance });
+      bucket.sort((first, second) => first.distance - second.distance);
+    } else this.occupancy.set(linkId, [{ vehicle, distance }]);
+    this.chooseDestination(vehicle, graph, false);
+  }
+
   clear(): void {
+    this.mergedOut = [];
     this.vehicles = [];
     this.occupancy.clear();
     this.junctionOccupants.clear();

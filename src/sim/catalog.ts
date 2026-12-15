@@ -39,7 +39,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "street", category: "roads", unlocked: true, name: "Street", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 6 }),
   tool({ id: "street-parking", category: "roads", unlocked: true, name: "Street + Parking", costUsd: 1400, costUnit: "tile", upkeepMonthlyUsd: 9, parkingBays: 4 }),
   tool({ id: "avenue", category: "roads", unlocked: true, name: "Avenue", costUsd: 2200, costUnit: "tile", upkeepMonthlyUsd: 14 }),
-  tool({ id: "highway", category: "roads", name: "Highway", costUsd: 6000, costUnit: "tile", upkeepMonthlyUsd: 40 }),
+  tool({ id: "slip-roads", category: "roads", unlocked: true, name: "Slip Roads", costUsd: 48000, costUnit: "each", upkeepMonthlyUsd: 120 }),
   tool({ id: "rail", category: "roads", name: "Railway", costUsd: 3000, costUnit: "tile", upkeepMonthlyUsd: 18 }),
   tool({ id: "add-pavement", category: "roads", unlocked: true, name: "Add Pavement", costUsd: 300, costUnit: "tile", upkeepMonthlyUsd: 1 }),
   tool({ id: "add-parking-lanes", category: "roads", unlocked: true, name: "Add Parking Lanes", costUsd: 650, costUnit: "tile", upkeepMonthlyUsd: 3, parkingBays: 4 }),
@@ -87,7 +87,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "bowling-arcade", category: "fun", name: "Bowling & Arcade", costUsd: 90000, costUnit: "each", upkeepMonthlyUsd: 420, jobs: 20, visitors: 260, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 7 }),
   tool({ id: "museum", category: "fun", name: "Museum", costUsd: 260000, costUnit: "each", upkeepMonthlyUsd: 1100, jobs: 40, visitors: 500, footprintTiles: { width: 3, depth: 3 }, influenceRadiusTiles: 11 }),
 
-  tool({ id: "city-gate", category: "places", name: "City Gate", costUsd: 75000, costUnit: "each", upkeepMonthlyUsd: 150 }),
+  tool({ id: "city-gate", category: "places", unlocked: true, name: "City Gate", costUsd: 75000, costUnit: "each", upkeepMonthlyUsd: 150 }),
   tool({ id: "fountain-plaza", category: "places", name: "Fountain Plaza", costUsd: 30000, costUnit: "each", upkeepMonthlyUsd: 80, visitors: 120, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 5 }),
   tool({ id: "clock-tower", category: "places", name: "Clock Tower", costUsd: 95000, costUnit: "each", upkeepMonthlyUsd: 120, visitors: 80, footprintTiles: { width: 1, depth: 1 }, influenceRadiusTiles: 6 }),
   tool({ id: "observation-tower", category: "places", name: "Observation Tower", costUsd: 340000, costUnit: "each", upkeepMonthlyUsd: 600, jobs: 18, visitors: 400, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 10 }),
