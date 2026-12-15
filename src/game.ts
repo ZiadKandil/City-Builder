@@ -4,7 +4,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { planPath, proposeRoad, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -126,6 +126,7 @@ export class Game {
     this.gestures.setEnabled(false);
     window.addEventListener("resize", () => this.view.resize());
     window.visualViewport?.addEventListener("resize", () => this.view.resize());
+    new ResizeObserver(() => this.view.resize()).observe(this.view.canvas);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void this.autosave();
     });
@@ -158,6 +159,18 @@ export class Game {
       avenue: { kind: "avenue", parking: false, costPerTileUsd: tool.costUsd },
     };
     const proposal = specs[toolId] ? proposeRoad(roads, path, specs[toolId]) : proposeUpgrade(roads, path, toolId === "add-pavement" ? "pavement" : toolId === "add-parking-lanes" ? "parking" : "widen");
+    if (proposal.valid) {
+      this.simulation.applyRoadChanges(proposal.changes, proposal.title);
+      this.handleRoadsChanged(proposal.changes.keys());
+    }
+    return { valid: proposal.valid, reason: proposal.reason };
+  }
+
+  debugWidenConnectedRoad(tileX: number, tileZ: number): { valid: boolean; reason: string | null } {
+    const roads = this.simulation.roads;
+    const tile = roads.get(tileX, tileZ);
+    if (!tile) return { valid: false, reason: "no road" };
+    const proposal = proposeUpgrade(roads, connectedRoadTiles(roads, tile), "widen");
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
       this.handleRoadsChanged(proposal.changes.keys());

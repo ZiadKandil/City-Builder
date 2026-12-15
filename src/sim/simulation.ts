@@ -45,7 +45,7 @@ export class Simulation {
   }
 
   refreshInfrastructureStatistics(): void {
-    const totals = computeRoadTotals(this.roads.all());
+    const totals = computeRoadTotals(this.roads, this.roads.all());
     const statistics = this.world.statistics;
     statistics.parkingTotal = totals.parkingBays;
     statistics.monthlyUpkeepUsd = totals.upkeepUsd;

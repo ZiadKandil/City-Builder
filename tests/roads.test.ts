@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
-import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeUpgrade, straightSegmentTiles, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
+import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeUpgrade, connectedRoadTiles, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
 import { EAST, NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { layoutTile } from "../src/sim/roads/roadLayout";
 import { pointInsideRoad } from "../src/sim/roads/roadFootprint";
@@ -59,13 +59,26 @@ describe("building roads", () => {
     expect(network.get(3, 1)!.connections & NORTH).toBeTruthy();
   });
 
-  it("rounds street corners and squares off wide ones", () => {
+  it("curves every corner, with a wider sweep for wider roads", () => {
     const network = new RoadNetwork();
     build(network, [0, 0], [3, 3]);
-    expect(layoutTile(network, network.get(3, 0)!).shape).toBe("arc-corner");
+    const streetCorner = layoutTile(network, network.get(3, 0)!);
+    expect(streetCorner.shape).toBe("arc-corner");
     const avenues = new RoadNetwork();
     build(avenues, [0, 0], [3, 3], AVENUE);
-    expect(layoutTile(avenues, avenues.get(3, 0)!).shape).toBe("junction");
+    const avenueCorner = layoutTile(avenues, avenues.get(3, 0)!);
+    expect(avenueCorner.shape).toBe("arc-corner");
+    const avenueNeighbour = layoutTile(avenues, avenues.get(2, 0)!);
+    expect(avenueNeighbour.arms.find((arm) => arm.direction === EAST)!.end).toBeLessThan(8);
+  });
+
+  it("ends parking lanes with a kerb build-out next to corners and junctions", () => {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [6, 0], STREET_PARKING);
+    build(network, [6, 0], [6, 4], STREET_PARKING);
+    const nextToCorner = layoutTile(network, network.get(5, 0)!);
+    expect(nextToCorner.arms.find((arm) => arm.direction === EAST)!.parkingBuildOut).toBe(true);
+    expect(nextToCorner.arms.find((arm) => arm.direction === WEST)!.parkingBuildOut).toBe(false);
   });
 
   it("refuses a parallel road whose corridor would overlap", () => {
@@ -90,16 +103,31 @@ describe("building roads", () => {
 });
 
 describe("upgrades and removal", () => {
-  it("widens lane by lane up to the limit", () => {
+  it("widens lane by lane with no upper limit while there is room", () => {
     const network = new RoadNetwork();
     build(network, [0, 0], [5, 0]);
     const tiles = planPath({ x: 0, z: 0 }, { x: 5, z: 0 });
-    network.apply(proposeUpgrade(network, tiles, "widen").changes);
-    network.apply(proposeUpgrade(network, tiles, "widen").changes);
-    expect(network.get(2, 0)!.lanesPerDirection).toBe(3);
-    const tooMany = proposeUpgrade(network, tiles, "widen");
-    expect(tooMany.valid).toBe(false);
-    expect(tooMany.reason).toContain("most lanes");
+    for (let step = 0; step < 6; step++) {
+      const widen = proposeUpgrade(network, tiles, "widen");
+      expect(widen.valid).toBe(true);
+      network.apply(widen.changes);
+    }
+    expect(network.get(2, 0)!.lanesPerDirection).toBe(7);
+  });
+
+  it("lays out very wide junctions without overlapping arms", () => {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [12, 0]);
+    build(network, [6, -6], [6, 6]);
+    for (let step = 0; step < 5; step++) {
+      const widen = proposeUpgrade(network, connectedRoadTiles(network, network.get(2, 0)!), "widen");
+      expect(widen.valid).toBe(true);
+      network.apply(widen.changes);
+    }
+    const swallowedByJunction = layoutTile(network, network.get(6, -1)!);
+    for (const arm of swallowedByJunction.arms) expect(arm.end - arm.start).toBeLessThanOrEqual(0.01);
+    const beyondJunction = layoutTile(network, network.get(6, -2)!);
+    for (const arm of beyondJunction.arms) expect(arm.end).toBeGreaterThan(arm.start);
   });
 
   it("refuses widening into a neighbouring road and names the blocker", () => {
@@ -119,7 +147,7 @@ describe("upgrades and removal", () => {
     const network = new RoadNetwork();
     build(network, [0, 0], [4, 0]);
     network.apply(proposeUpgrade(network, planPath({ x: 0, z: 0 }, { x: 4, z: 0 }), "parking").changes);
-    expect(computeRoadTotals(network.all()).parkingBays).toBe(3 * 4);
+    expect(computeRoadTotals(network, network.all()).parkingBays).toBe(2 + 4 + 2);
   });
 
   it("removes tiles and disconnects neighbours", () => {
@@ -135,8 +163,17 @@ describe("upgrades and removal", () => {
     const network = new RoadNetwork();
     build(network, [0, 0], [8, 0]);
     build(network, [4, 0], [4, 3]);
-    const segment = straightSegmentTiles(network, network.get(2, 0)!);
-    expect(segment.map((tile) => tile.x).sort()).toEqual([1, 2, 3]);
+    const segment = connectedRoadTiles(network, network.get(2, 0)!);
+    expect(segment.map((tile) => tile.x).sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it("treats a road with corners as one road, stopping at junctions", () => {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [4, 0]);
+    build(network, [4, 0], [4, 4]);
+    build(network, [4, 2], [7, 2]);
+    const road = connectedRoadTiles(network, network.get(1, 0)!);
+    expect(road.map((tile) => `${tile.x},${tile.z}`).sort()).toEqual(["0,0", "1,0", "2,0", "3,0", "4,0", "4,1"]);
   });
 
   it("undo data restores the previous state exactly", () => {

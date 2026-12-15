@@ -1,7 +1,8 @@
 import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeUpgrade, straightSegmentTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeDemolish, proposeRoad, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
-import { describeLanes, MAX_LANES_PER_DIRECTION, ROAD_KIND_LABELS, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
+import { parkingBaysOf } from "../sim/roads/roadLayout";
+import { describeLanes, ROAD_KIND_LABELS, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
 import type { Simulation } from "../sim/simulation";
 import type { CameraRig } from "../render/cameraRig";
@@ -191,12 +192,7 @@ export class RoadTools {
     const roads = this.context.simulation().roads;
     const detailLines: string[] = [];
     let warning: string | null = null;
-    let baysAdded = 0;
-    for (const [key, next] of proposal.changes) {
-      const [x, z] = key.split(",").map(Number);
-      const previous = roads.get(x, z);
-      baysAdded += (next ? computeRoadTotals([next]).parkingBays : 0) - (previous ? computeRoadTotals([previous]).parkingBays : 0);
-    }
+    const baysAdded = parkingBaysChange(roads, proposal.changes);
     if (baysAdded > 0) detailLines.push(`+${baysAdded} parking bays`);
     if (baysAdded < 0) detailLines.push(`${baysAdded} parking bays`);
     const newTiles = [...proposal.changes.values()].filter((tile): tile is RoadTile => tile !== null);
@@ -284,13 +280,12 @@ export class RoadTools {
     const tile = this.inspectedTile;
     if (!tile) return;
     const roads = this.context.simulation().roads;
-    const segment = straightSegmentTiles(roads, tile);
+    const segment = connectedRoadTiles(roads, tile);
     const segmentTiles = segment.map((coordinate) => roads.get(coordinate.x, coordinate.z)!).filter(Boolean);
     const tileCount = segment.length;
     const kindLabel = tile.parking ? `${ROAD_KIND_LABELS[tile.kind]} + Parking` : ROAD_KIND_LABELS[tile.kind];
     const pavementText = tile.pavement ? "pavement both sides" : "no pavement";
-    const parkingText = tile.parking ? `${segmentTiles.filter((entry) => entry.parking).length * 4} parking bays` : "no parking";
-    const canWiden = tile.lanesPerDirection < MAX_LANES_PER_DIRECTION[tile.kind];
+    const parkingText = tile.parking ? `${segmentTiles.reduce((total, entry) => total + parkingBaysOf(roads, entry), 0)} parking bays` : "no parking";
     this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
     this.context.roadCard.show(
       {
@@ -300,7 +295,7 @@ export class RoadTools {
         actions: [
           { id: "pavement", label: "Pavement", detail: tile.pavement ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.pavement * tileCount), enabled: !tile.pavement },
           { id: "parking", label: "Parking", detail: tile.parking ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.parking * tileCount), enabled: !tile.parking },
-          { id: "widen", label: "Widen", detail: canWiden ? formatUsd(UPGRADE_COST_PER_TILE_USD.widen * tileCount) : "Max lanes", enabled: canWiden },
+          { id: "widen", label: "Widen", detail: formatUsd(UPGRADE_COST_PER_TILE_USD.widen * tileCount), enabled: true },
           { id: "remove", label: "Remove", detail: "Free", enabled: true },
         ],
       },

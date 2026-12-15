@@ -1,11 +1,12 @@
 import type { RoadView } from "./roadLayout";
-import { tileKey, type RoadTile } from "./roadTypes";
+import { crossSectionOf, tileKey, type RoadTile } from "./roadTypes";
 
 export type RoadChanges = Map<string, RoadTile | null>;
 
 export class RoadNetwork implements RoadView {
   private readonly tiles = new Map<string, RoadTile>();
   version = 0;
+  private widestCache = { version: -1, value: 0 };
 
   constructor(initial: RoadTile[] = []) {
     for (const tile of initial) this.tiles.set(tileKey(tile.x, tile.z), { ...tile });
@@ -13,6 +14,15 @@ export class RoadNetwork implements RoadView {
 
   get(x: number, z: number): RoadTile | undefined {
     return this.tiles.get(tileKey(x, z));
+  }
+
+  widestCorridorHalf(): number {
+    if (this.widestCache.version !== this.version) {
+      let widest = 0;
+      for (const tile of this.tiles.values()) widest = Math.max(widest, crossSectionOf(tile).corridorHalf);
+      this.widestCache = { version: this.version, value: widest };
+    }
+    return this.widestCache.value;
   }
 
   getByKey(key: string): RoadTile | undefined {
@@ -51,5 +61,9 @@ export class OverlayRoadView implements RoadView {
     const key = tileKey(x, z);
     if (this.changes.has(key)) return this.changes.get(key) ?? undefined;
     return this.base.get(x, z);
+  }
+
+  widestCorridorHalf(): number {
+    return this.base.widestCorridorHalf?.() ?? 0;
   }
 }

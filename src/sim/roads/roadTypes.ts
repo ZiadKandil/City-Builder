@@ -33,12 +33,15 @@ export const ROAD_KIND_LABELS: Record<RoadKind, string> = {
 };
 
 export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 1, street: 1, avenue: 2 };
-export const MAX_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 2, street: 3, avenue: 4 };
 export const MEDIAN_WIDTH_METRES = 2;
 export const KERB_RETURN_RADIUS_METRES = 3;
 export const CORNER_CENTRELINE_RADIUS_METRES = METRES_PER_TILE / 2;
 export const HALF_TILE = METRES_PER_TILE / 2;
 export const PARKING_BAYS_PER_SIDE_PER_TILE = 2;
+
+export function reachInTiles(corridorHalf: number): number {
+  return 1 + Math.ceil(Math.max(0, corridorHalf + KERB_RETURN_RADIUS_METRES - HALF_TILE) / METRES_PER_TILE);
+}
 
 export function oppositeDirection(direction: Direction): Direction {
   return (direction === NORTH ? SOUTH : direction === SOUTH ? NORTH : direction === EAST ? WEST : EAST) as Direction;

@@ -1,13 +1,15 @@
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps } from "./roadFootprint";
-import { junctionSpacingProblem, type RoadView } from "./roadLayout";
+import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import {
+  armDirections,
+  crossSectionOf,
   DIRECTION_STEP,
   DIRECTIONS,
   isStraight,
-  MAX_LANES_PER_DIRECTION,
   MIN_LANES_PER_DIRECTION,
   oppositeDirection,
+  reachInTiles,
   ROAD_KIND_LABELS,
   tileKey,
   type Direction,
@@ -44,7 +46,6 @@ export const UPGRADE_COST_PER_TILE_USD: Record<RoadUpgrade, number> = { pavement
 
 const BASE_UPKEEP_USD: Record<RoadKind, number> = { "small-street": 4, street: 6, avenue: 14 };
 const KIND_RANK: Record<RoadKind, number> = { "small-street": 0, street: 1, avenue: 2 };
-const COLLISION_SEARCH_RADIUS_TILES = 3;
 
 export function defaultPavementFor(kind: RoadKind): boolean {
   return kind !== "small-street";
@@ -113,6 +114,20 @@ function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
   }
 }
 
+function widestCorridorHalf(view: RoadView, changes: RoadChanges): number {
+  let widest = 0;
+  for (const [, tile] of changes) {
+    if (!tile) continue;
+    widest = Math.max(widest, crossSectionOf(tile).corridorHalf);
+    for (const direction of DIRECTIONS) {
+      const step = DIRECTION_STEP[direction];
+      const neighbour = view.get(tile.x + step.dx, tile.z + step.dz);
+      if (neighbour) widest = Math.max(widest, crossSectionOf(neighbour).corridorHalf);
+    }
+  }
+  return Math.max(widest, view.widestCorridorHalf?.() ?? 0);
+}
+
 export function validateChanges(view: RoadView, changes: RoadChanges): { valid: boolean; reason: string | null; blockers: RoadTile[] } {
   const proposed = new OverlayRoadView(view, changes);
   const blockers = new Map<string, RoadTile>();
@@ -125,9 +140,11 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
       blockers.set(tileKey(spacingBlocker.x, spacingBlocker.z), spacingBlocker);
     }
     const ownFootprint = roadFootprint(proposed, tile);
-    const nearby = tilesWithinConnectionSteps(proposed, tile, 2);
-    for (let dz = -COLLISION_SEARCH_RADIUS_TILES; dz <= COLLISION_SEARCH_RADIUS_TILES; dz++) {
-      for (let dx = -COLLISION_SEARCH_RADIUS_TILES; dx <= COLLISION_SEARCH_RADIUS_TILES; dx++) {
+    const reach = reachInTiles(widestCorridorHalf(proposed, changes));
+    const nearby = tilesWithinConnectionSteps(proposed, tile, 1 + reach);
+    const searchRadius = 2 * reach + 1;
+    for (let dz = -searchRadius; dz <= searchRadius; dz++) {
+      for (let dx = -searchRadius; dx <= searchRadius; dx++) {
         if (dx === 0 && dz === 0) continue;
         const other = proposed.get(tile.x + dx, tile.z + dz);
         if (!other || nearby.has(tileKey(other.x, other.z))) continue;
@@ -185,7 +202,7 @@ export function proposeRoad(view: RoadView, path: TileCoordinate[], spec: RoadBu
         tile.kind = spec.kind;
         tile.parking = spec.parking;
         tile.pavement = tile.pavement || defaultPavementFor(spec.kind);
-        tile.lanesPerDirection = Math.min(MAX_LANES_PER_DIRECTION[spec.kind], Math.max(MIN_LANES_PER_DIRECTION[spec.kind], tile.lanesPerDirection));
+        tile.lanesPerDirection = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], tile.lanesPerDirection);
         paid = true;
       } else if (!alongSameAxis && KIND_RANK[spec.kind] > KIND_RANK[existing.kind]) {
         tile.kind = spec.kind;
@@ -235,7 +252,6 @@ export function proposeRoad(view: RoadView, path: TileCoordinate[], spec: RoadBu
 export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade: RoadUpgrade): RoadProposal {
   const changes: RoadChanges = new Map();
   let upgradedTiles = 0;
-  let maxedOut = 0;
   for (const coordinate of tiles) {
     const existing = workingTile(view, changes, coordinate.x, coordinate.z);
     if (!existing) continue;
@@ -246,10 +262,8 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
       existing.parking = true;
       upgradedTiles++;
     } else if (upgrade === "widen") {
-      if (existing.lanesPerDirection < MAX_LANES_PER_DIRECTION[existing.kind]) {
-        existing.lanesPerDirection++;
-        upgradedTiles++;
-      } else maxedOut++;
+      existing.lanesPerDirection++;
+      upgradedTiles++;
     }
     changes.set(tileKey(existing.x, existing.z), existing);
   }
@@ -257,11 +271,12 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
   const emptyReasons: Record<RoadUpgrade, string> = {
     pavement: "These roads already have pavements.",
     parking: "These roads already have parking lanes.",
-    widen: maxedOut > 0 ? "This road already has the most lanes it can take." : "Drag along a road to widen it.",
+    widen: "Drag along a road to widen it.",
   };
+  const baysAdded = upgrade === "parking" ? parkingBaysChange(view, changes) : 0;
   const summaries: Record<RoadUpgrade, string> = {
     pavement: `${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"} of pavement`,
-    parking: `${upgradedTiles * 4} parking bays`,
+    parking: `${baysAdded} parking bays`,
     widen: `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}`,
   };
   const proposal = finishProposal(view, changes, upgradedTiles * UPGRADE_COST_PER_TILE_USD[upgrade], upgradedTiles, titles[upgrade], summaries[upgrade], tiles.some((coordinate) => view.get(coordinate.x, coordinate.z)) ? emptyReasons[upgrade] : "Drag along an existing road.");
@@ -298,33 +313,53 @@ export function proposeDemolish(view: RoadView, tiles: TileCoordinate[]): RoadPr
   return proposal;
 }
 
-export function straightSegmentTiles(view: RoadView, tile: RoadTile): TileCoordinate[] {
-  if (!isStraight(tile.connections)) return [{ x: tile.x, z: tile.z }];
-  const axis: Direction[] = tile.connections & 1 ? [1, 4] : [2, 8];
+export function connectedRoadTiles(view: RoadView, tile: RoadTile): TileCoordinate[] {
+  const isPassThrough = (candidate: RoadTile) => armDirections(candidate.connections).length <= 2;
   const result: TileCoordinate[] = [{ x: tile.x, z: tile.z }];
-  for (const direction of axis) {
-    const step = DIRECTION_STEP[direction];
-    let x = tile.x + step.dx;
-    let z = tile.z + step.dz;
-    for (;;) {
-      const next = view.get(x, z);
-      if (!next || next.connections !== tile.connections || next.kind !== tile.kind) break;
-      result.push({ x, z });
-      x += step.dx;
-      z += step.dz;
+  if (!isPassThrough(tile)) return result;
+  const visited = new Set<string>([tileKey(tile.x, tile.z)]);
+  const pending: RoadTile[] = [tile];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    for (const direction of armDirections(current.connections)) {
+      const step = DIRECTION_STEP[direction];
+      const next = view.get(current.x + step.dx, current.z + step.dz);
+      if (!next || visited.has(tileKey(next.x, next.z))) continue;
+      if (!isPassThrough(next) || next.kind !== tile.kind) continue;
+      visited.add(tileKey(next.x, next.z));
+      result.push({ x: next.x, z: next.z });
+      pending.push(next);
     }
   }
   return result;
 }
 
-export function computeRoadTotals(tiles: Iterable<RoadTile>): { upkeepUsd: number; parkingBays: number; tileCount: number } {
+export function computeRoadTotals(view: RoadView, tiles: Iterable<RoadTile>): { upkeepUsd: number; parkingBays: number; tileCount: number } {
   let upkeepUsd = 0;
   let parkingBays = 0;
   let tileCount = 0;
   for (const tile of tiles) {
     tileCount++;
     upkeepUsd += tileUpkeepUsd(tile);
-    if (tile.parking && isStraight(tile.connections)) parkingBays += 4;
+    parkingBays += parkingBaysOf(view, tile);
   }
   return { upkeepUsd, parkingBays, tileCount };
+}
+
+export function parkingBaysChange(view: RoadView, changes: RoadChanges): number {
+  const after = new OverlayRoadView(view, changes);
+  const affected = new Set<string>();
+  for (const key of changes.keys()) {
+    const [x, z] = key.split(",").map(Number);
+    affected.add(key);
+    for (const direction of DIRECTIONS) affected.add(tileKey(x + DIRECTION_STEP[direction].dx, z + DIRECTION_STEP[direction].dz));
+  }
+  let change = 0;
+  for (const key of affected) {
+    const [x, z] = key.split(",").map(Number);
+    const before = view.get(x, z);
+    const next = after.get(x, z);
+    change += (next ? parkingBaysOf(after, next) : 0) - (before ? parkingBaysOf(view, before) : 0);
+  }
+  return change;
 }
