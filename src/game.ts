@@ -4,7 +4,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -77,7 +77,10 @@ export class Game {
       onToolChosen: (tool) => this.chooseTool(tool),
       onUndo: () => this.undo(),
       onRotate: () => this.view.cameraRig.rotateQuarterTurn(1),
-      onCategoryOpened: () => this.closeReport(),
+      onCategoryOpened: () => {
+        this.closeReport();
+        this.roadTools.closeInspector();
+      },
     });
     this.reportButton = createElement("button", "report-button", icon("report"));
     this.reportButton.setAttribute("aria-label", "City report");
@@ -178,6 +181,25 @@ export class Game {
     return { valid: proposal.valid, reason: proposal.reason };
   }
 
+  debugTraffic() {
+    const traffic = this.simulation.traffic;
+    return {
+      summary: traffic.summary(),
+      time: traffic.time,
+      vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator })),
+      pedestrians: traffic.pedestrians.pedestrians.map((pedestrian) => ({ id: pedestrian.id, state: pedestrian.state, x: pedestrian.x, z: pedestrian.z })),
+    };
+  }
+
+  debugSetTrafficControl(tileX: number, tileZ: number, control: "traffic-light" | "crosswalk"): { valid: boolean; reason: string | null } {
+    const proposal = proposeTrafficControl(this.simulation.roads, { x: tileX, z: tileZ }, control);
+    if (proposal.valid) {
+      this.simulation.applyRoadChanges(proposal.changes, proposal.title);
+      this.handleRoadsChanged(proposal.changes.keys());
+    }
+    return { valid: proposal.valid, reason: proposal.reason };
+  }
+
   debugTileToScreen(tileX: number, tileZ: number): { x: number; y: number } {
     const point = new Vector3((tileX + 0.5) * 16, 0, (tileZ + 0.5) * 16).project(this.view.cameraRig.camera);
     const rect = this.view.canvas.getBoundingClientRect();
@@ -202,6 +224,7 @@ export class Game {
     } else if (this.menu.isOpen && !this.simulation.world.cityName) {
       this.view.cameraRig.target.x += MENU_BACKDROP_DRIFT_METRES_PER_SECOND * deltaSeconds;
     }
+    this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000);
     this.view.render(deltaSeconds);
     this.framesRendered++;
     requestAnimationFrame(this.frame);

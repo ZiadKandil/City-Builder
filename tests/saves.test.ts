@@ -78,11 +78,34 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(firstVersionSave);
-    expect(upgraded.version).toBe(3);
+    expect(upgraded.version).toBe(4);
     expect(upgraded.world.roads).toEqual([]);
     expect(upgraded.world.statistics.services.police).toEqual({ coveredHomesPercent: 0, capacityPercent: 0 });
     expect(upgraded.world.statistics.services.health).toBeDefined();
     expect(upgraded.world.elapsedGameMinutes).toBe(900);
     expect(upgraded.world.camera.rotationQuarterTurns).toBe(1);
+  });
+
+  it("keeps roads from a version-3 save and gives every tile traffic-control flags", () => {
+    const roadsSave = {
+      version: 3,
+      slotId: "auto",
+      savedAtIso: "2026-12-15T00:00:00.000Z",
+      summary: { cityName: "Road Town", population: 0, dateLabel: "1 Jan 2027" },
+      world: {
+        cityId: "r",
+        cityName: "Road Town",
+        seed: 2,
+        foundedAtIso: "",
+        elapsedGameMinutes: 0,
+        speed: 1,
+        camera: { targetX: 0, targetZ: 0, viewHeightMetres: 200, rotationQuarterTurns: 0 },
+        statistics: {},
+        roads: [{ x: 1, z: 2, kind: "street", connections: 10, pavement: true, parking: false, lanesPerDirection: 1 }],
+      },
+    };
+    const upgraded = migrateSave(roadsSave);
+    expect(upgraded.version).toBe(4);
+    expect(upgraded.world.roads).toEqual([{ x: 1, z: 2, kind: "street", connections: 10, pavement: true, parking: false, lanesPerDirection: 1, trafficLights: false, crossing: false }]);
   });
 });

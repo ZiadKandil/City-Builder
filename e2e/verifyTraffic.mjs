@@ -1,0 +1,124 @@
+import { buildTestCity, createChecker, openPhone, SHOT_DIRECTORY, startPreviewServer } from "./shared.mjs";
+
+const server = await startPreviewServer(4183);
+const { browser, page, consoleErrors } = await openPhone(server.url, 2);
+const { check, failures } = createChecker();
+const shot = (name) => page.screenshot({ path: `${SHOT_DIRECTORY}${name}.png` });
+const tap = (testId) => page.locator(`[data-testid="${testId}"]`).click();
+const visible = (testId) => page.locator(`[data-testid="${testId}"]`).isVisible();
+const roadAt = (x, z) => page.evaluate(([x, z]) => window.cityGame.debugState.world.roads.find((tile) => tile.x === x && tile.z === z) ?? null, [x, z]);
+const screenOf = (x, z) => page.evaluate(([x, z]) => window.cityGame.debugTileToScreen(x, z), [x, z]);
+const lookAt = (x, z, height, turns) => page.evaluate(([x, z, height, turns]) => window.cityGame.debugLookAt(x, z, height, turns), [x, z, height, turns]);
+const traffic = () => page.evaluate(() => window.cityGame.debugTraffic());
+
+async function tapTile(x, z) {
+  const point = await screenOf(x, z);
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
+await page.waitForSelector('[data-testid="new-game-button"]');
+await tap("new-game-button");
+await page.waitForTimeout(800);
+const built = await buildTestCity(page);
+check(built.every((entry) => entry.valid), "test city roads all built");
+const controls = await page.evaluate(() => [
+  window.cityGame.debugSetTrafficControl(8, 0, "traffic-light"),
+  window.cityGame.debugSetTrafficControl(5, 0, "crosswalk"),
+  window.cityGame.debugSetTrafficControl(2, 3, "crosswalk"),
+]);
+check(controls.every((entry) => entry.valid), `debug lights and crosswalks placed ${JSON.stringify(controls)}`);
+
+await page.waitForTimeout(12000);
+const first = await traffic();
+check(first.vehicles.length > 20, `vehicles spawned (${first.vehicles.length})`);
+check(first.pedestrians.length > 10, `pedestrians spawned (${first.pedestrians.length})`);
+await page.waitForTimeout(4000);
+const second = await traffic();
+const statesNow = second.vehicles.reduce((counts, vehicle) => ({ ...counts, [vehicle.state]: (counts[vehicle.state] ?? 0) + 1 }), {});
+console.log(`vehicle states ${JSON.stringify(statesNow)}`);
+check(second.time > first.time + 2, `traffic time advances (${first.time.toFixed(1)} → ${second.time.toFixed(1)})`);
+const moved = second.vehicles.filter((vehicle) => {
+  const before = first.vehicles.find((entry) => entry.id === vehicle.id);
+  return before && Math.hypot(vehicle.x - before.x, vehicle.z - before.z) > 3;
+}).length;
+check(moved >= Math.min(8, second.vehicles.length / 4), `vehicles visibly move (${moved} of ${second.vehicles.length} moved more than 3 m in ${(second.time - first.time).toFixed(1)} s)`);
+
+await lookAt(5 * 16 + 8, 8, 90, 0);
+await page.waitForTimeout(600);
+await shot("t01-avenue-traffic");
+await lookAt(8 * 16 + 8, 8, 70, 1);
+await page.waitForTimeout(600);
+await shot("t02-signal-junction");
+await lookAt(2 * 16 + 8, 3 * 16 + 8, 60, 0);
+await page.waitForTimeout(600);
+await shot("t03-zebra");
+
+await lookAt(2 * 16 + 8, 8, 160, 0);
+await page.waitForTimeout(400);
+await tap("dock-traffic");
+await page.waitForTimeout(200);
+await shot("t04-traffic-tray");
+await tap("tool-traffic-light");
+await page.waitForTimeout(200);
+check(await visible("active-tool"), "Traffic Light tool becomes active");
+await tapTile(3, 0);
+await page.waitForTimeout(300);
+check(await visible("placement-card"), "tapping a straight road shows the card");
+check(!(await page.locator('[data-testid="placement-confirm"]').isEnabled()), "lights cannot go on a straight road");
+await shot("t05-light-refused");
+await tapTile(2, 0);
+await page.waitForTimeout(300);
+check(await page.locator('[data-testid="placement-confirm"]').isEnabled(), "lights can go on the junction at 2,0");
+await shot("t06-light-card");
+await tap("placement-confirm");
+await page.waitForTimeout(300);
+check((await roadAt(2, 0))?.trafficLights === true, "Build puts traffic lights on the junction");
+
+await tap("dock-traffic");
+await page.waitForTimeout(200);
+await tap("tool-crosswalk");
+await tapTile(2, -2);
+await page.waitForTimeout(300);
+check(await page.locator('[data-testid="placement-confirm"]').isEnabled(), "a crosswalk can go on a straight street");
+await tap("placement-confirm");
+await page.waitForTimeout(300);
+check((await roadAt(2, -2))?.crossing === true, "Build paints the crosswalk");
+
+await tapTile(2, 0);
+await page.waitForTimeout(300);
+check(await visible("road-card"), "tapping the junction opens the road card");
+const cardText = await page.locator('[data-testid="road-card"]').textContent();
+check(cardText.includes("Flow:") && cardText.includes("traffic lights"), `road card shows flow and lights (${cardText.slice(0, 160)})`);
+await shot("t07-road-card");
+await page.locator('[data-testid="road-card"] button', { hasText: "Lights" }).click();
+await page.waitForTimeout(300);
+check((await roadAt(2, 0))?.trafficLights === false, "the road card removes the lights");
+await tap("dock-undo");
+await page.waitForTimeout(300);
+check((await roadAt(2, 0))?.trafficLights === true, "undo brings the lights back");
+
+const beforeDemolish = await traffic();
+await tap("dock-roads");
+await tap("tool-remove-road");
+const from = await screenOf(2, 1);
+const to = await screenOf(2, 5);
+await page.mouse.move(from.x, from.y);
+await page.mouse.down();
+await page.mouse.move(to.x, to.y, { steps: 8 });
+await page.mouse.up();
+await page.waitForTimeout(300);
+await tap("placement-confirm");
+await page.waitForTimeout(4000);
+const afterDemolish = await traffic();
+check(afterDemolish.vehicles.length > beforeDemolish.vehicles.length * 0.7, `traffic keeps running after demolishing a road (${beforeDemolish.vehicles.length} → ${afterDemolish.vehicles.length})`);
+await lookAt(5 * 16 + 8, 8, 120, 0);
+await page.waitForTimeout(500);
+await shot("t08-after-demolish");
+
+check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
+await browser.close();
+server.stop();
+console.log(failures.length ? `\n${failures.length} FAILED` : "\nALL CHECKS PASSED");
+process.exit(failures.length ? 1 : 0);

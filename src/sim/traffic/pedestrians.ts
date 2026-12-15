@@ -84,14 +84,19 @@ export class PedestrianSystem {
     }
   }
 
-  step(environment: PedestrianEnvironment, dt: number): void {
-    const walk = environment.walk;
-    this.crossingCounts = environment.lanes.crossings.map(() => ({ on: 0, waiting: 0 }));
+  capturePreviousPoses(): void {
     for (const pedestrian of this.pedestrians) {
       pedestrian.previousX = pedestrian.x;
       pedestrian.previousZ = pedestrian.z;
       pedestrian.previousHeadingX = pedestrian.headingX;
       pedestrian.previousHeadingZ = pedestrian.headingZ;
+    }
+  }
+
+  step(environment: PedestrianEnvironment, dt: number): void {
+    const walk = environment.walk;
+    this.crossingCounts = environment.lanes.crossings.map(() => ({ on: 0, waiting: 0 }));
+    for (const pedestrian of this.pedestrians) {
       this.update(pedestrian, environment, dt);
       const edge = walk.edges[pedestrian.edgeId];
       if (edge?.crossingId !== null && edge?.crossingId !== undefined && this.crossingCounts[edge.crossingId]) {

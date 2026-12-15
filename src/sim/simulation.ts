@@ -5,9 +5,11 @@ import type { GameSpeed, WorldState } from "./worldState";
 import { RoadNetwork, type RoadChanges } from "./roads/roadNetwork";
 import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
+import { TrafficSystem } from "./traffic/trafficSystem";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
+const TRAFFIC_STATISTICS_INTERVAL_SECONDS = 1;
 
 export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate };
 
@@ -16,12 +18,22 @@ export class Simulation {
   private rankingCache: { month: number; statisticsKey: string; name: string; table: RankingTable } | null = null;
   private listeners: Array<(event: SimulationEvent) => void> = [];
 
+  private secondsSinceTrafficStatistics = 0;
+
   readonly roads: RoadNetwork;
+  readonly traffic: TrafficSystem;
   readonly undoHistory = new UndoHistory();
 
   constructor(public world: WorldState) {
     this.roads = new RoadNetwork(world.roads);
+    this.traffic = new TrafficSystem(world.seed);
+    this.traffic.sync(this.roads);
     this.refreshInfrastructureStatistics();
+  }
+
+  get stepFraction(): number {
+    if (this.world.speed === 0) return 1;
+    return Math.min(1, this.accumulatedSeconds / SIMULATION_STEP_SECONDS);
   }
 
   applyRoadChanges(changes: RoadChanges, label: string): RoadChanges {
@@ -41,6 +53,7 @@ export class Simulation {
 
   syncRoads(): void {
     this.world.roads = this.roads.serialise();
+    this.traffic.sync(this.roads);
     this.refreshInfrastructureStatistics();
   }
 
@@ -82,6 +95,12 @@ export class Simulation {
     const after = dateFromElapsedMinutes(this.world.elapsedGameMinutes);
     if (after.absoluteDay !== before.absoluteDay) this.emit({ type: "new-day", date: after });
     if (after.absoluteMonth !== before.absoluteMonth) this.emit({ type: "new-month", date: after });
+    this.traffic.tick(stepSeconds, this.world.speed);
+    this.secondsSinceTrafficStatistics += stepSeconds;
+    if (this.secondsSinceTrafficStatistics >= TRAFFIC_STATISTICS_INTERVAL_SECONDS) {
+      this.secondsSinceTrafficStatistics = 0;
+      this.world.statistics.trafficCongestionPercent = this.traffic.summary().congestionPercent;
+    }
   }
 
   metrics(): CityMetric[] {

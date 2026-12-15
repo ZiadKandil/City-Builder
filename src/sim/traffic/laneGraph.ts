@@ -103,8 +103,8 @@ export interface LaneGraph {
 
 const CONNECTION_TOLERANCE_METRES = 0.6;
 const LOOSE_CONNECTION_TOLERANCE_METRES = 4.2;
-const CROSSING_HALF_WIDTH_METRES = 1.5;
-const STOP_LINE_SETBACK_METRES = 2.2;
+export const CROSSING_HALF_WIDTH_METRES = 1.5;
+export const STOP_LINE_SETBACK_METRES = 2.2;
 const CONFLICT_CLEARANCE_METRES = 2.6;
 const LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES = 4.5;
 const PARALLEL_HEADING_DOT = 0.9;
@@ -150,6 +150,22 @@ function lastAlongNear(path: PolylinePath, other: PolylinePath, clearance: numbe
 }
 
 export const ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS = 20;
+
+export interface JunctionArmGeometry {
+  trim: number;
+  outer: number;
+  crossingDistance: number;
+  stopLineDistance: number;
+  rank: number;
+}
+
+export function junctionArmGeometry(view: RoadView, tile: RoadTile, direction: Direction): JunctionArmGeometry {
+  const trim = armTrim(view, tile, direction);
+  const outer = Math.max(HALF_TILE, trim);
+  const crossingDistance = Math.min(outer, trim + CROSSING_HALF_WIDTH_METRES);
+  const neighbour = neighbourOf(view, tile, direction);
+  return { trim, outer, crossingDistance, stopLineDistance: crossingDistance + STOP_LINE_SETBACK_METRES, rank: ROAD_KIND_RANK[(neighbour ?? tile).kind] };
+}
 
 export function walkLateral(section: CrossSection): number {
   return section.pavementWidth > 0 ? section.corridorHalf - 1.25 : section.carriagewayHalf - 0.1;
@@ -352,15 +368,13 @@ class LaneGraphBuilder {
     this.junctions.set(key, junction);
     const armInfo = new Map<Direction, { section: CrossSection; trim: number; outer: number; crossingDistance: number; rank: number }>();
     for (const arm of layout.arms) {
-      const trim = armTrim(this.view, tile, arm.direction);
-      const outer = Math.max(HALF_TILE, trim);
-      const neighbour = neighbourOf(this.view, tile, arm.direction);
+      const geometry = junctionArmGeometry(this.view, tile, arm.direction);
       armInfo.set(arm.direction, {
         section: arm.section,
-        trim,
-        outer,
-        crossingDistance: Math.min(outer, trim + CROSSING_HALF_WIDTH_METRES),
-        rank: junction.signalised ? 0 : ROAD_KIND_RANK[(neighbour ?? tile).kind],
+        trim: geometry.trim,
+        outer: geometry.outer,
+        crossingDistance: geometry.crossingDistance,
+        rank: junction.signalised ? 0 : geometry.rank,
       });
     }
     const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];

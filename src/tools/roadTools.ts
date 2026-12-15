@@ -1,9 +1,10 @@
 import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeDemolish, proposeRoad, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeDemolish, proposeRoad, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
-import { describeLanes, ROAD_KIND_LABELS, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
+import { describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
+
 import type { Simulation } from "../sim/simulation";
 import type { CameraRig } from "../render/cameraRig";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
@@ -25,6 +26,19 @@ const UPGRADE_TOOLS: Record<string, "pavement" | "parking" | "widen"> = {
   widen: "widen",
 };
 
+const TRAFFIC_CONTROL_TOOLS: Record<string, TrafficControl> = {
+  "traffic-light": "traffic-light",
+  crosswalk: "crosswalk",
+};
+
+const FLOW_DESCRIPTIONS = {
+  empty: "quiet, no cars right now",
+  free: "free-flowing",
+  busy: "busy but moving",
+  slow: "slow",
+  jammed: "jammed",
+} as const;
+
 const EDGE_PAN_ZONE_PIXELS = 42;
 const EDGE_PAN_SPEED_PIXELS_PER_SECOND = 420;
 
@@ -44,7 +58,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id in UPGRADE_TOOLS || tool.id === "remove-road";
+  return tool.id in ROAD_TOOL_SPECS || tool.id in UPGRADE_TOOLS || tool.id in TRAFFIC_CONTROL_TOOLS || tool.id === "remove-road";
 }
 
 export class RoadTools {
@@ -79,7 +93,7 @@ export class RoadTools {
     this.context.onToolChanged(tool);
     if (!this.hintShown.has(tool.id)) {
       this.hintShown.add(tool.id);
-      this.context.toaster.show(tool.id in ROAD_TOOL_SPECS ? "Drag on the map to draw. Use two fingers to move the map." : "Drag along a road. Use two fingers to move the map.");
+      this.context.toaster.show(firstUseHint(tool.id));
     }
   }
 
@@ -163,6 +177,8 @@ export class RoadTools {
     const upgrade = UPGRADE_TOOLS[tool.id];
     if (upgrade) return proposeUpgrade(network, path, upgrade);
     if (tool.id === "remove-road") return proposeDemolish(network, path);
+    const control = TRAFFIC_CONTROL_TOOLS[tool.id];
+    if (control) return proposeTrafficControl(network, this.dragEnd, control);
     return null;
   }
 
@@ -200,9 +216,11 @@ export class RoadTools {
       warning = "No pavement: people will walk on the road and slow traffic.";
     }
     const isRemoval = this.activeTool?.id === "remove-road";
+    const isTrafficControl = !!this.activeTool && this.activeTool.id in TRAFFIC_CONTROL_TOOLS;
+    if (isTrafficControl && proposal.valid) detailLines.push(proposal.summary);
     this.context.placementCard.show(
       {
-        title: `${proposal.title} · ${proposal.summary}`,
+        title: isTrafficControl ? proposal.title : `${proposal.title} · ${proposal.summary}`,
         costLine: isRemoval ? "Free" : `${formatUsd(proposal.costUsd)} · upkeep ${formatSignedUsd(proposal.upkeepChangeUsd)}/mo`,
         detailLines: proposal.valid ? detailLines : [],
         warning: proposal.valid ? warning : null,
@@ -285,29 +303,37 @@ export class RoadTools {
     const tileCount = segment.length;
     const kindLabel = tile.parking ? `${ROAD_KIND_LABELS[tile.kind]} + Parking` : ROAD_KIND_LABELS[tile.kind];
     const pavementText = tile.pavement ? "pavement both sides" : "no pavement";
+    const flow = this.context.simulation().traffic.flowOnTiles(new Set(segment.map((coordinate) => tileKey(coordinate.x, coordinate.z))));
+    const flowText = flow.vehicles === 0 ? `Flow: ${FLOW_DESCRIPTIONS.empty}.` : `Flow: ${FLOW_DESCRIPTIONS[flow.level]} · ${flow.vehicles} vehicle${flow.vehicles === 1 ? "" : "s"}.`;
+    const controlActions = [
+      ...(tile.trafficLights ? [{ id: "remove-traffic-light", label: "Lights", detail: "Remove", enabled: true }] : []),
+      ...(tile.crossing ? [{ id: "remove-crosswalk", label: "Crosswalk", detail: "Remove", enabled: true }] : []),
+    ];
+    const controlText = [tile.trafficLights ? "traffic lights" : null, tile.crossing ? "zebra crosswalk" : null].filter(Boolean).join(" · ");
     const parkingText = tile.parking ? `${segmentTiles.reduce((total, entry) => total + parkingBaysOf(roads, entry), 0)} parking bays` : "no parking";
     this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
     this.context.roadCard.show(
       {
         title: `${kindLabel} · ${tileCount} tile${tileCount === 1 ? "" : "s"}`,
-        lines: [`${describeLanes(tile)} · ${pavementText} · ${parkingText}`, "Flow: quiet, no traffic yet."],
+        lines: [`${describeLanes(tile)} · ${pavementText} · ${parkingText}`, ...(controlText ? [`This tile: ${controlText}`] : []), flowText],
         warning: tile.pavement ? null : "People walk on the road here and slow traffic.",
         actions: [
           { id: "pavement", label: "Pavement", detail: tile.pavement ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.pavement * tileCount), enabled: !tile.pavement },
           { id: "parking", label: "Parking", detail: tile.parking ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.parking * tileCount), enabled: !tile.parking },
           { id: "widen", label: "Widen", detail: formatUsd(UPGRADE_COST_PER_TILE_USD.widen * tileCount), enabled: true },
+          ...controlActions,
           { id: "remove", label: "Remove", detail: "Free", enabled: true },
         ],
       },
-      (actionId) => this.applyInspectorAction(actionId, segment),
+      (actionId) => this.applyInspectorAction(actionId, segment, tile),
       () => this.closeInspector(),
     );
   }
 
-  private applyInspectorAction(actionId: string, segment: TileCoordinate[]): void {
+  private applyInspectorAction(actionId: string, segment: TileCoordinate[], tile: RoadTile): void {
     const simulation = this.context.simulation();
     const roads = simulation.roads;
-    const proposal = actionId === "remove" ? proposeDemolish(roads, segment) : proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
+    const proposal = inspectorProposal(actionId, roads, segment, tile);
     if (!proposal.valid) {
       this.context.roadRenderer.showHighlights(new OverlayRoadView(roads, proposal.changes), proposal.blockers, []);
       this.context.toaster.show(proposal.reason ?? "Not possible here.");
@@ -315,10 +341,24 @@ export class RoadTools {
     }
     simulation.applyRoadChanges(proposal.changes, proposal.title);
     this.context.onRoadsChanged(proposal.changes.keys());
-    this.context.toaster.show(actionId === "remove" ? "Road removed." : `${proposal.title}: done for ${formatUsd(proposal.costUsd)}.`);
+    this.context.toaster.show(actionId === "remove" ? "Road removed." : actionId.startsWith("remove-") ? `${proposal.title}: done.` : `${proposal.title}: done for ${formatUsd(proposal.costUsd)}.`);
     if (actionId === "remove") this.closeInspector();
     else this.refreshAfterExternalChange();
   }
+}
+
+function inspectorProposal(actionId: string, roads: Simulation["roads"], segment: TileCoordinate[], tile: RoadTile): RoadProposal {
+  if (actionId === "remove") return proposeDemolish(roads, segment);
+  if (actionId === "remove-traffic-light") return proposeTrafficControlRemoval(roads, tile, "traffic-light");
+  if (actionId === "remove-crosswalk") return proposeTrafficControlRemoval(roads, tile, "crosswalk");
+  return proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
+}
+
+function firstUseHint(toolId: string): string {
+  if (toolId === "traffic-light") return "Tap a junction where three or four roads meet.";
+  if (toolId === "crosswalk") return "Tap a straight piece of road.";
+  if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
+  return "Drag along a road. Use two fingers to move the map.";
 }
 
 function shorten(text: string): string {

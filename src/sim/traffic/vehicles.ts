@@ -169,18 +169,21 @@ export class VehicleSystem {
     this.fleetTarget = Math.min(320, driving + parked);
   }
 
-  step(environment: TrafficEnvironment, dt: number): void {
-    const graph = environment.graph;
-    this.rebuildOccupancy();
-    this.approaches = this.nextApproaches;
-    this.nextApproaches = new Map();
-    this.nextCrossingReports = graph.crossings.map(() => ({ pedestriansOn: 0, pedestriansWaiting: 0, vehicleCommitted: false, vehicleInside: false, soonestVehicleSeconds: Infinity, longestVehicleWaitSeconds: 0 }));
+  capturePreviousPoses(): void {
     for (const vehicle of this.vehicles) {
       vehicle.previousX = vehicle.x;
       vehicle.previousZ = vehicle.z;
       vehicle.previousHeadingX = vehicle.headingX;
       vehicle.previousHeadingZ = vehicle.headingZ;
     }
+  }
+
+  step(environment: TrafficEnvironment, dt: number): void {
+    const graph = environment.graph;
+    this.rebuildOccupancy();
+    this.approaches = this.nextApproaches;
+    this.nextApproaches = new Map();
+    this.nextCrossingReports = graph.crossings.map(() => ({ pedestriansOn: 0, pedestriansWaiting: 0, vehicleCommitted: false, vehicleInside: false, soonestVehicleSeconds: Infinity, longestVehicleWaitSeconds: 0 }));
     for (const vehicle of this.vehicles) {
       if (vehicle.state === "parked") this.updateParked(vehicle, environment);
       else this.updateMoving(vehicle, environment, dt);

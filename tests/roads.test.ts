@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
-import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeUpgrade, connectedRoadTiles, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
+import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
 import { EAST, NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { layoutTile } from "../src/sim/roads/roadLayout";
 import { pointInsideRoad } from "../src/sim/roads/roadFootprint";
@@ -203,3 +203,54 @@ describe("junction spacing", () => {
   });
 });
 
+
+describe("traffic controls", () => {
+  function crossroads(): RoadNetwork {
+    const network = new RoadNetwork();
+    build(network, [0, 2], [6, 2]);
+    build(network, [3, 0], [3, 5]);
+    return network;
+  }
+
+  it("puts traffic lights only on junctions and charges the catalog price", () => {
+    const network = crossroads();
+    expect(proposeTrafficControl(network, { x: 1, z: 2 }, "traffic-light").valid).toBe(false);
+    const proposal = proposeTrafficControl(network, { x: 3, z: 2 }, "traffic-light");
+    expect(proposal.valid).toBe(true);
+    expect(proposal.costUsd).toBe(4500);
+    network.apply(proposal.changes);
+    expect(network.get(3, 2)!.trafficLights).toBe(true);
+    expect(proposeTrafficControl(network, { x: 3, z: 2 }, "traffic-light").valid).toBe(false);
+  });
+
+  it("puts crosswalks only on straight road", () => {
+    const network = crossroads();
+    expect(proposeTrafficControl(network, { x: 3, z: 2 }, "crosswalk").valid).toBe(false);
+    const proposal = proposeTrafficControl(network, { x: 1, z: 2 }, "crosswalk");
+    expect(proposal.valid).toBe(true);
+    network.apply(proposal.changes);
+    expect(network.get(1, 2)!.crossing).toBe(true);
+  });
+
+  it("removes lights and crosswalks for free", () => {
+    const network = crossroads();
+    network.apply(proposeTrafficControl(network, { x: 3, z: 2 }, "traffic-light").changes);
+    const removal = proposeTrafficControlRemoval(network, { x: 3, z: 2 }, "traffic-light");
+    expect(removal.valid).toBe(true);
+    expect(removal.costUsd).toBe(0);
+    network.apply(removal.changes);
+    expect(network.get(3, 2)!.trafficLights).toBe(false);
+    expect(proposeTrafficControlRemoval(network, { x: 3, z: 2 }, "traffic-light").valid).toBe(false);
+  });
+
+  it("drops lights when a junction stops being a junction and crosswalks when a road starts to bend", () => {
+    const network = crossroads();
+    network.apply(proposeTrafficControl(network, { x: 3, z: 2 }, "traffic-light").changes);
+    network.apply(proposeTrafficControl(network, { x: 1, z: 2 }, "crosswalk").changes);
+    network.apply(proposeDemolish(network, planPath({ x: 3, z: 0 }, { x: 3, z: 1 })).changes);
+    network.apply(proposeDemolish(network, planPath({ x: 3, z: 3 }, { x: 3, z: 5 })).changes);
+    expect(network.get(3, 2)!.trafficLights).toBe(false);
+    build(network, [1, 2], [1, 4]);
+    expect(network.get(1, 2)!.crossing).toBe(false);
+  });
+});

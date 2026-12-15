@@ -11,6 +11,7 @@ import {
 } from "../../sim/roads/roadTypes";
 import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../../sim/units";
 import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
+import { CROSSING_HALF_WIDTH_METRES, junctionArmGeometry } from "../../sim/traffic/laneGraph";
 
 export const ROAD_COLOURS = {
   asphalt: 0x4a4d52,
@@ -32,6 +33,13 @@ const DASH_PERIOD = 6;
 const DASH_LENGTH = 3;
 const ARC_SEGMENTS = 14;
 const MEDIAN_NOSE_SETBACK = 1.2;
+const ZEBRA_STRIPE_WIDTH = 0.5;
+const ZEBRA_STRIPE_PERIOD = 1;
+const ZEBRA_KERB_MARGIN = 0.3;
+const CROSSING_EDGE_WIDTH = 0.22;
+const STOP_LINE_WIDTH = 0.35;
+const GIVE_WAY_DASH = 0.6;
+const GIVE_WAY_PERIOD = 1;
 
 export interface StreetFurniturePlacement {
   x: number;
@@ -98,6 +106,43 @@ class RoadSurfaceWriter {
     if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
     if (layout.shape === "straight") this.placeFurniture(layout, centre);
+    if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
+  }
+
+  private writeZebra(layout: TileLayout, centre: PlanarPoint): void {
+    const arm = layout.arms[0];
+    if (!arm) return;
+    const frame = frameFor(centre, arm.direction);
+    const section = layout.section;
+    const outer = section.carriagewayHalf - ZEBRA_KERB_MARGIN;
+    const inner = section.medianHalf > 0 ? section.medianHalf + ZEBRA_KERB_MARGIN : -outer;
+    const stripeSpans = section.medianHalf > 0 ? [[inner, outer], [-outer, -inner]] : [[-outer, outer]];
+    for (const [from, to] of stripeSpans) {
+      for (let lateral = from; lateral + ZEBRA_STRIPE_WIDTH <= to + 0.001; lateral += ZEBRA_STRIPE_PERIOD) {
+        this.surface.flatPolygon(frameRect(frame, -CROSSING_HALF_WIDTH_METRES, CROSSING_HALF_WIDTH_METRES, lateral, lateral + ZEBRA_STRIPE_WIDTH), ROAD_HEIGHTS.marking + 0.002, ROAD_COLOURS.marking);
+      }
+    }
+  }
+
+  private writeJunctionArmMarkings(layout: TileLayout, arm: ArmLayout, frame: ArmFrame): void {
+    const tile = layout.tile;
+    const section = arm.section;
+    const geometry = junctionArmGeometry(this.view, tile, arm.direction);
+    const approachFrom = -section.carriagewayHalf;
+    const approachTo = section.medianHalf > 0 ? -section.medianHalf : 0;
+    const bar = (along: number, width: number, lateralFrom: number, lateralTo: number) => {
+      this.surface.flatPolygon(frameRect(frame, along - width / 2, along + width / 2, lateralFrom, lateralTo), ROAD_HEIGHTS.marking + 0.002, ROAD_COLOURS.marking);
+    };
+    if (tile.trafficLights) {
+      for (const edge of [-1, 1]) bar(geometry.crossingDistance + edge * CROSSING_HALF_WIDTH_METRES, CROSSING_EDGE_WIDTH, -section.carriagewayHalf, section.carriagewayHalf);
+      bar(geometry.stopLineDistance, STOP_LINE_WIDTH, approachFrom, approachTo);
+      return;
+    }
+    const highestRank = Math.max(...layout.arms.map((other) => junctionArmGeometry(this.view, tile, other.direction).rank));
+    if (geometry.rank >= highestRank) return;
+    for (let lateral = approachFrom; lateral + GIVE_WAY_DASH <= approachTo + 0.001; lateral += GIVE_WAY_PERIOD) {
+      bar(geometry.stopLineDistance - 0.4, STOP_LINE_WIDTH, lateral, lateral + GIVE_WAY_DASH);
+    }
   }
 
   private writeArm(layout: TileLayout, arm: ArmLayout, centre: PlanarPoint): void {
@@ -126,6 +171,7 @@ class RoadSurfaceWriter {
       if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
     }
     this.writeArmMarkings(layout, arm, frame);
+    if (layout.shape === "junction") this.writeJunctionArmMarkings(layout, arm, frame);
   }
 
   private writeArmMarkings(layout: TileLayout, arm: ArmLayout, frame: ArmFrame): void {
@@ -161,7 +207,7 @@ class RoadSurfaceWriter {
       for (const side of [1, -1]) {
         solid(side * parkingInner);
         for (let tick = 0; tick <= HALF_TILE; tick += PARKING_BAY_LENGTH_METRES) {
-          if (tick < start || tick > end) continue;
+          if (tick < start || tick > end || layout.tile.crossing) continue;
           const lateralFrom = side * parkingInner;
           const lateralTo = side * (parkingInner + PARKING_LANE_WIDTH_METRES);
           this.surface.flatPolygon(frameRect(frame, tick - halfMark, tick + halfMark, Math.min(lateralFrom, lateralTo), Math.max(lateralFrom, lateralTo)), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
@@ -377,7 +423,7 @@ class RoadSurfaceWriter {
     }
     const signRoll = (((tile.x * 7 + tile.z * 13) % 3) + 3) % 3;
     const signArm = layout.arms.find((arm) => arm.direction === (direction === 1 ? 4 : 8));
-    if (section.parkingWidth > 0 && section.pavementWidth > 0 && signRoll === 0 && signArm && !signArm.parkingBuildOut) {
+    if (section.parkingWidth > 0 && section.pavementWidth > 0 && signRoll === 0 && signArm && !signArm.parkingBuildOut && !tile.crossing) {
       const spot = point(frame, -3.5, -lampSide * (section.carriagewayHalf + 0.45));
       this.parkingSigns.push({ x: spot.x, z: spot.z, rotationY: facing(-lampSide), variant: "single" });
     }

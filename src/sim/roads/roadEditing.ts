@@ -1,6 +1,7 @@
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps } from "./roadFootprint";
 import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
+import { findTool } from "../catalog";
 import {
   armDirections,
   crossSectionOf,
@@ -51,8 +52,52 @@ export function defaultPavementFor(kind: RoadKind): boolean {
   return kind !== "small-street";
 }
 
+export type TrafficControl = "traffic-light" | "crosswalk";
+
+function trafficControlTool(control: TrafficControl): { costUsd: number; upkeepMonthlyUsd: number } {
+  const tool = findTool(control);
+  return { costUsd: tool?.costUsd ?? 0, upkeepMonthlyUsd: tool?.upkeepMonthlyUsd ?? 0 };
+}
+
 export function tileUpkeepUsd(tile: RoadTile): number {
-  return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3;
+  const controls = (tile.trafficLights ? trafficControlTool("traffic-light").upkeepMonthlyUsd : 0) + (tile.crossing ? trafficControlTool("crosswalk").upkeepMonthlyUsd : 0);
+  return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3 + controls;
+}
+
+export function trafficControlProblem(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): string | null {
+  const tile = view.get(coordinate.x, coordinate.z);
+  if (control === "traffic-light") {
+    if (!tile || armDirections(tile.connections).length < 3) return "Traffic lights go on a junction. Tap where three or four roads meet.";
+    if (tile.trafficLights) return "This junction already has traffic lights.";
+    return null;
+  }
+  if (!tile || !isStraight(tile.connections)) return "Crosswalks go on a straight piece of road, away from junctions and bends.";
+  if (tile.crossing) return "There is already a crosswalk here.";
+  return null;
+}
+
+export function proposeTrafficControl(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): RoadProposal {
+  const problem = trafficControlProblem(view, coordinate, control);
+  const title = control === "traffic-light" ? "Traffic Lights" : "Crosswalk";
+  const tile = view.get(coordinate.x, coordinate.z);
+  const changes: RoadChanges = new Map();
+  if (tile && !problem) changes.set(tileKey(tile.x, tile.z), control === "traffic-light" ? { ...tile, trafficLights: true } : { ...tile, crossing: true });
+  const summary = control === "traffic-light" ? (tile?.pavement ? "Signals for cars plus a walk phase for pedestrians" : "Signals for cars") : "Pedestrians get priority; cars stop for anyone waiting";
+  const proposal = finishProposal(view, changes, problem ? 0 : trafficControlTool(control).costUsd, problem ? 0 : 1, title, summary, problem ?? "Tap a road.");
+  if (problem) {
+    proposal.valid = false;
+    proposal.reason = problem;
+  }
+  return proposal;
+}
+
+export function proposeTrafficControlRemoval(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): RoadProposal {
+  const tile = view.get(coordinate.x, coordinate.z);
+  const present = control === "traffic-light" ? !!tile?.trafficLights : !!tile?.crossing;
+  const changes: RoadChanges = new Map();
+  if (tile && present) changes.set(tileKey(tile.x, tile.z), control === "traffic-light" ? { ...tile, trafficLights: false } : { ...tile, crossing: false });
+  const title = control === "traffic-light" ? "Remove Traffic Lights" : "Remove Crosswalk";
+  return finishProposal(view, changes, 0, present ? 1 : 0, title, "", "Nothing to remove here.");
 }
 
 export function planPath(start: TileCoordinate, end: TileCoordinate): TileCoordinate[] {
@@ -168,7 +213,17 @@ function upkeepChange(view: RoadView, changes: RoadChanges): number {
   return total;
 }
 
+function dropStaleTrafficControls(changes: RoadChanges): void {
+  for (const [key, tile] of changes) {
+    if (!tile) continue;
+    const staleCrossing = tile.crossing && !isStraight(tile.connections);
+    const staleLights = tile.trafficLights && armDirections(tile.connections).length < 3;
+    if (staleCrossing || staleLights) changes.set(key, { ...tile, crossing: staleCrossing ? false : tile.crossing, trafficLights: staleLights ? false : tile.trafficLights });
+  }
+}
+
 function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, tileCount: number, title: string, summary: string, emptyReason: string): RoadProposal {
+  dropStaleTrafficControls(changes);
   pruneUnchanged(view, changes);
   const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [] } : validateChanges(view, changes);
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };

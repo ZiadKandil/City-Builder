@@ -87,6 +87,21 @@ export class TrafficSystem {
   }
 
   step(dt: number): void {
+    this.capturePreviousPoses();
+    this.advanceWithoutCapture(dt);
+  }
+
+  tick(dt: number, substeps: number): void {
+    this.capturePreviousPoses();
+    for (let substep = 0; substep < substeps; substep++) this.advanceWithoutCapture(dt);
+  }
+
+  capturePreviousPoses(): void {
+    this.vehicles.capturePreviousPoses();
+    this.pedestrians.capturePreviousPoses();
+  }
+
+  private advanceWithoutCapture(dt: number): void {
     this.time += dt;
     this.environment.time = this.time;
     this.rebuildPedestrianGrid();

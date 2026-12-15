@@ -4,6 +4,7 @@ import { createGround, followTarget } from "./ground";
 import { SceneLighting } from "./lighting";
 import { TreeField } from "./treeField";
 import { RoadRenderer } from "./roads/roadRenderer";
+import { TrafficRenderer } from "./traffic/trafficRenderer";
 
 const MAX_PIXEL_RATIO = 2;
 
@@ -14,6 +15,7 @@ export class GameView {
   readonly lighting: SceneLighting;
   readonly trees: TreeField;
   readonly roads: RoadRenderer;
+  readonly traffic: TrafficRenderer;
   private readonly ground: Mesh;
 
   constructor(readonly canvas: HTMLCanvasElement, seed: number) {
@@ -29,6 +31,7 @@ export class GameView {
     this.scene.add(this.ground);
     this.trees = new TreeField(this.scene, seed);
     this.roads = new RoadRenderer(this.scene);
+    this.traffic = new TrafficRenderer(this.scene);
     this.resize();
   }
 
