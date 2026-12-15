@@ -35,15 +35,16 @@ function tool(definition: Omit<ToolDefinition, "unlocked"> & { unlocked?: boolea
 }
 
 export const TOOL_CATALOG: ToolDefinition[] = [
-  tool({ id: "small-street", category: "roads", name: "Small Street", costUsd: 600, costUnit: "tile", upkeepMonthlyUsd: 4 }),
-  tool({ id: "street", category: "roads", name: "Street", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 6 }),
-  tool({ id: "street-parking", category: "roads", name: "Street + Parking", costUsd: 1400, costUnit: "tile", upkeepMonthlyUsd: 9, parkingBays: 4 }),
-  tool({ id: "avenue", category: "roads", name: "Avenue", costUsd: 2200, costUnit: "tile", upkeepMonthlyUsd: 14 }),
+  tool({ id: "small-street", category: "roads", unlocked: true, name: "Small Street", costUsd: 600, costUnit: "tile", upkeepMonthlyUsd: 4 }),
+  tool({ id: "street", category: "roads", unlocked: true, name: "Street", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 6 }),
+  tool({ id: "street-parking", category: "roads", unlocked: true, name: "Street + Parking", costUsd: 1400, costUnit: "tile", upkeepMonthlyUsd: 9, parkingBays: 4 }),
+  tool({ id: "avenue", category: "roads", unlocked: true, name: "Avenue", costUsd: 2200, costUnit: "tile", upkeepMonthlyUsd: 14 }),
   tool({ id: "highway", category: "roads", name: "Highway", costUsd: 6000, costUnit: "tile", upkeepMonthlyUsd: 40 }),
   tool({ id: "rail", category: "roads", name: "Railway", costUsd: 3000, costUnit: "tile", upkeepMonthlyUsd: 18 }),
-  tool({ id: "add-pavement", category: "roads", name: "Add Pavement", costUsd: 300, costUnit: "tile", upkeepMonthlyUsd: 1 }),
-  tool({ id: "add-parking-lanes", category: "roads", name: "Add Parking Lanes", costUsd: 650, costUnit: "tile", upkeepMonthlyUsd: 3, parkingBays: 4 }),
-  tool({ id: "widen", category: "roads", name: "Widen Road", costUsd: 500, costUnit: "lane-tile", upkeepMonthlyUsd: 3 }),
+  tool({ id: "add-pavement", category: "roads", unlocked: true, name: "Add Pavement", costUsd: 300, costUnit: "tile", upkeepMonthlyUsd: 1 }),
+  tool({ id: "add-parking-lanes", category: "roads", unlocked: true, name: "Add Parking Lanes", costUsd: 650, costUnit: "tile", upkeepMonthlyUsd: 3, parkingBays: 4 }),
+  tool({ id: "widen", category: "roads", unlocked: true, name: "Widen Road", costUsd: 500, costUnit: "lane-tile", upkeepMonthlyUsd: 3 }),
+  tool({ id: "remove-road", category: "roads", unlocked: true, name: "Remove Road", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "bridge", category: "roads", name: "Bridge", costUsd: 8000, costUnit: "tile", upkeepMonthlyUsd: 45 }),
   tool({ id: "tunnel", category: "roads", name: "Tunnel", costUsd: 12000, costUnit: "tile", upkeepMonthlyUsd: 60 }),
 
@@ -93,7 +94,12 @@ export const TOOL_CATALOG: ToolDefinition[] = [
 ];
 
 export function toolsInCategory(category: ToolCategory): ToolDefinition[] {
-  return TOOL_CATALOG.filter((definition) => definition.category === category);
+  const tools = TOOL_CATALOG.filter((definition) => definition.category === category);
+  return [...tools.filter((definition) => definition.unlocked), ...tools.filter((definition) => !definition.unlocked)];
+}
+
+export function findTool(id: string): ToolDefinition | undefined {
+  return TOOL_CATALOG.find((definition) => definition.id === id);
 }
 
 export function formatUsd(amount: number): string {
@@ -111,6 +117,7 @@ export function formatSignedUsd(amount: number): string {
 }
 
 export function describeCost(definition: ToolDefinition): string {
+  if (definition.costUsd === 0) return "Free";
   const unitSuffix = definition.costUnit === "tile" ? "/tile" : definition.costUnit === "lane-tile" ? "/lane·tile" : "";
   return `${formatUsd(definition.costUsd)}${unitSuffix}`;
 }

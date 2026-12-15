@@ -32,16 +32,19 @@ float groundFractal(vec2 point) {
 }
 `;
 
+export const groundGridOpacity = { value: 0 };
+
 export function createGround(): Mesh {
   const geometry = new PlaneGeometry(GROUND_SIZE_METRES, GROUND_SIZE_METRES, 1, 1);
   geometry.rotateX(-Math.PI / 2);
   const material = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0 });
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.uGridOpacity = groundGridOpacity;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vGroundWorldPosition;")
       .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvGroundWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${NOISE_FUNCTIONS}`)
+      .replace("#include <common>", `#include <common>\nuniform float uGridOpacity;\n${NOISE_FUNCTIONS}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `#include <color_fragment>
@@ -58,7 +61,11 @@ export function createGround(): Mesh {
         grassColour = mix(grassColour, dryGreen, smoothstep(0.62, 0.9, meadow * 0.6 + patches * 0.5) * 0.35);
         float grainFade = clamp(1.0 - length(fwidth(groundPoint)) * 0.6, 0.0, 1.0);
         grassColour *= 1.0 + (grain - 0.5) * 0.14 * grainFade;
-        diffuseColor.rgb = grassColour;`,
+        vec2 gridDistance = abs(fract(groundPoint / 16.0 + 0.5) - 0.5) * 16.0;
+        vec2 gridPixel = fwidth(groundPoint);
+        vec2 gridLine = 1.0 - smoothstep(vec2(0.0), gridPixel * 1.3, gridDistance);
+        float gridAmount = max(gridLine.x, gridLine.y) * uGridOpacity;
+        diffuseColor.rgb = mix(grassColour, vec3(0.92, 0.98, 0.9), gridAmount * 0.45);`,
       );
   };
   const ground = new Mesh(geometry, material);

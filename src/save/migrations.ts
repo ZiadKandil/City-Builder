@@ -16,8 +16,15 @@ function addCityAspectStatistics(save: Record<string, unknown>): Record<string, 
   return save;
 }
 
+function addRoadNetwork(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as Record<string, unknown>;
+  if (!Array.isArray(world.roads)) world.roads = [];
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
+  2: addRoadNetwork,
 };
 
 export class SaveTooNewError extends Error {

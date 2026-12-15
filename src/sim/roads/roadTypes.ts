@@ -1,0 +1,115 @@
+import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_LANE_WIDTH_METRES, PAVEMENT_WIDTH_METRES } from "../units";
+
+export type RoadKind = "small-street" | "street" | "avenue";
+
+export interface RoadTile {
+  x: number;
+  z: number;
+  kind: RoadKind;
+  connections: number;
+  pavement: boolean;
+  parking: boolean;
+  lanesPerDirection: number;
+}
+
+export type Direction = 1 | 2 | 4 | 8;
+export const NORTH: Direction = 1;
+export const EAST: Direction = 2;
+export const SOUTH: Direction = 4;
+export const WEST: Direction = 8;
+export const DIRECTIONS: Direction[] = [NORTH, EAST, SOUTH, WEST];
+
+export const DIRECTION_STEP: Record<Direction, { dx: number; dz: number }> = {
+  1: { dx: 0, dz: -1 },
+  2: { dx: 1, dz: 0 },
+  4: { dx: 0, dz: 1 },
+  8: { dx: -1, dz: 0 },
+};
+
+export const ROAD_KIND_LABELS: Record<RoadKind, string> = {
+  "small-street": "Small Street",
+  street: "Street",
+  avenue: "Avenue",
+};
+
+export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 1, street: 1, avenue: 2 };
+export const MAX_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 2, street: 3, avenue: 4 };
+export const MEDIAN_WIDTH_METRES = 2;
+export const KERB_RETURN_RADIUS_METRES = 3;
+export const CORNER_CENTRELINE_RADIUS_METRES = METRES_PER_TILE / 2;
+export const HALF_TILE = METRES_PER_TILE / 2;
+export const PARKING_BAYS_PER_SIDE_PER_TILE = 2;
+
+export function oppositeDirection(direction: Direction): Direction {
+  return (direction === NORTH ? SOUTH : direction === SOUTH ? NORTH : direction === EAST ? WEST : EAST) as Direction;
+}
+
+export function isVertical(direction: Direction): boolean {
+  return direction === NORTH || direction === SOUTH;
+}
+
+export function tileKey(x: number, z: number): string {
+  return `${x},${z}`;
+}
+
+export function tileCentre(tileCoordinate: number): number {
+  return tileCoordinate * METRES_PER_TILE + HALF_TILE;
+}
+
+export function connectionCount(mask: number): number {
+  let count = 0;
+  for (const direction of DIRECTIONS) if (mask & direction) count++;
+  return count;
+}
+
+export function isStraight(mask: number): boolean {
+  return mask === (NORTH | SOUTH) || mask === (EAST | WEST);
+}
+
+export function isCorner(mask: number): boolean {
+  return connectionCount(mask) === 2 && !isStraight(mask);
+}
+
+export function armDirections(mask: number): Direction[] {
+  return DIRECTIONS.filter((direction) => (mask & direction) !== 0);
+}
+
+export interface CrossSection {
+  medianHalf: number;
+  lanesPerDirection: number;
+  parkingWidth: number;
+  pavementWidth: number;
+  carriagewayHalf: number;
+  corridorHalf: number;
+}
+
+export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections">): CrossSection {
+  const medianHalf = tile.kind === "avenue" ? MEDIAN_WIDTH_METRES / 2 : 0;
+  const parkingAllowedHere = tile.parking && isStraight(tile.connections);
+  const parkingWidth = parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;
+  const buildOutWidth = tile.parking && !parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;
+  const pavementWidth = tile.pavement ? PAVEMENT_WIDTH_METRES + buildOutWidth : 0;
+  const carriagewayHalf = medianHalf + tile.lanesPerDirection * LANE_WIDTH_METRES + parkingWidth + (tile.pavement ? 0 : buildOutWidth);
+  return {
+    medianHalf,
+    lanesPerDirection: tile.lanesPerDirection,
+    parkingWidth,
+    pavementWidth,
+    carriagewayHalf,
+    corridorHalf: carriagewayHalf + pavementWidth,
+  };
+}
+
+export function crossSectionAsStraight(tile: RoadTile, direction: Direction): CrossSection {
+  const axisMask = isVertical(direction) ? NORTH | SOUTH : EAST | WEST;
+  return crossSectionOf({ ...tile, connections: axisMask });
+}
+
+export function describeLanes(tile: RoadTile): string {
+  const total = tile.lanesPerDirection * 2;
+  return `${total} lane${total === 1 ? "" : "s"}`;
+}
+
+export function sameProfile(first: RoadTile, second: RoadTile): boolean {
+  return first.kind === second.kind && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection;
+}

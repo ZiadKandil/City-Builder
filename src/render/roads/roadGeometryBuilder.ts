@@ -1,0 +1,330 @@
+import { layoutTile, type ArmLayout, type RoadView, type TileLayout } from "../../sim/roads/roadLayout";
+import {
+  CORNER_CENTRELINE_RADIUS_METRES,
+  DIRECTION_STEP,
+  HALF_TILE,
+  isStraight,
+  KERB_RETURN_RADIUS_METRES,
+  tileCentre,
+  type CrossSection,
+  type Direction,
+  type RoadTile,
+} from "../../sim/roads/roadTypes";
+import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../../sim/units";
+import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
+
+export const ROAD_COLOURS = {
+  asphalt: 0x4a4d52,
+  parkingAsphalt: 0x55585d,
+  pavement: 0xb9b4aa,
+  kerb: 0xd8d4ca,
+  marking: 0xf0efe8,
+  medianGrass: 0x4f7d33,
+};
+
+export const ROAD_HEIGHTS = {
+  asphalt: 0.04,
+  marking: 0.056,
+  kerbTop: 0.17,
+};
+
+const MARKING_WIDTH = 0.13;
+const DASH_PERIOD = 6;
+const DASH_LENGTH = 3;
+const ARC_SEGMENTS = 14;
+const MEDIAN_NOSE_SETBACK = 1.2;
+
+export interface StreetFurniturePlacement {
+  x: number;
+  z: number;
+  rotationY: number;
+  variant: "single" | "double";
+}
+
+export interface RoadBuildOutput {
+  surface: MeshAccumulator;
+  lamps: StreetFurniturePlacement[];
+  parkingSigns: StreetFurniturePlacement[];
+}
+
+interface ArmFrame {
+  centre: PlanarPoint;
+  along: PlanarPoint;
+  lateral: PlanarPoint;
+}
+
+function frameFor(centre: PlanarPoint, direction: Direction): ArmFrame {
+  const step = DIRECTION_STEP[direction];
+  return { centre, along: { x: step.dx, z: step.dz }, lateral: { x: -step.dz, z: step.dx } };
+}
+
+function point(frame: ArmFrame, along: number, lateral: number): PlanarPoint {
+  return {
+    x: frame.centre.x + frame.along.x * along + frame.lateral.x * lateral,
+    z: frame.centre.z + frame.along.z * along + frame.lateral.z * lateral,
+  };
+}
+
+function frameRect(frame: ArmFrame, alongStart: number, alongEnd: number, lateralStart: number, lateralEnd: number): PlanarPoint[] {
+  return [point(frame, alongStart, lateralStart), point(frame, alongEnd, lateralStart), point(frame, alongEnd, lateralEnd), point(frame, alongStart, lateralEnd)];
+}
+
+function dashIntervals(worldStart: number, worldEnd: number): Array<[number, number]> {
+  const intervals: Array<[number, number]> = [];
+  let cycleStart = Math.floor(worldStart / DASH_PERIOD) * DASH_PERIOD;
+  while (cycleStart < worldEnd) {
+    const from = Math.max(worldStart, cycleStart);
+    const to = Math.min(worldEnd, cycleStart + DASH_LENGTH);
+    if (to - from > 0.2) intervals.push([from, to]);
+    cycleStart += DASH_PERIOD;
+  }
+  return intervals;
+}
+
+class RoadSurfaceWriter {
+  readonly surface = new MeshAccumulator();
+  readonly lamps: StreetFurniturePlacement[] = [];
+  readonly parkingSigns: StreetFurniturePlacement[] = [];
+
+  constructor(private readonly view: RoadView) {}
+
+  writeTile(tile: RoadTile): void {
+    const layout = layoutTile(this.view, tile);
+    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    if (layout.shape === "arc-corner") {
+      this.writeArcCorner(layout, centre);
+      return;
+    }
+    for (const arm of layout.arms) this.writeArm(layout, arm, centre);
+    if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
+    if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
+    if (layout.shape === "straight") this.placeFurniture(layout, centre);
+  }
+
+  private writeArm(layout: TileLayout, arm: ArmLayout, centre: PlanarPoint): void {
+    const start = arm.start;
+    const end = arm.end;
+    if (end - start < 0.01) return;
+    const frame = frameFor(centre, arm.direction);
+    const section = arm.section;
+    const surface = this.surface;
+    surface.flatPolygon(frameRect(frame, start, end, -section.carriagewayHalf, section.carriagewayHalf), ROAD_HEIGHTS.asphalt, ROAD_COLOURS.asphalt);
+    if (section.parkingWidth > 0) {
+      const inner = section.carriagewayHalf - section.parkingWidth;
+      for (const side of [1, -1]) {
+        surface.flatPolygon(frameRect(frame, start, end, side * inner, side * section.carriagewayHalf), ROAD_HEIGHTS.asphalt + 0.004, ROAD_COLOURS.parkingAsphalt);
+      }
+    }
+    if (section.pavementWidth > 0) {
+      for (const side of [1, -1]) {
+        surface.slab(frameRect(frame, start, end, side * section.carriagewayHalf, side * section.corridorHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb);
+      }
+    }
+    if (section.medianHalf > 0) {
+      const noseStart = layout.shape === "junction" ? start + MEDIAN_NOSE_SETBACK : start;
+      if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
+    }
+    this.writeArmMarkings(layout, arm, frame);
+  }
+
+  private writeArmMarkings(layout: TileLayout, arm: ArmLayout, frame: ArmFrame): void {
+    const section = arm.section;
+    const start = arm.start;
+    const end = arm.end;
+    const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
+    const lanes = section.lanesPerDirection;
+    const halfMark = MARKING_WIDTH / 2;
+    const dashed = (lateral: number) => {
+      const worldStart = worldOffset + Math.min(start, end);
+      const worldEnd = worldOffset + Math.max(start, end);
+      for (const [from, to] of dashIntervals(worldStart, worldEnd)) {
+        this.surface.flatPolygon(frameRect(frame, from - worldOffset, to - worldOffset, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+      }
+    };
+    const solid = (lateral: number) => {
+      this.surface.flatPolygon(frameRect(frame, start, end, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+    };
+    if (section.medianHalf > 0) {
+      for (const side of [1, -1]) solid(side * (section.medianHalf + 0.35));
+    } else if (lanes >= 2) {
+      solid(0.12);
+      solid(-0.12);
+    } else if (layout.tile.kind !== "small-street") {
+      dashed(0);
+    }
+    for (const side of [1, -1]) {
+      for (let lane = 1; lane < lanes; lane++) dashed(side * (section.medianHalf + lane * LANE_WIDTH_METRES));
+    }
+    if (section.parkingWidth > 0) {
+      const parkingInner = section.medianHalf + lanes * LANE_WIDTH_METRES;
+      for (const side of [1, -1]) {
+        solid(side * parkingInner);
+        for (let tick = 0; tick <= HALF_TILE; tick += PARKING_BAY_LENGTH_METRES) {
+          if (tick < start || tick > end) continue;
+          const lateralFrom = side * parkingInner;
+          const lateralTo = side * (parkingInner + PARKING_LANE_WIDTH_METRES);
+          this.surface.flatPolygon(frameRect(frame, tick - halfMark, tick + halfMark, Math.min(lateralFrom, lateralTo), Math.max(lateralFrom, lateralTo)), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+        }
+      }
+    }
+  }
+
+  private writeJunctionCore(layout: TileLayout, centre: PlanarPoint): void {
+    const extent = layout.coreExtent;
+    const surface = this.surface;
+
+    const armHalf = (directions: Direction[]) => {
+      let half = 0;
+      for (const arm of layout.arms) if (directions.includes(arm.direction)) half = Math.max(half, arm.section.carriagewayHalf);
+      return half;
+    };
+    const asphaltRect = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+      if (maxX - minX < 0.01 || maxZ - minZ < 0.01) return;
+      surface.flatPolygon(
+        [
+          { x: centre.x + minX, z: centre.z + minZ },
+          { x: centre.x + maxX, z: centre.z + minZ },
+          { x: centre.x + maxX, z: centre.z + maxZ },
+          { x: centre.x + minX, z: centre.z + maxZ },
+        ],
+        ROAD_HEIGHTS.asphalt,
+        ROAD_COLOURS.asphalt,
+      );
+    };
+    const verticalHalf = armHalf([1, 4]);
+    const horizontalHalf = armHalf([2, 8]);
+    asphaltRect(-verticalHalf, verticalHalf, -extent[1], extent[4]);
+    asphaltRect(-extent[8], extent[2], -horizontalHalf, horizontalHalf);
+    for (const arm of layout.arms) {
+      for (const other of layout.arms) {
+        if ((arm.direction === 1 || arm.direction === 4) === (other.direction === 1 || other.direction === 4) || arm.direction === 2 || arm.direction === 8) continue;
+        const signX = other.direction === 2 ? 1 : -1;
+        const signZ = arm.direction === 4 ? 1 : -1;
+        const innerX = arm.section.carriagewayHalf;
+        const innerZ = other.section.carriagewayHalf;
+        const size = KERB_RETURN_RADIUS_METRES;
+        const xs = [signX * innerX, signX * (innerX + size)];
+        const zs = [signZ * innerZ, signZ * (innerZ + size)];
+        asphaltRect(Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs));
+      }
+    }
+    const armFor = (direction: Direction) => layout.arms.find((arm) => arm.direction === direction);
+    const pavementBeside = (missing: Direction) => {
+      let width = 0;
+      for (const arm of layout.arms) if ((arm.direction === 1 || arm.direction === 4) !== (missing === 1 || missing === 4)) width = Math.max(width, arm.section.pavementWidth);
+      return width;
+    };
+    const toWorld = (signX: number, signZ: number, corners: PlanarPoint[]) => corners.map((corner) => ({ x: centre.x + signX * corner.x, z: centre.z + signZ * corner.z }));
+    const slab = (points: PlanarPoint[]) => surface.slab(points, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb);
+    for (const vertical of [1, 4] as Direction[]) {
+      for (const horizontal of [2, 8] as Direction[]) {
+        const verticalArm = armFor(vertical);
+        const horizontalArm = armFor(horizontal);
+        const signX = horizontal === 2 ? 1 : -1;
+        const signZ = vertical === 4 ? 1 : -1;
+        if (verticalArm && horizontalArm) {
+          if (verticalArm.section.pavementWidth <= 0 && horizontalArm.section.pavementWidth <= 0) continue;
+          const innerX = verticalArm.section.carriagewayHalf;
+          const innerZ = horizontalArm.section.carriagewayHalf;
+          const outerX = horizontalArm.start;
+          const outerZ = verticalArm.start;
+          const edgeX = Math.min(Math.max(verticalArm.section.corridorHalf, innerX + 0.5), outerX);
+          const edgeZ = Math.min(Math.max(horizontalArm.section.corridorHalf, innerZ + 0.5), outerZ);
+          if (edgeX - innerX < 0.05 || outerZ - innerZ < 0.05) continue;
+          const radius = Math.min(KERB_RETURN_RADIUS_METRES, edgeX - innerX, edgeZ - innerZ);
+          const filleted: PlanarPoint[] = [{ x: innerX, z: outerZ }];
+          for (let index = 0; index <= 6; index++) {
+            const angle = Math.PI + (Math.PI / 2) * (index / 6);
+            filleted.push({ x: innerX + radius + Math.cos(angle) * radius, z: innerZ + radius + Math.sin(angle) * radius });
+          }
+          filleted.push({ x: edgeX, z: innerZ }, { x: edgeX, z: outerZ });
+          slab(toWorld(signX, signZ, filleted));
+          if (outerX - edgeX > 0.05 && edgeZ - innerZ > 0.05) {
+            slab(toWorld(signX, signZ, [{ x: edgeX, z: innerZ }, { x: outerX, z: innerZ }, { x: outerX, z: edgeZ }, { x: edgeX, z: edgeZ }]));
+          }
+          continue;
+        }
+        const innerX = verticalArm ? verticalArm.section.carriagewayHalf : 0;
+        const innerZ = horizontalArm ? horizontalArm.section.carriagewayHalf : 0;
+        const outerX = horizontalArm ? horizontalArm.start : extent[horizontal] + pavementBeside(horizontal);
+        const outerZ = verticalArm ? verticalArm.start : extent[vertical] + pavementBeside(vertical);
+        const widthX = horizontalArm ? 1 : pavementBeside(horizontal);
+        const widthZ = verticalArm ? 1 : pavementBeside(vertical);
+        if (widthX <= 0 || widthZ <= 0) continue;
+        if (outerX - innerX < 0.05 || outerZ - innerZ < 0.05) continue;
+        slab(toWorld(signX, signZ, [{ x: innerX, z: innerZ }, { x: outerX, z: innerZ }, { x: outerX, z: outerZ }, { x: innerX, z: outerZ }]));
+      }
+    }
+  }
+
+  private writeDeadEndCap(layout: TileLayout, centre: PlanarPoint): void {
+    const arm = layout.arms[0];
+    if (!arm) return;
+    const section = arm.section;
+    if (section.pavementWidth <= 0) return;
+    const frame = frameFor(centre, arm.direction);
+    this.surface.slab(frameRect(frame, -section.pavementWidth, 0, -section.corridorHalf, section.corridorHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb);
+  }
+
+  private writeArcCorner(layout: TileLayout, centre: PlanarPoint): void {
+    const [first, second] = layout.arms;
+    const firstStep = DIRECTION_STEP[first.direction];
+    const secondStep = DIRECTION_STEP[second.direction];
+    const pivot = { x: centre.x + (firstStep.dx + secondStep.dx) * HALF_TILE, z: centre.z + (firstStep.dz + secondStep.dz) * HALF_TILE };
+    const angleA = Math.atan2(-secondStep.dz, -secondStep.dx);
+    let angleB = Math.atan2(-firstStep.dz, -firstStep.dx);
+    while (angleB - angleA > Math.PI) angleB -= Math.PI * 2;
+    while (angleA - angleB > Math.PI) angleB += Math.PI * 2;
+    const startAngle = Math.min(angleA, angleB);
+    const endAngle = Math.max(angleA, angleB);
+    const section: CrossSection = layout.section;
+    const radius = CORNER_CENTRELINE_RADIUS_METRES;
+    const surface = this.surface;
+    surface.ringSector(pivot, radius - section.carriagewayHalf, radius + section.carriagewayHalf, startAngle, endAngle, ROAD_HEIGHTS.asphalt, ROAD_COLOURS.asphalt, ARC_SEGMENTS);
+    if (section.pavementWidth > 0) {
+      surface.raisedRingSector(pivot, Math.max(0, radius - section.corridorHalf), radius - section.carriagewayHalf, startAngle, endAngle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb, ARC_SEGMENTS);
+      surface.raisedRingSector(pivot, radius + section.carriagewayHalf, radius + section.corridorHalf, startAngle, endAngle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb, ARC_SEGMENTS);
+    }
+    if (layout.tile.kind !== "small-street" && section.lanesPerDirection === 1) {
+      const arcLength = radius * (endAngle - startAngle);
+      const dashCount = Math.round(arcLength / DASH_PERIOD);
+      for (let dash = 0; dash < dashCount; dash++) {
+        const from = startAngle + ((endAngle - startAngle) * dash) / dashCount;
+        const to = from + ((endAngle - startAngle) / dashCount) * (DASH_LENGTH / DASH_PERIOD);
+        surface.ringSector(pivot, radius - MARKING_WIDTH / 2, radius + MARKING_WIDTH / 2, from, to, ROAD_HEIGHTS.marking, ROAD_COLOURS.marking, 3);
+      }
+    }
+  }
+
+  private placeFurniture(layout: TileLayout, centre: PlanarPoint): void {
+    const tile = layout.tile;
+    if (!isStraight(tile.connections)) return;
+    const direction: Direction = tile.connections & 1 ? 1 : 2;
+    const frame = frameFor(centre, direction);
+    const section = layout.section;
+    const parity = ((tile.x + tile.z) % 2 + 2) % 2;
+    const lampSide = parity === 0 ? 1 : -1;
+    const facing = (side: number) => {
+      const towardRoad = { x: -frame.lateral.x * side, z: -frame.lateral.z * side };
+      return Math.atan2(-towardRoad.z, towardRoad.x);
+    };
+    if (section.medianHalf >= 0.9) {
+      const spot = point(frame, 0, 0);
+      this.lamps.push({ x: spot.x, z: spot.z, rotationY: facing(1), variant: "double" });
+    } else if (section.pavementWidth > 0) {
+      const spot = point(frame, 0, lampSide * (section.corridorHalf - 0.5));
+      this.lamps.push({ x: spot.x, z: spot.z, rotationY: facing(lampSide), variant: "single" });
+    }
+    const signRoll = (((tile.x * 7 + tile.z * 13) % 3) + 3) % 3;
+    if (section.parkingWidth > 0 && section.pavementWidth > 0 && signRoll === 0) {
+      const spot = point(frame, -3.5, -lampSide * (section.carriagewayHalf + 0.45));
+      this.parkingSigns.push({ x: spot.x, z: spot.z, rotationY: facing(-lampSide), variant: "single" });
+    }
+  }
+}
+
+export function buildRoadSurface(view: RoadView, tiles: Iterable<RoadTile>): RoadBuildOutput {
+  const writer = new RoadSurfaceWriter(view);
+  for (const tile of tiles) writer.writeTile(tile);
+  return { surface: writer.surface, lamps: writer.lamps, parkingSigns: writer.parkingSigns };
+}

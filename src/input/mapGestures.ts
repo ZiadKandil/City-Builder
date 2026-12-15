@@ -9,6 +9,10 @@ export interface MapGestureHandlers {
   onTap?: (screenX: number, screenY: number) => void;
   onHold?: (screenX: number, screenY: number) => void;
   onCameraMoved?: () => void;
+  onToolDragStart?: (screenX: number, screenY: number) => void;
+  onToolDragMove?: (screenX: number, screenY: number) => void;
+  onToolDragEnd?: (screenX: number, screenY: number) => void;
+  onToolDragCancel?: () => void;
 }
 
 interface TrackedPointer {
@@ -26,6 +30,8 @@ export class MapGestures {
   private holdTimer: number | null = null;
   private holdFired = false;
   private enabled = true;
+  private toolMode = false;
+  private toolDragActive = false;
 
   constructor(private readonly element: HTMLElement, private readonly cameraRig: CameraRig, private readonly handlers: MapGestureHandlers = {}) {
     element.addEventListener("pointerdown", this.handlePointerDown);
@@ -34,6 +40,17 @@ export class MapGestures {
     element.addEventListener("pointercancel", this.handlePointerCancel);
     element.addEventListener("wheel", this.handleWheel, { passive: false });
     element.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+
+  setToolMode(toolMode: boolean): void {
+    if (!toolMode && this.toolDragActive) this.cancelToolDrag();
+    this.toolMode = toolMode;
+  }
+
+  private cancelToolDrag(): void {
+    if (!this.toolDragActive) return;
+    this.toolDragActive = false;
+    this.handlers.onToolDragCancel?.();
   }
 
   setEnabled(enabled: boolean): void {
@@ -49,6 +66,7 @@ export class MapGestures {
   private reset(): void {
     this.pointers.clear();
     this.cancelHold();
+    this.cancelToolDrag();
   }
 
   private cancelHold(): void {
@@ -66,6 +84,11 @@ export class MapGestures {
       this.multiTouchHappened = false;
       this.holdFired = false;
       this.cancelHold();
+      if (this.toolMode) {
+        this.toolDragActive = true;
+        this.handlers.onToolDragStart?.(point.x, point.y);
+        return;
+      }
       this.holdTimer = window.setTimeout(() => {
         this.holdTimer = null;
         if (this.pointers.size === 1 && !this.gestureMovedTooFar && !this.multiTouchHappened) {
@@ -76,6 +99,7 @@ export class MapGestures {
     } else {
       this.multiTouchHappened = true;
       this.cancelHold();
+      this.cancelToolDrag();
     }
   };
 
@@ -87,6 +111,12 @@ export class MapGestures {
       this.gestureMovedTooFar = true;
       this.cancelHold();
     }
+    if (this.toolDragActive) {
+      tracked.x = point.x;
+      tracked.y = point.y;
+      this.handlers.onToolDragMove?.(point.x, point.y);
+      return;
+    }
     if (this.holdFired) {
       tracked.x = point.x;
       tracked.y = point.y;
@@ -97,6 +127,7 @@ export class MapGestures {
       tracked.x = point.x;
       tracked.y = point.y;
     } else if (this.pointers.size >= 2) {
+      if (!this.pointers.has(event.pointerId)) return;
       const [first, second] = [...this.pointers.entries()].slice(0, 2);
       const otherId = first[0] === event.pointerId ? second[0] : first[0];
       const other = this.pointers.get(otherId)!;
@@ -118,6 +149,11 @@ export class MapGestures {
     const tracked = this.pointers.get(event.pointerId);
     if (!tracked) return;
     this.pointers.delete(event.pointerId);
+    if (this.toolDragActive) {
+      this.toolDragActive = false;
+      this.handlers.onToolDragEnd?.(tracked.x, tracked.y);
+      return;
+    }
     const isTap = this.pointers.size === 0 && !this.gestureMovedTooFar && !this.multiTouchHappened && !this.holdFired && performance.now() - tracked.startTime < TAP_MAX_DURATION_MS;
     if (this.pointers.size === 0) this.cancelHold();
     if (isTap) this.handlers.onTap?.(tracked.x, tracked.y);
@@ -125,6 +161,7 @@ export class MapGestures {
 
   private handlePointerCancel = (event: PointerEvent): void => {
     this.pointers.delete(event.pointerId);
+    this.cancelToolDrag();
     if (this.pointers.size === 0) this.cancelHold();
   };
 

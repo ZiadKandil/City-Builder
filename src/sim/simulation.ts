@@ -2,6 +2,9 @@ import { dateFromElapsedMinutes, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, t
 import { buildRankingTable, type RankingTable } from "./rankings";
 import { computeCityMetrics, overallHappiness, type CityMetric } from "./cityMetrics";
 import type { GameSpeed, WorldState } from "./worldState";
+import { RoadNetwork, type RoadChanges } from "./roads/roadNetwork";
+import { computeRoadTotals } from "./roads/roadEditing";
+import { UndoHistory } from "./undoHistory";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
@@ -13,7 +16,41 @@ export class Simulation {
   private rankingCache: { month: number; statisticsKey: string; name: string; table: RankingTable } | null = null;
   private listeners: Array<(event: SimulationEvent) => void> = [];
 
-  constructor(public world: WorldState) {}
+  readonly roads: RoadNetwork;
+  readonly undoHistory = new UndoHistory();
+
+  constructor(public world: WorldState) {
+    this.roads = new RoadNetwork(world.roads);
+    this.refreshInfrastructureStatistics();
+  }
+
+  applyRoadChanges(changes: RoadChanges, label: string): RoadChanges {
+    const before = this.roads.apply(changes);
+    this.undoHistory.push({ label, roadsBefore: before });
+    this.syncRoads();
+    return before;
+  }
+
+  undo(): { label: string; changedKeys: string[] } | null {
+    const entry = this.undoHistory.pop();
+    if (!entry) return null;
+    this.roads.apply(entry.roadsBefore);
+    this.syncRoads();
+    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys()] };
+  }
+
+  syncRoads(): void {
+    this.world.roads = this.roads.serialise();
+    this.refreshInfrastructureStatistics();
+  }
+
+  refreshInfrastructureStatistics(): void {
+    const totals = computeRoadTotals(this.roads.all());
+    const statistics = this.world.statistics;
+    statistics.parkingTotal = totals.parkingBays;
+    statistics.monthlyUpkeepUsd = totals.upkeepUsd;
+    statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
+  }
 
   onEvent(listener: (event: SimulationEvent) => void): () => void {
     this.listeners.push(listener);

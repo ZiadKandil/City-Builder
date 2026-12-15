@@ -78,7 +78,8 @@ describe("real save upgrades", () => {
       },
     };
     const upgraded = migrateSave(firstVersionSave);
-    expect(upgraded.version).toBe(2);
+    expect(upgraded.version).toBe(3);
+    expect(upgraded.world.roads).toEqual([]);
     expect(upgraded.world.statistics.services.police).toEqual({ coveredHomesPercent: 0, capacityPercent: 0 });
     expect(upgraded.world.statistics.services.health).toBeDefined();
     expect(upgraded.world.elapsedGameMinutes).toBe(900);

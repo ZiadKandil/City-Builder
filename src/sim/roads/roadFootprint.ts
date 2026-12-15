@@ -1,0 +1,76 @@
+import { layoutTile, type RoadView } from "./roadLayout";
+import { armDirections, DIRECTION_STEP, HALF_TILE, isVertical, tileCentre, type RoadTile } from "./roadTypes";
+
+export interface Rectangle {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const OVERLAP_TOLERANCE_METRES = 0.05;
+
+export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
+  const layout = layoutTile(view, tile);
+  const centreX = tileCentre(tile.x);
+  const centreZ = tileCentre(tile.z);
+  const rectangles: Rectangle[] = [];
+  let coreHalf = layout.section.corridorHalf;
+  for (const arm of layout.arms) {
+    coreHalf = Math.max(coreHalf, arm.section.corridorHalf);
+    const half = arm.section.corridorHalf;
+    const step = DIRECTION_STEP[arm.direction];
+    const farX = centreX + step.dx * HALF_TILE;
+    const farZ = centreZ + step.dz * HALF_TILE;
+    if (isVertical(arm.direction)) rectangles.push({ minX: centreX - half, maxX: centreX + half, minZ: Math.min(centreZ, farZ), maxZ: Math.max(centreZ, farZ) });
+    else rectangles.push({ minX: Math.min(centreX, farX), maxX: Math.max(centreX, farX), minZ: centreZ - half, maxZ: centreZ + half });
+  }
+  if (layout.shape === "arc-corner") coreHalf = Math.min(coreHalf, HALF_TILE);
+  rectangles.push({ minX: centreX - coreHalf, maxX: centreX + coreHalf, minZ: centreZ - coreHalf, maxZ: centreZ + coreHalf });
+  return rectangles;
+}
+
+export function rectanglesOverlap(first: Rectangle, second: Rectangle, tolerance = OVERLAP_TOLERANCE_METRES): boolean {
+  return first.minX < second.maxX - tolerance && second.minX < first.maxX - tolerance && first.minZ < second.maxZ - tolerance && second.minZ < first.maxZ - tolerance;
+}
+
+export function footprintsOverlap(first: Rectangle[], second: Rectangle[]): boolean {
+  for (const a of first) for (const b of second) if (rectanglesOverlap(a, b)) return true;
+  return false;
+}
+
+export function tilesWithinConnectionSteps(view: RoadView, tile: RoadTile, maxSteps: number): Set<string> {
+  const reached = new Set<string>([`${tile.x},${tile.z}`]);
+  let frontier: RoadTile[] = [tile];
+  for (let step = 0; step < maxSteps; step++) {
+    const next: RoadTile[] = [];
+    for (const current of frontier) {
+      for (const direction of armDirections(current.connections)) {
+        const offset = DIRECTION_STEP[direction];
+        const neighbour = view.get(current.x + offset.dx, current.z + offset.dz);
+        if (!neighbour) continue;
+        const key = `${neighbour.x},${neighbour.z}`;
+        if (reached.has(key)) continue;
+        reached.add(key);
+        next.push(neighbour);
+      }
+    }
+    frontier = next;
+  }
+  return reached;
+}
+
+export function pointInsideRoad(view: RoadView, x: number, z: number, margin: number): boolean {
+  const tileX = Math.floor(x / (HALF_TILE * 2));
+  const tileZ = Math.floor(z / (HALF_TILE * 2));
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const tile = view.get(tileX + dx, tileZ + dz);
+      if (!tile) continue;
+      for (const rectangle of roadFootprint(view, tile)) {
+        if (x > rectangle.minX - margin && x < rectangle.maxX + margin && z > rectangle.minZ - margin && z < rectangle.maxZ + margin) return true;
+      }
+    }
+  }
+  return false;
+}

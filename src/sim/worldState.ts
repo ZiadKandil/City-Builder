@@ -1,3 +1,5 @@
+import type { RoadTile } from "./roads/roadTypes";
+
 export type GameSpeed = 0 | 1 | 2 | 4;
 
 export interface CameraState {
@@ -43,6 +45,7 @@ export interface WorldState {
   speed: GameSpeed;
   camera: CameraState;
   statistics: CityStatistics;
+  roads: RoadTile[];
 }
 
 export function createEmptyStatistics(): CityStatistics {
@@ -81,5 +84,6 @@ export function createNewWorld(seed: number, cityName: string, cityId: string, n
     speed: 1,
     camera: { targetX: 0, targetZ: 0, viewHeightMetres: 220, rotationQuarterTurns: 0 },
     statistics: createEmptyStatistics(),
+    roads: [],
   };
 }
