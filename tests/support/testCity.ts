@@ -27,3 +27,30 @@ export function testCity(): RoadNetwork {
   return network;
 }
 
+
+export function setTileFlags(network: RoadNetwork, x: number, z: number, flags: { trafficLights?: boolean; crossing?: boolean }): void {
+  const tile = network.get(x, z);
+  if (!tile) throw new Error(`no road at ${x},${z}`);
+  network.apply(new Map([[`${x},${z}`, { ...tile, ...flags }]]));
+}
+
+export function signalisedTestCity(): RoadNetwork {
+  const network = testCity();
+  setTileFlags(network, 2, 0, { trafficLights: true });
+  setTileFlags(network, 8, 0, { trafficLights: true });
+  setTileFlags(network, 5, 0, { crossing: true });
+  setTileFlags(network, 2, 3, { crossing: true });
+  setTileFlags(network, 11, 6, { crossing: true });
+  return network;
+}
+
+export function gridCity(blocks: number, spacing: number): RoadNetwork {
+  const network = new RoadNetwork();
+  const extent = blocks * spacing;
+  for (let line = 0; line <= blocks; line++) {
+    const spec = line === Math.floor(blocks / 2) ? AVENUE : line % 2 === 0 ? STREET_PARKING : STREET;
+    build(network, [0, line * spacing], [extent, line * spacing], spec);
+    build(network, [line * spacing, 0], [line * spacing, extent], line === 0 || line === blocks ? SMALL : STREET);
+  }
+  return network;
+}

@@ -16,8 +16,8 @@ import {
   type Direction,
   type RoadTile,
 } from "../roads/roadTypes";
-import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../units";
-import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint } from "./pathGeometry";
+import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
+import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
 
 export type TurnKind = "straight" | "left" | "right" | "u-turn";
 export type CrossingKind = "zebra" | "junction" | "signal";
@@ -29,6 +29,8 @@ export interface JunctionMovement {
   exit: Direction;
   stopDistance: number;
   conflicts: number[];
+  largeVehicleConflicts: number[];
+  conflictClearedAlong: Map<number, number>;
   approachRank: number;
   signalGroup: SignalGroup;
 }
@@ -104,6 +106,10 @@ const LOOSE_CONNECTION_TOLERANCE_METRES = 4.2;
 const CROSSING_HALF_WIDTH_METRES = 1.5;
 const STOP_LINE_SETBACK_METRES = 2.2;
 const CONFLICT_CLEARANCE_METRES = 2.6;
+const LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES = 4.5;
+const PARALLEL_HEADING_DOT = 0.9;
+const LARGEST_VEHICLE_HALF_WIDTH_METRES = VEHICLE_DIMENSIONS.truck.width / 2;
+const LARGEST_VEHICLE_HALF_LENGTH_METRES = VEHICLE_DIMENSIONS.truck.length / 2;
 const COMFORTABLE_LATERAL_ACCELERATION = 2.2;
 const ARC_SEGMENTS = 10;
 const TURN_SEGMENTS = 12;
@@ -117,8 +123,36 @@ function kerbRelative(laneIndex: number, fromCount: number, toCount: number): nu
   return Math.max(0, toCount - 1 - Math.min(fromKerb, toCount - 1));
 }
 
+function closestCrossingApproach(first: PolylinePath, second: PolylinePath): number {
+  const firstSample: PathSample = { x: 0, z: 0, headingX: 0, headingZ: 0 };
+  const secondSample: PathSample = { x: 0, z: 0, headingX: 0, headingZ: 0 };
+  let best = Infinity;
+  for (let along = 0; along <= first.length; along += 0.75) {
+    first.sample(along, firstSample);
+    const closest = second.closestDistanceTo(firstSample);
+    if (closest.distance >= best) continue;
+    second.sample(closest.along, secondSample);
+    const parallel = Math.abs(firstSample.headingX * secondSample.headingX + firstSample.headingZ * secondSample.headingZ) > PARALLEL_HEADING_DOT;
+    if (!parallel) best = closest.distance;
+  }
+  return best;
+}
+
+function lastAlongNear(path: PolylinePath, other: PolylinePath, clearance: number): number {
+  const sample: PathSample = { x: 0, z: 0, headingX: 0, headingZ: 0 };
+  let last = path.length;
+  for (let along = path.length; along >= 0; along -= 0.5) {
+    path.sample(along, sample);
+    last = along;
+    if (other.closestDistanceTo(sample).distance < clearance) break;
+  }
+  return Math.min(path.length, last + 0.5);
+}
+
+export const ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS = 20;
+
 export function walkLateral(section: CrossSection): number {
-  return section.pavementWidth > 0 ? section.corridorHalf - 1.25 : section.carriagewayHalf - 0.35;
+  return section.pavementWidth > 0 ? section.corridorHalf - 1.25 : section.carriagewayHalf - 0.1;
 }
 
 function stepVector(direction: Direction): PathPoint {
@@ -233,7 +267,7 @@ class LaneGraphBuilder {
       for (const link of created) {
         for (const other of created) if (other !== link && Math.abs(other.laneIndex - link.laneIndex) === 1) link.laneNeighbours.push(other.id);
       }
-      if (own.parkingWidth > 0) this.addParkingBays(layout, centre, travel, created, own);
+      if (own.parkingWidth > 0 && !tile.crossing) this.addParkingBays(layout, centre, travel, created, own);
     }
   }
 
@@ -300,7 +334,7 @@ class LaneGraphBuilder {
     for (let lane = 0; lane < section.lanesPerDirection; lane++) {
       const offset = laneOffset(section, lane);
       const turnRadius = offset;
-      const loopStart = Math.min(outerEnd - 0.5, turnRadius + 0.8);
+      const loopStart = Math.min(outerEnd - 0.5, Math.hypot(turnRadius + LARGEST_VEHICLE_HALF_WIDTH_METRES, LARGEST_VEHICLE_HALF_LENGTH_METRES) + 0.3);
       const loopCentre = offsetPoint(centre, outward, loopStart, outward, 0);
       const points: PathPoint[] = [offsetPoint(centre, outward, outerEnd, rightOf(inward), offset), offsetPoint(centre, outward, loopStart, rightOf(inward), offset)];
       const deepest = offsetPoint(loopCentre, inward, turnRadius, inward, 0);
@@ -369,6 +403,8 @@ class LaneGraphBuilder {
             exit,
             stopDistance: incoming.outer - stopLine,
             conflicts: [],
+            largeVehicleConflicts: [],
+            conflictClearedAlong: new Map(),
             approachRank: incoming.rank,
             signalGroup: isVertical(approach) ? "north-south" : "east-west",
           };
@@ -504,10 +540,19 @@ class LaneGraphBuilder {
           const sameStart = Math.hypot(a.path.start.x - b.path.start.x, a.path.start.z - b.path.start.z) < 0.3;
           if (sameStart) continue;
           const sameEnd = Math.hypot(a.path.end.x - b.path.end.x, a.path.end.z - b.path.end.z) < 0.3;
-          if (sameEnd || minimumDistanceBetween(a.path, b.path, 0.75).distance < CONFLICT_CLEARANCE_METRES) {
+          const closest = sameEnd ? 0 : minimumDistanceBetween(a.path, b.path, 0.75).distance;
+          if (closest < CONFLICT_CLEARANCE_METRES) {
             a.junction!.conflicts.push(b.id);
             b.junction!.conflicts.push(a.id);
+          } else if (closest < LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES && (a.turn !== "straight" || b.turn !== "straight" || closestCrossingApproach(a.path, b.path) < LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES)) {
+            a.junction!.largeVehicleConflicts.push(b.id);
+            b.junction!.largeVehicleConflicts.push(a.id);
+          } else {
+            continue;
           }
+          const clearance = closest < CONFLICT_CLEARANCE_METRES ? CONFLICT_CLEARANCE_METRES : LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES;
+          a.junction!.conflictClearedAlong.set(b.id, sameEnd ? a.path.length : lastAlongNear(a.path, b.path, clearance));
+          b.junction!.conflictClearedAlong.set(a.id, sameEnd ? b.path.length : lastAlongNear(b.path, a.path, clearance));
         }
       }
     }

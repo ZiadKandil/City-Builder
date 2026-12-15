@@ -1,0 +1,191 @@
+import { layoutTile, cornerCentrelineRadius, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { armDirections, crossSectionOf, DIRECTION_STEP, isVertical, oppositeDirection, tileCentre, tileKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
+import { arcPoints, type PathPoint } from "./pathGeometry";
+import { walkLateral, type LaneGraph } from "./laneGraph";
+
+export type WalkEdgeKind = "pavement" | "road-edge" | "crossing";
+
+export interface WalkNode {
+  id: number;
+  x: number;
+  z: number;
+  edges: number[];
+}
+
+export interface WalkEdge {
+  id: number;
+  from: number;
+  to: number;
+  kind: WalkEdgeKind;
+  crossingId: number | null;
+  length: number;
+}
+
+export interface WalkGraph {
+  nodes: WalkNode[];
+  edges: WalkEdge[];
+  totalLength: number;
+}
+
+const MERGE_GRID_METRES = 0.25;
+
+function stepVector(direction: Direction): PathPoint {
+  const step = DIRECTION_STEP[direction];
+  return { x: step.dx, z: step.dz };
+}
+
+function at(centre: PathPoint, along: PathPoint, alongDistance: number, lateral: PathPoint, lateralDistance: number): PathPoint {
+  return { x: centre.x + along.x * alongDistance + lateral.x * lateralDistance, z: centre.z + along.z * alongDistance + lateral.z * lateralDistance };
+}
+
+function sideKind(section: CrossSection): WalkEdgeKind {
+  return section.pavementWidth > 0 ? "pavement" : "road-edge";
+}
+
+class WalkGraphBuilder {
+  readonly nodes: WalkNode[] = [];
+  readonly edges: WalkEdge[] = [];
+  private readonly nodeIndex = new Map<string, number>();
+
+  constructor(private readonly view: RoadView, private readonly lanes: LaneGraph) {}
+
+  node(point: PathPoint): number {
+    const key = `${Math.round(point.x / MERGE_GRID_METRES)},${Math.round(point.z / MERGE_GRID_METRES)}`;
+    const existing = this.nodeIndex.get(key);
+    if (existing !== undefined) return existing;
+    const id = this.nodes.length;
+    this.nodes.push({ id, x: point.x, z: point.z, edges: [] });
+    this.nodeIndex.set(key, id);
+    return id;
+  }
+
+  edge(fromPoint: PathPoint, toPoint: PathPoint, kind: WalkEdgeKind, crossingId: number | null = null): void {
+    const from = this.node(fromPoint);
+    const to = this.node(toPoint);
+    if (from === to) return;
+    const a = this.nodes[from];
+    const b = this.nodes[to];
+    const id = this.edges.length;
+    this.edges.push({ id, from, to, kind, crossingId, length: Math.hypot(a.x - b.x, a.z - b.z) });
+    a.edges.push(id);
+    b.edges.push(id);
+  }
+
+  polyline(points: PathPoint[], kind: WalkEdgeKind): void {
+    for (let index = 1; index < points.length; index++) this.edge(points[index - 1], points[index], kind);
+  }
+
+  build(tiles: Iterable<RoadTile>): WalkGraph {
+    for (const tile of tiles) {
+      const layout = layoutTile(this.view, tile);
+      const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+      if (layout.shape === "straight") this.straight(layout, centre);
+      else if (layout.shape === "arc-corner") this.corner(layout, centre);
+      else if (layout.shape === "dead-end") this.deadEnd(layout, centre);
+      else this.junction(layout, centre);
+    }
+    let totalLength = 0;
+    for (const edge of this.edges) if (edge.kind !== "crossing") totalLength += edge.length;
+    return { nodes: this.nodes, edges: this.edges, totalLength };
+  }
+
+  private straight(layout: TileLayout, centre: PathPoint): void {
+    const tile = layout.tile;
+    const axis: Direction = tile.connections & 1 ? 1 : 2;
+    const forward = layout.arms.find((arm) => arm.direction === axis)!;
+    const back = layout.arms.find((arm) => arm.direction === oppositeDirection(axis))!;
+    const forwardOpen = forward.end - forward.start > 0.01;
+    const backOpen = back.end - back.start > 0.01;
+    const from = backOpen ? -back.end : forward.start;
+    const to = forwardOpen ? forward.end : -back.start;
+    if (to - from < 0.3) return;
+    const section = crossSectionOf(tile);
+    const lateral = walkLateral(section);
+    const along = stepVector(axis);
+    const across = { x: -along.z, z: along.x };
+    const kind = sideKind(section);
+    const crossing = tile.crossing ? this.lanes.crossings.find((candidate) => candidate.kind === "zebra" && candidate.tileKey === tileKey(tile.x, tile.z)) : undefined;
+    for (const side of [1, -1]) {
+      if (crossing && from < 0 && to > 0) {
+        this.edge(at(centre, along, from, across, side * lateral), at(centre, along, 0, across, side * lateral), kind);
+        this.edge(at(centre, along, 0, across, side * lateral), at(centre, along, to, across, side * lateral), kind);
+      } else {
+        this.edge(at(centre, along, from, across, side * lateral), at(centre, along, to, across, side * lateral), kind);
+      }
+    }
+    if (crossing && from < 0 && to > 0) this.edge(at(centre, along, 0, across, lateral), at(centre, along, 0, across, -lateral), "crossing", crossing.id);
+  }
+
+  private corner(layout: TileLayout, centre: PathPoint): void {
+    const [first, second] = layout.arms;
+    const section = layout.section;
+    const radius = cornerCentrelineRadius(section);
+    const lateral = walkLateral(section);
+    const kind = sideKind(section);
+    const a = stepVector(first.direction);
+    const b = stepVector(second.direction);
+    this.polyline([at(centre, a, radius, b, -lateral), at(centre, a, -lateral, b, -lateral), at(centre, b, radius, a, -lateral)], kind);
+    const pivot = at(centre, a, radius, b, radius);
+    const innerStart = at(centre, a, radius, b, lateral);
+    const innerEnd = at(centre, b, radius, a, lateral);
+    if (radius - lateral > 0.4) this.polyline(arcPoints(pivot, innerStart, innerEnd, 6), kind);
+    else this.polyline([innerStart, at(centre, a, lateral, b, lateral), innerEnd], kind);
+  }
+
+  private deadEnd(layout: TileLayout, centre: PathPoint): void {
+    const arm = layout.arms[0];
+    if (!arm || arm.end - arm.start < 0.3) return;
+    const section = arm.section;
+    const lateral = walkLateral(section);
+    const kind = sideKind(section);
+    const along = stepVector(arm.direction);
+    const across = { x: -along.z, z: along.x };
+    for (const side of [1, -1]) this.edge(at(centre, along, arm.end, across, side * lateral), at(centre, along, 0, across, side * lateral), kind);
+    if (section.pavementWidth > 0) {
+      this.polyline([at(centre, along, 0, across, lateral), at(centre, along, -1.25, across, lateral), at(centre, along, -1.25, across, -lateral), at(centre, along, 0, across, -lateral)], kind);
+    } else {
+      this.edge(at(centre, along, 0, across, lateral), at(centre, along, 0, across, -lateral), kind);
+    }
+  }
+
+  private junction(layout: TileLayout, centre: PathPoint): void {
+    const key = tileKey(layout.tile.x, layout.tile.z);
+    const present = new Set(layout.arms.map((arm) => arm.direction));
+    const lateralOf = new Map<Direction, number>();
+    const kindOf = new Map<Direction, WalkEdgeKind>();
+    const outerOf = new Map<Direction, number>();
+    const crossingDistanceOf = new Map<Direction, number>();
+    for (const crossing of this.lanes.crossings) {
+      if (crossing.junctionKey !== key) continue;
+      const offset = (crossing.centre.x - centre.x) * crossing.along.x + (crossing.centre.z - centre.z) * crossing.along.z;
+      crossingDistanceOf.set(crossing.armDirection, offset);
+    }
+    for (const arm of layout.arms) {
+      lateralOf.set(arm.direction, walkLateral(arm.section));
+      kindOf.set(arm.direction, sideKind(arm.section));
+      outerOf.set(arm.direction, Math.max(arm.start, 8));
+    }
+    const crossingNode = (arm: Direction, side: Direction) => at(centre, stepVector(arm), crossingDistanceOf.get(arm) ?? outerOf.get(arm)!, stepVector(side), lateralOf.get(arm)!);
+    for (const arm of layout.arms) {
+      const direction = arm.direction;
+      const sides = armDirections(15).filter((candidate) => isVertical(candidate) !== isVertical(direction));
+      const kind = kindOf.get(direction)!;
+      for (const side of sides) {
+        this.edge(at(centre, stepVector(direction), outerOf.get(direction)!, stepVector(side), lateralOf.get(direction)!), crossingNode(direction, side), kind);
+        if (present.has(side)) {
+          const corner = at(centre, stepVector(direction), lateralOf.get(side)!, stepVector(side), lateralOf.get(direction)!);
+          const cornerKind: WalkEdgeKind = kind === "pavement" && kindOf.get(side) === "pavement" ? "pavement" : "road-edge";
+          this.edge(crossingNode(direction, side), corner, cornerKind);
+        } else if (present.has(oppositeDirection(direction))) {
+          this.edge(crossingNode(direction, side), crossingNode(oppositeDirection(direction), side), kind);
+        }
+      }
+      const crossing = this.lanes.crossings.find((candidate) => candidate.junctionKey === key && candidate.armDirection === direction);
+      if (crossing) this.edge(crossingNode(direction, sides[0]), crossingNode(direction, sides[1]), "crossing", crossing.id);
+    }
+  }
+}
+
+export function buildWalkGraph(view: RoadView, tiles: Iterable<RoadTile>, lanes: LaneGraph): WalkGraph {
+  return new WalkGraphBuilder(view, lanes).build(tiles);
+}

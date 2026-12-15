@@ -1,0 +1,1068 @@
+import { PARKING_BAY_LENGTH_METRES, VEHICLE_DIMENSIONS } from "../units";
+import type { RandomSource } from "../random";
+import { ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS, type CrossingZone, type LaneGraph, type LaneLink } from "./laneGraph";
+import type { LinkLocator } from "./linkLocator";
+import { rightOf, type PathSample } from "./pathGeometry";
+import { planRoute } from "./routing";
+import type { SignalAspect } from "./signals";
+
+export type VehicleKind = "sedan" | "suv" | "van" | "truck";
+export type VehicleState = "driving" | "appearing" | "vanishing" | "parking" | "parked" | "leaving";
+type DestinationMode = "wander" | "park" | "leave";
+
+interface Destination {
+  mode: DestinationMode;
+  linkId: number;
+  along: number;
+  bayId: number | null;
+}
+
+export interface Vehicle {
+  id: number;
+  kind: VehicleKind;
+  length: number;
+  width: number;
+  colourSeed: number;
+  state: VehicleState;
+  linkId: number;
+  distance: number;
+  speed: number;
+  acceleration: number;
+  lateral: number;
+  lateralVelocity: number;
+  laneChangeFromLinkId: number | null;
+  route: number[];
+  destination: Destination | null;
+  committedLinkId: number | null;
+  bayId: number | null;
+  parkedUntil: number;
+  stoppedSeconds: number;
+  opacity: number;
+  braking: boolean;
+  indicator: -1 | 0 | 1;
+  x: number;
+  z: number;
+  headingX: number;
+  headingZ: number;
+  previousX: number;
+  previousZ: number;
+  previousHeadingX: number;
+  previousHeadingZ: number;
+}
+
+export interface CrossingState {
+  pedestriansOn: number;
+  pedestriansWaiting: number;
+  vehicleCommitted: boolean;
+  vehicleInside: boolean;
+  soonestVehicleSeconds: number;
+  longestVehicleWaitSeconds: number;
+}
+
+export interface NearbyPedestrian {
+  x: number;
+  z: number;
+  headingX: number;
+  headingZ: number;
+  speed: number;
+  state: string;
+  onAsphalt: boolean;
+}
+
+export interface TrafficEnvironment {
+  graph: LaneGraph;
+  locator: LinkLocator;
+  time: number;
+  crossingStates: CrossingState[];
+  signalAspectFor(link: LaneLink): SignalAspect | null;
+  pedestriansNear(x: number, z: number, radius: number): NearbyPedestrian[];
+}
+
+interface OccupancyEntry {
+  vehicle: Vehicle;
+  distance: number;
+}
+
+interface ApproachRecord {
+  vehicleId: number;
+  secondsToStop: number;
+  distanceToStop: number;
+  speed: number;
+  ready: boolean;
+}
+
+interface Profile {
+  maxAcceleration: number;
+  comfortableBraking: number;
+  speedFactor: number;
+}
+
+const PROFILES: Record<VehicleKind, Profile> = {
+  sedan: { maxAcceleration: 1.7, comfortableBraking: 2.3, speedFactor: 1 },
+  suv: { maxAcceleration: 1.6, comfortableBraking: 2.3, speedFactor: 1 },
+  van: { maxAcceleration: 1.3, comfortableBraking: 2.1, speedFactor: 0.95 },
+  truck: { maxAcceleration: 0.9, comfortableBraking: 1.9, speedFactor: 0.85 },
+};
+
+const MINIMUM_GAP_METRES = 2;
+const TIME_HEADWAY_SECONDS = 1.2;
+const LOOKAHEAD_METRES = 80;
+const EMERGENCY_DECELERATION = 8;
+const HARD_BRAKING = 4;
+const CORNER_BRAKING = 1.6;
+const PRIORITY_GAP_SECONDS = 2.5;
+const LANE_CHANGE_LATERAL_SPEED = 1.2;
+const PARKING_LATERAL_SPEED = 0.9;
+const STOP_LINE_CLEARANCE = 0.4;
+const SIBLING_SHARED_METRES = 9;
+const PEDESTRIAN_STOP_CLEARANCE = 0.3;
+const EXIT_SPACE_MARGIN_METRES = 2.5;
+const LANE_CHANGE_GIVE_UP_METRES = 7;
+const CROSSING_WAIT_REPORT_METRES = 5;
+const LARGE_VEHICLE_LENGTH_METRES = 6;
+const PEDESTRIAN_PREDICTION_SECONDS = 2.5;
+const ASSERTIVE_AFTER_WAITING_SECONDS = 20;
+const ASSERTIVE_IGNORES_SLOWER_THAN = 3.5;
+const MAXIMUM_MANOEUVRE_YAW = 0.3;
+const DRIVING_METRES_PER_VEHICLE = 110;
+const FREE_FLOWING_EXIT_SPEED = 5;
+const PEDESTRIAN_PASS_CLEARANCE = 1.25;
+const PEDESTRIAN_PASSING_SPEED = 3;
+const REPLAN_AFTER_STOPPED_SECONDS = 40;
+const GIVE_UP_AFTER_STOPPED_SECONDS = 150;
+const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.55], ["suv", 0.25], ["van", 0.12], ["truck", 0.08]];
+const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
+const PARKABLE_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van"];
+
+function idmAcceleration(profile: Profile, speed: number, desiredSpeed: number, gap: number, closingSpeed: number): number {
+  const free = 1 - Math.pow(speed / Math.max(desiredSpeed, 0.1), 4);
+  const desiredGap = MINIMUM_GAP_METRES + Math.max(0, speed * TIME_HEADWAY_SECONDS + (speed * closingSpeed) / (2 * Math.sqrt(profile.maxAcceleration * profile.comfortableBraking)));
+  const interaction = Math.pow(desiredGap / Math.max(gap, 0.05), 2);
+  return profile.maxAcceleration * (free - interaction);
+}
+
+export class VehicleSystem {
+  vehicles: Vehicle[] = [];
+  fleetTarget = 0;
+  private nextId = 1;
+  private occupancy = new Map<number, OccupancyEntry[]>();
+  private junctionOccupants = new Map<string, Map<number, number>>();
+  private approaches = new Map<number, ApproachRecord[]>();
+  private nextApproaches = new Map<number, ApproachRecord[]>();
+  private bayOccupant = new Map<number, number>();
+  private nextCrossingReports: CrossingState[] = [];
+  private readonly sample: PathSample = { x: 0, z: 0, headingX: 1, headingZ: 0 };
+
+  constructor(private readonly random: RandomSource) {}
+
+  get crossingReports(): CrossingState[] {
+    return this.nextCrossingReports;
+  }
+
+  isBayTaken(bayId: number): boolean {
+    return this.bayOccupant.has(bayId);
+  }
+
+  setFleetTarget(graph: LaneGraph): void {
+    const driving = Math.round(graph.totalLaneLength / DRIVING_METRES_PER_VEHICLE);
+    const parked = Math.round(graph.bays.length * 0.55);
+    this.fleetTarget = Math.min(320, driving + parked);
+  }
+
+  step(environment: TrafficEnvironment, dt: number): void {
+    const graph = environment.graph;
+    this.rebuildOccupancy();
+    this.approaches = this.nextApproaches;
+    this.nextApproaches = new Map();
+    this.nextCrossingReports = graph.crossings.map(() => ({ pedestriansOn: 0, pedestriansWaiting: 0, vehicleCommitted: false, vehicleInside: false, soonestVehicleSeconds: Infinity, longestVehicleWaitSeconds: 0 }));
+    for (const vehicle of this.vehicles) {
+      vehicle.previousX = vehicle.x;
+      vehicle.previousZ = vehicle.z;
+      vehicle.previousHeadingX = vehicle.headingX;
+      vehicle.previousHeadingZ = vehicle.headingZ;
+    }
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "parked") this.updateParked(vehicle, environment);
+      else this.updateMoving(vehicle, environment, dt);
+    }
+    this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0));
+    for (const vehicle of this.vehicles) this.place(vehicle, graph);
+  }
+
+  private readonly vehicleById = new Map<number, Vehicle>();
+
+  private rebuildOccupancy(): void {
+    this.occupancy.clear();
+    this.vehicleById.clear();
+    for (const vehicle of this.vehicles) this.vehicleById.set(vehicle.id, vehicle);
+    const add = (linkId: number, vehicle: Vehicle, distance: number) => {
+      const bucket = this.occupancy.get(linkId);
+      if (bucket) bucket.push({ vehicle, distance });
+      else this.occupancy.set(linkId, [{ vehicle, distance }]);
+    };
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "parked") continue;
+      add(vehicle.linkId, vehicle, vehicle.distance);
+      if (vehicle.laneChangeFromLinkId !== null) add(vehicle.laneChangeFromLinkId, vehicle, vehicle.distance);
+    }
+    for (const bucket of this.occupancy.values()) bucket.sort((first, second) => first.distance - second.distance);
+  }
+
+  private profileOf(vehicle: Vehicle): Profile {
+    return PROFILES[vehicle.kind];
+  }
+
+  private updateParked(vehicle: Vehicle, environment: TrafficEnvironment): void {
+    if (environment.time < vehicle.parkedUntil || vehicle.bayId === null) return;
+    const bay = environment.graph.bays[vehicle.bayId];
+    if (!bay) return;
+    if (this.fleetTarget < this.vehicles.length - 3) {
+      vehicle.state = "vanishing";
+      this.bayOccupant.delete(vehicle.bayId);
+      vehicle.bayId = null;
+      vehicle.linkId = bay.linkId;
+      vehicle.distance = bay.alongLink;
+      vehicle.lateral = bay.sideOffset;
+      return;
+    }
+    const occupants = this.occupancy.get(bay.linkId) ?? [];
+    const clear = occupants.every((entry) => entry.distance > bay.alongLink + vehicle.length + 3 || entry.distance < bay.alongLink - 22);
+    const behind = environment.graph.links[bay.linkId].previous.every((previousId) => {
+      const previousOccupants = this.occupancy.get(previousId) ?? [];
+      const previousLength = environment.graph.links[previousId].path.length;
+      return previousOccupants.every((entry) => previousLength - entry.distance + bay.alongLink > 22 || entry.vehicle.speed < 0.3);
+    });
+    if (!clear || !behind) {
+      vehicle.parkedUntil = environment.time + 1.5;
+      return;
+    }
+    this.bayOccupant.delete(vehicle.bayId);
+    vehicle.bayId = null;
+    vehicle.state = "leaving";
+    vehicle.linkId = bay.linkId;
+    vehicle.distance = bay.alongLink;
+    vehicle.lateral = bay.sideOffset;
+    vehicle.speed = 0;
+    vehicle.destination = null;
+    this.chooseDestination(vehicle, environment.graph);
+  }
+
+  private updateMoving(vehicle: Vehicle, environment: TrafficEnvironment, dt: number): void {
+    const graph = environment.graph;
+    const profile = this.profileOf(vehicle);
+    if (vehicle.state === "appearing") {
+      vehicle.opacity = Math.min(1, vehicle.opacity + dt);
+      if (vehicle.opacity >= 1) vehicle.state = "driving";
+    }
+    if (vehicle.state === "vanishing") {
+      vehicle.opacity = Math.max(0, vehicle.opacity - dt * 1.2);
+      vehicle.speed = Math.max(0, vehicle.speed - 3 * dt);
+      vehicle.braking = true;
+      return;
+    }
+    if (vehicle.state === "parking") {
+      this.updateParkingManoeuvre(vehicle, graph, dt);
+      return;
+    }
+    if (!vehicle.destination || vehicle.route.length === 0 && vehicle.linkId !== vehicle.destination.linkId) this.chooseDestination(vehicle, graph);
+    if (vehicle.state === "leaving") {
+      vehicle.lateral = Math.max(0, vehicle.lateral - PARKING_LATERAL_SPEED * dt);
+      vehicle.lateralVelocity = -PARKING_LATERAL_SPEED;
+      vehicle.indicator = -1;
+      if (vehicle.lateral <= 0) {
+        vehicle.state = "driving";
+        vehicle.lateralVelocity = 0;
+      }
+      if (vehicle.lateral > 1.2) {
+        vehicle.speed = 0;
+        vehicle.braking = false;
+        return;
+      }
+    }
+    this.tryLaneChange(vehicle, graph);
+    const acceleration = this.decideAcceleration(vehicle, environment, profile);
+    vehicle.acceleration = acceleration;
+    vehicle.braking = acceleration < -0.35 || (vehicle.speed < 0.3 && acceleration < 0.05);
+    vehicle.speed = Math.max(0, vehicle.speed + acceleration * dt);
+    if (vehicle.speed < 0.1) vehicle.stoppedSeconds += dt;
+    else vehicle.stoppedSeconds = 0;
+    this.advance(vehicle, graph, vehicle.speed * dt);
+    if (vehicle.lateral !== 0 && vehicle.state === "driving") {
+      const step = LANE_CHANGE_LATERAL_SPEED * dt;
+      const before = vehicle.lateral;
+      vehicle.lateral = Math.abs(vehicle.lateral) <= step ? 0 : vehicle.lateral - Math.sign(vehicle.lateral) * step;
+      vehicle.lateralVelocity = (vehicle.lateral - before) / dt;
+      if (Math.abs(vehicle.lateral) < 1.6) vehicle.laneChangeFromLinkId = null;
+    } else if (vehicle.state === "driving") {
+      vehicle.lateralVelocity = 0;
+      vehicle.laneChangeFromLinkId = null;
+    }
+    this.checkArrival(vehicle, graph);
+    if (vehicle.stoppedSeconds > GIVE_UP_AFTER_STOPPED_SECONDS) {
+      this.releaseCommitment(vehicle);
+      vehicle.state = "vanishing";
+    } else if (vehicle.stoppedSeconds > REPLAN_AFTER_STOPPED_SECONDS && Math.round(vehicle.stoppedSeconds * 10) % 150 === 0) {
+      this.chooseDestination(vehicle, graph);
+    }
+  }
+
+  private updateParkingManoeuvre(vehicle: Vehicle, graph: LaneGraph, dt: number): void {
+    const bay = vehicle.bayId !== null ? graph.bays[vehicle.bayId] : undefined;
+    vehicle.speed = 0;
+    vehicle.indicator = 1;
+    vehicle.braking = true;
+    if (!bay) {
+      vehicle.state = "driving";
+      return;
+    }
+    vehicle.lateral = Math.min(bay.sideOffset, vehicle.lateral + PARKING_LATERAL_SPEED * dt);
+    vehicle.lateralVelocity = PARKING_LATERAL_SPEED;
+    vehicle.distance += (bay.alongLink - vehicle.distance) * Math.min(1, dt * 2);
+    if (vehicle.lateral >= bay.sideOffset - 0.001) {
+      vehicle.state = "parked";
+      vehicle.lateralVelocity = 0;
+      vehicle.indicator = 0;
+      vehicle.braking = false;
+      vehicle.parkedUntil = this.randomParkingDuration();
+      this.releaseCommitment(vehicle);
+    }
+  }
+
+  private parkedUntilBase = 0;
+
+  private randomParkingDuration(): number {
+    return this.parkedUntilBase + 25 + this.random() * 140;
+  }
+
+  private checkArrival(vehicle: Vehicle, graph: LaneGraph): void {
+    const destination = vehicle.destination;
+    if (!destination || vehicle.linkId !== destination.linkId) return;
+    if (destination.mode === "park") {
+      if (Math.abs(vehicle.distance - destination.along) < 0.8 && vehicle.speed < 0.6 && vehicle.lateral === 0) {
+        vehicle.state = "parking";
+        vehicle.bayId = destination.bayId;
+        vehicle.destination = null;
+        vehicle.route = [];
+      } else if (vehicle.distance > destination.along + 1.5) {
+        if (destination.bayId !== null) this.bayOccupant.delete(destination.bayId);
+        vehicle.destination = null;
+        this.chooseDestination(vehicle, graph);
+      }
+      return;
+    }
+    if (vehicle.distance >= destination.along) {
+      if (destination.mode === "leave") {
+        vehicle.state = "vanishing";
+        return;
+      }
+      vehicle.destination = null;
+      this.chooseDestination(vehicle, graph);
+    }
+  }
+
+  private releaseCommitment(vehicle: Vehicle): void {
+    if (vehicle.committedLinkId === null) return;
+    for (const occupants of this.junctionOccupants.values()) occupants.delete(vehicle.id);
+    vehicle.committedLinkId = null;
+  }
+
+  private advance(vehicle: Vehicle, graph: LaneGraph, travel: number): void {
+    vehicle.distance += travel;
+    for (let guard = 0; guard < 8; guard++) {
+      const link = graph.links[vehicle.linkId];
+      if (vehicle.distance <= link.path.length) return;
+      let nextId: number | undefined;
+      while (vehicle.route.length > 0 && nextId === undefined) {
+        const candidate = vehicle.route[0];
+        if (link.next.includes(candidate)) nextId = candidate;
+        vehicle.route.shift();
+        if (nextId === undefined) vehicle.route = [];
+      }
+      if (nextId === undefined) {
+        if (link.next.length === 0) {
+          vehicle.distance = link.path.length;
+          vehicle.speed = 0;
+          return;
+        }
+        nextId = vehicle.committedLinkId !== null && link.next.includes(vehicle.committedLinkId) ? vehicle.committedLinkId : link.next[0];
+        vehicle.destination = null;
+      }
+      if (vehicle.committedLinkId === vehicle.linkId) this.releaseCommitment(vehicle);
+      vehicle.distance -= link.path.length;
+      vehicle.linkId = nextId;
+      vehicle.laneChangeFromLinkId = null;
+      const entered = graph.links[nextId];
+      if (entered.junction && vehicle.committedLinkId !== nextId) this.commit(vehicle, entered);
+    }
+  }
+
+  private commit(vehicle: Vehicle, link: LaneLink): void {
+    if (!link.junction) return;
+    this.releaseCommitment(vehicle);
+    let occupants = this.junctionOccupants.get(link.junction.junctionKey);
+    if (!occupants) {
+      occupants = new Map();
+      this.junctionOccupants.set(link.junction.junctionKey, occupants);
+    }
+    occupants.set(vehicle.id, link.id);
+    vehicle.committedLinkId = link.id;
+  }
+
+  private tryLaneChange(vehicle: Vehicle, graph: LaneGraph): void {
+    if (vehicle.route.length === 0 || vehicle.lateral !== 0 || vehicle.state !== "driving") return;
+    const link = graph.links[vehicle.linkId];
+    const target = vehicle.route[0];
+    if (!link.laneNeighbours.includes(target)) return;
+    const targetLink = graph.links[target];
+    const mapped = (vehicle.distance / Math.max(link.path.length, 0.1)) * targetLink.path.length;
+    const occupants = this.occupancy.get(target) ?? [];
+    const safe = occupants.every((entry) => {
+      if (entry.vehicle === vehicle) return true;
+      const ahead = entry.distance - mapped;
+      const bumper = (entry.vehicle.length + vehicle.length) / 2;
+      if (ahead >= 0) return ahead - bumper > 3 + Math.max(0, vehicle.speed - entry.vehicle.speed) * 1.5;
+      return -ahead - bumper > 4 + Math.max(0, entry.vehicle.speed - vehicle.speed) * 2 + entry.vehicle.speed * 0.6;
+    });
+    const safeBehind = targetLink.previous.every((previousId) => (this.occupancy.get(previousId) ?? []).every((entry) => {
+      if (entry.vehicle === vehicle) return true;
+      const behind = mapped + this.linkLength(previousId) - entry.distance;
+      return behind - (entry.vehicle.length + vehicle.length) / 2 > 4 + Math.max(0, entry.vehicle.speed - vehicle.speed) * 2 + entry.vehicle.speed * 0.6;
+    }));
+    const remaining = link.path.length - vehicle.distance;
+    if (!safe || !safeBehind) {
+      if (remaining < LANE_CHANGE_GIVE_UP_METRES + (vehicle.speed * vehicle.speed) / 4) {
+        vehicle.route = [];
+        vehicle.destination = vehicle.destination && vehicle.destination.mode === "park" ? vehicle.destination : null;
+        this.replanFrom(vehicle, graph, false);
+      }
+      return;
+    }
+    const here = link.path.sample(vehicle.distance, this.sample);
+    const fromX = here.x;
+    const fromZ = here.z;
+    const there = targetLink.path.sample(mapped, this.sample);
+    const right = rightOf({ x: there.headingX, z: there.headingZ });
+    vehicle.lateral = (fromX - there.x) * right.x + (fromZ - there.z) * right.z;
+    vehicle.laneChangeFromLinkId = vehicle.linkId;
+    vehicle.linkId = target;
+    vehicle.distance = mapped;
+    vehicle.route.shift();
+  }
+
+  private decideAcceleration(vehicle: Vehicle, environment: TrafficEnvironment, profile: Profile): number {
+    const graph = environment.graph;
+    const currentLink = graph.links[vehicle.linkId];
+    const halfLength = vehicle.length / 2;
+    let desiredSpeed = currentLink.speedLimit * profile.speedFactor;
+    let acceleration = Infinity;
+    const obstacle = (centreDistanceToFront: number, obstacleSpeed: number) => {
+      const gap = centreDistanceToFront - halfLength;
+      acceleration = Math.min(acceleration, idmAcceleration(profile, vehicle.speed, desiredSpeed, gap, vehicle.speed - obstacleSpeed));
+    };
+    const stopAt = (centreDistanceToLine: number) => obstacle(centreDistanceToLine + MINIMUM_GAP_METRES - STOP_LINE_CLEARANCE, 0);
+    vehicle.indicator = 0;
+    let offset = -vehicle.distance;
+    let routeIndex = -1;
+    let link: LaneLink = currentLink;
+    let junctionHandled = false;
+    let previousLink: LaneLink | null = null;
+    let laneChangeAlong = -1;
+    while (offset < LOOKAHEAD_METRES) {
+      const fromAlong = link === currentLink ? vehicle.distance : Math.max(0, laneChangeAlong);
+      laneChangeAlong = -1;
+      if (link !== currentLink) {
+        const limit = link.speedLimit * profile.speedFactor;
+        const distanceToLink = Math.max(0, offset - halfLength);
+        desiredSpeed = Math.min(desiredSpeed, Math.sqrt(limit * limit + 2 * CORNER_BRAKING * distanceToLink));
+        if (offset < 30 && link.turn !== "straight" && vehicle.indicator === 0) vehicle.indicator = link.turn === "right" ? 1 : -1;
+      }
+      this.considerLeaders(vehicle, link, offset, fromAlong, obstacle);
+      if (previousLink) this.considerMerges(vehicle, link, previousLink, offset, obstacle);
+      if (link.junction && !junctionHandled && vehicle.committedLinkId !== link.id) {
+        junctionHandled = true;
+        const exitLinkId = vehicle.route[routeIndex + 1] ?? link.next[0];
+        this.handleJunction(vehicle, link, exitLinkId, offset, environment, profile, stopAt);
+      } else if (link.junction) {
+        junctionHandled = true;
+      }
+      this.considerCrossings(vehicle, link, offset, fromAlong, environment, stopAt);
+      const destination = vehicle.destination;
+      if (destination && destination.mode === "park" && destination.linkId === link.id && offset + destination.along > -1) {
+        obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, 0);
+        if (offset + destination.along < 25) vehicle.indicator = 1;
+      }
+      routeIndex++;
+      const plannedId = vehicle.route[routeIndex];
+      offset += link.path.length;
+      if (plannedId === undefined && link.next.length === 0) {
+        stopAt(offset);
+        break;
+      }
+      const nextId = plannedId ?? link.next[0];
+      const nextLink = graph.links[nextId];
+      if (!link.next.includes(nextId)) {
+        if (!link.laneNeighbours.includes(nextId)) break;
+        for (const continuingId of link.next) this.considerLeaders(vehicle, graph.links[continuingId], offset, 0, obstacle);
+        if (link === currentLink) vehicle.indicator = nextLink.laneIndex < link.laneIndex ? -1 : 1;
+        laneChangeAlong = (fromAlong / Math.max(link.path.length, 0.1)) * nextLink.path.length;
+        offset += fromAlong - link.path.length - laneChangeAlong;
+        if (link.junction) junctionHandled = false;
+        previousLink = null;
+        link = nextLink;
+        continue;
+      }
+      previousLink = link;
+      link = nextLink;
+    }
+    this.considerPedestrians(vehicle, environment, obstacle, (cap) => {
+      desiredSpeed = Math.min(desiredSpeed, cap);
+    });
+    const free = idmAcceleration(profile, vehicle.speed, desiredSpeed, Infinity, 0);
+    acceleration = Math.min(acceleration, free);
+    if (vehicle.state === "leaving") vehicle.indicator = -1;
+    return Math.max(-EMERGENCY_DECELERATION, acceleration);
+  }
+
+  private considerLeaders(vehicle: Vehicle, link: LaneLink, offset: number, fromAlong: number, obstacle: (distance: number, speed: number) => void): void {
+    const occupants = this.occupancy.get(link.id);
+    if (occupants) {
+      for (const entry of occupants) {
+        if (entry.vehicle === vehicle || entry.distance < fromAlong - 0.001) continue;
+        if (entry.distance === fromAlong && entry.vehicle.id < vehicle.id) continue;
+        obstacle(offset + entry.distance - entry.vehicle.length / 2, entry.vehicle.state === "parking" || entry.vehicle.state === "leaving" ? 0 : entry.vehicle.speed);
+        break;
+      }
+    }
+    if (!link.junction) return;
+    for (const siblingId of this.siblingLinks.get(link.laneGroupKey) ?? []) {
+      if (siblingId === link.id) continue;
+      for (const entry of this.occupancy.get(siblingId) ?? []) {
+        if (entry.vehicle === vehicle || entry.distance < fromAlong - 0.001) continue;
+        if (entry.distance > SIBLING_SHARED_METRES + fromAlong) break;
+        if (entry.distance === fromAlong && entry.vehicle.id < vehicle.id) continue;
+        obstacle(offset + entry.distance - entry.vehicle.length / 2, entry.vehicle.speed);
+        break;
+      }
+    }
+  }
+
+  private considerMerges(vehicle: Vehicle, link: LaneLink, previousLink: LaneLink, offset: number, obstacle: (distance: number, speed: number) => void): void {
+    if (link.previous.length < 2 || link.junction || previousLink.junction) return;
+    const myDistanceToMerge = offset;
+    for (const otherId of link.previous) {
+      if (otherId === previousLink.id) continue;
+      const occupants = this.occupancy.get(otherId);
+      if (!occupants) continue;
+      const otherLength = this.linkLength(otherId);
+      for (let index = occupants.length - 1; index >= 0; index--) {
+        const entry = occupants[index];
+        if (entry.vehicle === vehicle) continue;
+        const theirDistanceToMerge = otherLength - entry.distance;
+        if (theirDistanceToMerge > 30) break;
+        const theyAreAhead = theirDistanceToMerge < myDistanceToMerge - 0.5 || (Math.abs(theirDistanceToMerge - myDistanceToMerge) <= 0.5 && entry.vehicle.id < vehicle.id);
+        if (theyAreAhead) obstacle(myDistanceToMerge - theirDistanceToMerge - entry.vehicle.length / 2, entry.vehicle.speed);
+        break;
+      }
+    }
+  }
+
+  private linkLengthLookup: ((id: number) => number) | null = null;
+  private readonly siblingLinks = new Map<string, number[]>();
+
+  private linkLength(id: number): number {
+    return this.linkLengthLookup ? this.linkLengthLookup(id) : 0;
+  }
+
+  private handleJunction(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, offset: number, environment: TrafficEnvironment, profile: Profile, stopAt: (distance: number) => void): void {
+    const movement = link.junction!;
+    const centreToStop = offset + movement.stopDistance - vehicle.length / 2;
+    const secondsToStop = centreToStop / Math.max(vehicle.speed, 0.5);
+    const records = this.nextApproaches.get(link.id);
+    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop, distanceToStop: centreToStop, speed: vehicle.speed, ready: true };
+    if (records) records.push(record);
+    else this.nextApproaches.set(link.id, [record]);
+    if (centreToStop > 60) return;
+    record.ready = this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
+    const permitted = record.ready && this.noPriorityTraffic(vehicle, link, environment);
+    const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
+    if (permitted) {
+      if (centreToStop <= Math.max(2.5, brakingDistance + 3)) this.commit(vehicle, link);
+      return;
+    }
+    if (centreToStop < -1.5) {
+      this.commit(vehicle, link);
+      return;
+    }
+    stopAt(centreToStop + vehicle.length / 2);
+  }
+
+  private hasRoomToEnter(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, centreToStop: number, environment: TrafficEnvironment): boolean {
+    const graph = environment.graph;
+    const movement = link.junction!;
+    const aspect = environment.signalAspectFor(link);
+    if (aspect === "red") return false;
+    if (aspect === "amber" && centreToStop > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) + 1) return false;
+    const occupants = this.junctionOccupants.get(movement.junctionKey);
+    if (occupants) {
+      for (const [occupantId, occupiedLink] of occupants) {
+        if (occupantId === vehicle.id) continue;
+        const occupant = this.vehicleById.get(occupantId);
+        const eitherLarge = vehicle.length > LARGE_VEHICLE_LENGTH_METRES || (occupant !== undefined && occupant.length > LARGE_VEHICLE_LENGTH_METRES);
+        if (!movement.conflicts.includes(occupiedLink) && !(eitherLarge && movement.largeVehicleConflicts.includes(occupiedLink))) continue;
+        const clearedAlong = graph.links[occupiedLink].junction?.conflictClearedAlong.get(link.id);
+        const occupantCleared = occupant !== undefined && clearedAlong !== undefined && occupant.linkId === occupiedLink && occupant.distance - occupant.length / 2 > clearedAlong + 0.5;
+        if (!occupantCleared) return false;
+      }
+    }
+    if (exitLinkId === undefined) return true;
+    if (this.freeSpaceAfterJunction(vehicle, exitLinkId, graph) < vehicle.length + EXIT_SPACE_MARGIN_METRES) return false;
+    const exitLink = graph.links[exitLinkId];
+    for (const crossingOnExit of exitLink.crossings) {
+      if (crossingOnExit.enter > vehicle.length + EXIT_SPACE_MARGIN_METRES) continue;
+      const state = environment.crossingStates[crossingOnExit.crossingId];
+      const crossing = graph.crossings[crossingOnExit.crossingId];
+      if (centreToStop < 4) this.reportWaitAt(crossingOnExit.crossingId, vehicle);
+      if (state && crossing && this.crossingBlocked(crossing, state)) return false;
+    }
+    if (occupants) {
+      let sameExit = 0;
+      for (const [occupantId, occupiedLink] of occupants) {
+        if (occupantId !== vehicle.id && graph.links[occupiedLink].next.includes(exitLinkId)) sameExit += 7;
+      }
+      if (sameExit > 0 && this.freeSpaceAfterJunction(vehicle, exitLinkId, graph) < sameExit + vehicle.length + 2 * EXIT_SPACE_MARGIN_METRES) return false;
+    }
+    return true;
+  }
+
+  private freeSpaceAfterJunction(vehicle: Vehicle, exitLinkId: number, graph: LaneGraph): number {
+    let offset = 0;
+    let linkId: number | undefined = exitLinkId;
+    let routeIndex = vehicle.route.indexOf(exitLinkId);
+    while (linkId !== undefined && offset < 40) {
+      const exitOccupants = this.occupancy.get(linkId);
+      if (exitOccupants && exitOccupants.length > 0) {
+        const rear = exitOccupants[0];
+        const space = offset + rear.distance - rear.vehicle.length / 2;
+        if (rear.vehicle.speed > FREE_FLOWING_EXIT_SPEED) return Math.max(space, space + rear.vehicle.speed * 2);
+        return space;
+      }
+      const link: LaneLink = graph.links[linkId];
+      offset += link.path.length;
+      if (link.junction) return offset;
+      const nextId: number | undefined = routeIndex >= 0 ? vehicle.route[routeIndex + 1] : undefined;
+      linkId = nextId !== undefined && link.next.includes(nextId) ? nextId : link.next.length === 1 ? link.next[0] : undefined;
+      if (routeIndex >= 0) routeIndex++;
+    }
+    return offset;
+  }
+
+  private noPriorityTraffic(vehicle: Vehicle, link: LaneLink, environment: TrafficEnvironment): boolean {
+    const graph = environment.graph;
+    const clearDistance = link.path.length + vehicle.length;
+    const acceleration = this.profileOf(vehicle).maxAcceleration;
+    const secondsToClear = Math.min(clearDistance / Math.max(vehicle.speed, 0.1), (-vehicle.speed + Math.sqrt(vehicle.speed * vehicle.speed + 2 * acceleration * clearDistance)) / acceleration);
+    const gapNeeded = PRIORITY_GAP_SECONDS + secondsToClear;
+    for (const conflictId of link.junction!.conflicts) {
+      const conflict = graph.links[conflictId];
+      if (!this.hasPriority(conflict, link)) continue;
+      if (environment.signalAspectFor(conflict) === "red") continue;
+      for (const approach of this.approaches.get(conflictId) ?? []) {
+        if (approach.vehicleId === vehicle.id) continue;
+        const assertive = vehicle.stoppedSeconds > ASSERTIVE_AFTER_WAITING_SECONDS;
+        const yieldsToAssertive = assertive && approach.speed < ASSERTIVE_IGNORES_SLOWER_THAN && approach.distanceToStop > approach.speed * approach.speed / 2 + 3;
+        const moving = approach.speed > 1 && !yieldsToAssertive && approach.secondsToStop < gapNeeded && approach.ready;
+        const waitingAtLine = approach.distanceToStop < 4 && approach.speed <= 1 && approach.ready;
+        if (moving || waitingAtLine) return false;
+      }
+    }
+    return true;
+  }
+
+  private hasPriority(other: LaneLink, mine: LaneLink): boolean {
+    const otherMovement = other.junction!;
+    const myMovement = mine.junction!;
+    if (otherMovement.approachRank !== myMovement.approachRank) return otherMovement.approachRank > myMovement.approachRank;
+    if (myMovement.approach === otherMovement.approach) return false;
+    const opposite = (myMovement.approach | otherMovement.approach) === 5 || (myMovement.approach | otherMovement.approach) === 10;
+    if (opposite) return mine.turn === "left" && other.turn !== "left";
+    const otherFromMyRight = this.isFromRight(myMovement.approach, otherMovement.approach);
+    return otherFromMyRight && mine.turn !== "right";
+  }
+
+  private isFromRight(myApproach: number, otherApproach: number): boolean {
+    const clockwise: Record<number, number> = { 1: 2, 2: 4, 4: 8, 8: 1 };
+    return clockwise[myApproach] === otherApproach;
+  }
+
+  private considerCrossings(vehicle: Vehicle, link: LaneLink, offset: number, fromAlong: number, environment: TrafficEnvironment, stopAt: (distance: number) => void): void {
+    for (const crossingOnLink of link.crossings) {
+      if (crossingOnLink.exit < fromAlong - vehicle.length) continue;
+      const centreToEnter = offset + crossingOnLink.enter - vehicle.length / 2;
+      const centreToExit = offset + crossingOnLink.exit + vehicle.length / 2;
+      if (centreToExit < 0) continue;
+      const report = this.nextCrossingReports[crossingOnLink.crossingId];
+      const state = environment.crossingStates[crossingOnLink.crossingId];
+      const crossing = environment.graph.crossings[crossingOnLink.crossingId];
+      if (!report || !crossing) continue;
+      const inside = centreToEnter <= 0;
+      const canStop = centreToEnter > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) + 0.3;
+      if (inside) report.vehicleInside = true;
+      else if (centreToEnter < 45) report.soonestVehicleSeconds = Math.min(report.soonestVehicleSeconds, centreToEnter / Math.max(vehicle.speed, 0.4));
+      if (!canStop && centreToEnter < 30) report.vehicleCommitted = true;
+      if (inside || !canStop || !state) continue;
+      if (centreToEnter < vehicle.length / 2 + CROSSING_WAIT_REPORT_METRES) this.reportWaitAt(crossingOnLink.crossingId, vehicle);
+      if (this.crossingBlocked(crossing, state)) stopAt(centreToEnter + vehicle.length / 2 - 0.3);
+    }
+  }
+
+  private reportWaitAt(crossingId: number, vehicle: Vehicle): void {
+    const report = this.nextCrossingReports[crossingId];
+    if (report) report.longestVehicleWaitSeconds = Math.max(report.longestVehicleWaitSeconds, vehicle.stoppedSeconds);
+  }
+
+  private crossingBlocked(crossing: CrossingZone, state: CrossingState): boolean {
+    if (state.pedestriansOn > 0) return true;
+    return crossing.kind === "zebra" && state.pedestriansWaiting > 0 && state.longestVehicleWaitSeconds < ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS;
+  }
+
+  private considerPedestrians(vehicle: Vehicle, environment: TrafficEnvironment, obstacle: (distance: number, speed: number) => void, capSpeed: (cap: number) => void): void {
+    const graph = environment.graph;
+    const reach = Math.min(28, (vehicle.speed * vehicle.speed) / 3 + 10);
+    const halfWidth = vehicle.width / 2;
+    const halfLength = vehicle.length / 2;
+    const nearby = environment.pedestriansNear(vehicle.x, vehicle.z, reach + halfLength + PEDESTRIAN_PASS_CLEARANCE + PEDESTRIAN_PREDICTION_SECONDS * 1.6);
+    if (nearby.length === 0) return;
+    const predicted = nearby.map((pedestrian) => {
+      const moving = pedestrian.state === "walking" && pedestrian.onAsphalt;
+      return { pedestrian, moving };
+    });
+    let link = graph.links[vehicle.linkId];
+    let along = vehicle.distance;
+    let travelled = 0;
+    let routeIndex = 0;
+    let passingCapped = false;
+    while (travelled <= reach) {
+      if (along > link.path.length) {
+        along -= link.path.length;
+        const nextId = vehicle.route[routeIndex++] ?? link.next[0];
+        if (nextId === undefined || !link.next.includes(nextId)) return;
+        link = graph.links[nextId];
+        continue;
+      }
+      const pose = link.path.sample(along, this.sample);
+      const lateralShift = travelled === 0 ? vehicle.lateral : 0;
+      const centreX = pose.x - pose.headingZ * lateralShift;
+      const centreZ = pose.z + pose.headingX * lateralShift;
+      const secondsToReach = Math.min(PEDESTRIAN_PREDICTION_SECONDS, travelled / Math.max(vehicle.speed, 1.5) + 1);
+      for (const { pedestrian, moving } of predicted) {
+        if (this.pedestrianObstructs(vehicle, pose, centreX, centreZ, pedestrian.x, pedestrian.z, travelled, halfLength, halfWidth)) {
+          obstacle(travelled + halfLength, 0);
+          return;
+        }
+        if (moving) {
+          const futureX = pedestrian.x + pedestrian.headingX * pedestrian.speed * secondsToReach;
+          const futureZ = pedestrian.z + pedestrian.headingZ * pedestrian.speed * secondsToReach;
+          if (this.pedestrianObstructs(vehicle, pose, centreX, centreZ, futureX, futureZ, travelled, halfLength, halfWidth)) {
+            obstacle(travelled + halfLength, 0);
+            return;
+          }
+        }
+        if (passingCapped) continue;
+        const offsetX = pedestrian.x - centreX;
+        const offsetZ = pedestrian.z - centreZ;
+        const longitudinal = offsetX * pose.headingX + offsetZ * pose.headingZ;
+        const lateral = Math.abs(-offsetX * pose.headingZ + offsetZ * pose.headingX);
+        if (longitudinal < -halfLength - 0.3 || longitudinal > halfLength + 0.6) continue;
+        if (lateral < halfWidth + PEDESTRIAN_PASS_CLEARANCE) {
+          passingCapped = true;
+          capSpeed(Math.sqrt(PEDESTRIAN_PASSING_SPEED * PEDESTRIAN_PASSING_SPEED + 2 * CORNER_BRAKING * travelled));
+        }
+      }
+      along += 1;
+      travelled += 1;
+    }
+  }
+
+  private pedestrianObstructs(vehicle: Vehicle, pose: PathSample, centreX: number, centreZ: number, x: number, z: number, travelled: number, halfLength: number, halfWidth: number): boolean {
+    const offsetX = x - centreX;
+    const offsetZ = z - centreZ;
+    const longitudinal = offsetX * pose.headingX + offsetZ * pose.headingZ;
+    const lateral = Math.abs(-offsetX * pose.headingZ + offsetZ * pose.headingX);
+    if (longitudinal < -halfLength - 0.3 || longitudinal > halfLength + 0.6) return false;
+    if (travelled === 0 && longitudinal < -halfLength + 0.5 && vehicle.speed > 0.2) return false;
+    return lateral < halfWidth + PEDESTRIAN_STOP_CLEARANCE;
+  }
+
+  private place(vehicle: Vehicle, graph: LaneGraph): void {
+    if (vehicle.state === "parked" && vehicle.bayId !== null) {
+      const bay = graph.bays[vehicle.bayId];
+      if (bay) {
+        vehicle.x = bay.x;
+        vehicle.z = bay.z;
+        vehicle.headingX = bay.headingX;
+        vehicle.headingZ = bay.headingZ;
+      }
+      return;
+    }
+    const link = graph.links[vehicle.linkId];
+    if (!link) return;
+    const point = link.path.sample(vehicle.distance, this.sample);
+    const right = rightOf({ x: point.headingX, z: point.headingZ });
+    vehicle.x = point.x + right.x * vehicle.lateral;
+    vehicle.z = point.z + right.z * vehicle.lateral;
+    const yaw = Math.max(-MAXIMUM_MANOEUVRE_YAW, Math.min(MAXIMUM_MANOEUVRE_YAW, vehicle.lateralVelocity / Math.max(vehicle.speed, vehicle.state === "driving" ? 2.5 : 1.6)));
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    vehicle.headingX = point.headingX * cos - point.headingZ * sin;
+    vehicle.headingZ = point.headingX * sin + point.headingZ * cos;
+  }
+
+  chooseDestination(vehicle: Vehicle, graph: LaneGraph, allowLaneChangeFromStart = true): void {
+    if (vehicle.destination?.mode === "park" && vehicle.destination.bayId !== null && this.bayOccupant.get(vehicle.destination.bayId) === vehicle.id) {
+      this.bayOccupant.delete(vehicle.destination.bayId);
+    }
+    vehicle.destination = null;
+    vehicle.route = [];
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const destination = this.pickDestination(vehicle, graph);
+      if (!destination) break;
+      const route = this.routeFromHere(vehicle, graph, destination.linkId, allowLaneChangeFromStart && vehicle.lateral === 0 && vehicle.distance < graph.links[vehicle.linkId].path.length - 3);
+      if (route && (route.length > 0 || destination.along > vehicle.distance + 5)) {
+        if (destination.bayId !== null) this.bayOccupant.set(destination.bayId, vehicle.id);
+        vehicle.destination = destination;
+        vehicle.route = route;
+        return;
+      }
+    }
+  }
+
+  private replanFrom(vehicle: Vehicle, graph: LaneGraph, allowLaneChange: boolean): void {
+    const destination = vehicle.destination;
+    if (!destination) {
+      this.chooseDestination(vehicle, graph, allowLaneChange);
+      return;
+    }
+    const route = this.routeFromHere(vehicle, graph, destination.linkId, allowLaneChange);
+    if (route) vehicle.route = route;
+    else this.chooseDestination(vehicle, graph, allowLaneChange);
+  }
+
+  private routeFromHere(vehicle: Vehicle, graph: LaneGraph, toLinkId: number, allowLaneChange: boolean): number[] | null {
+    const committed = vehicle.committedLinkId;
+    const current = graph.links[vehicle.linkId];
+    if (committed !== null && committed !== vehicle.linkId && !current.next.includes(committed)) this.releaseCommitment(vehicle);
+    if (committed !== null && committed !== vehicle.linkId && current.next.includes(committed)) {
+      if (committed === toLinkId) return [committed];
+      const onward = planRoute(graph, { from: committed, to: toLinkId, allowLaneChangeFromStart: false });
+      return onward ? [committed, ...onward] : null;
+    }
+    return planRoute(graph, { from: vehicle.linkId, to: toLinkId, allowLaneChangeFromStart: allowLaneChange });
+  }
+
+  private pickDestination(vehicle: Vehicle, graph: LaneGraph): Destination | null {
+    const links = graph.links;
+    if (links.length === 0) return null;
+    const excess = this.vehicles.length > this.fleetTarget + 3;
+    if (excess) {
+      const exits = links.filter((link) => link.turn === "u-turn");
+      if (exits.length > 0) {
+        const exit = exits[Math.floor(this.random() * exits.length)];
+        return { mode: "leave", linkId: exit.id, along: exit.path.length / 2, bayId: null };
+      }
+    }
+    if (graph.bays.length > 0 && vehicle.length <= PARKING_BAY_LENGTH_METRES - 1 && this.random() < 0.45) {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const bay = graph.bays[Math.floor(this.random() * graph.bays.length)];
+        if (this.bayOccupant.has(bay.id) || bay.linkId === vehicle.linkId) continue;
+        return { mode: "park", linkId: bay.linkId, along: bay.alongLink, bayId: bay.id };
+      }
+    }
+    const candidate = links[Math.floor(this.random() * links.length)];
+    if (candidate.junction || candidate.turn === "u-turn") {
+      const fallback = links.find((link, index) => index >= candidate.id && !link.junction && link.turn !== "u-turn") ?? links.find((link) => !link.junction && link.turn !== "u-turn");
+      if (!fallback) return { mode: "wander", linkId: candidate.id, along: candidate.path.length / 2, bayId: null };
+      return { mode: "wander", linkId: fallback.id, along: fallback.path.length / 2, bayId: null };
+    }
+    return { mode: "wander", linkId: candidate.id, along: candidate.path.length / 2, bayId: null };
+  }
+
+  attachGraph(graph: LaneGraph): void {
+    this.linkLengthLookup = (id: number) => graph.links[id]?.path.length ?? 0;
+    this.siblingLinks.clear();
+    for (const link of graph.links) {
+      if (!link.junction) continue;
+      const bucket = this.siblingLinks.get(link.laneGroupKey);
+      if (bucket) bucket.push(link.id);
+      else this.siblingLinks.set(link.laneGroupKey, [link.id]);
+    }
+  }
+
+  setClock(time: number): void {
+    this.parkedUntilBase = time;
+  }
+
+  spawn(graph: LaneGraph, time: number): void {
+    this.parkedUntilBase = time;
+    let budget = 6;
+    while (this.vehicles.length < this.fleetTarget && budget-- > 0) {
+      const freeBays = graph.bays.filter((bay) => !this.bayOccupant.has(bay.id) && this.nobodyManoeuvringAt(bay));
+      const parkedShare = graph.bays.length > 0 ? this.vehicles.filter((vehicle) => vehicle.state === "parked").length / graph.bays.length : 1;
+      if (freeBays.length > 0 && parkedShare < 0.5) {
+        const bay = freeBays[Math.floor(this.random() * freeBays.length)];
+        const vehicle = this.createVehicle(bay.linkId, bay.alongLink, PARKABLE_KINDS);
+        vehicle.state = "parked";
+        vehicle.bayId = bay.id;
+        vehicle.lateral = bay.sideOffset;
+        vehicle.parkedUntil = time + 2 + this.random() * 60;
+        this.bayOccupant.set(bay.id, vehicle.id);
+        this.place(vehicle, graph);
+        this.settlePrevious(vehicle);
+        this.vehicles.push(vehicle);
+        continue;
+      }
+      const spot = this.findFreeSpot(graph);
+      if (!spot) return;
+      const vehicle = this.createVehicle(spot.linkId, spot.along);
+      vehicle.state = "appearing";
+      vehicle.opacity = 0;
+      this.place(vehicle, graph);
+      this.settlePrevious(vehicle);
+      this.vehicles.push(vehicle);
+      this.chooseDestination(vehicle, graph);
+    }
+  }
+
+  private nobodyManoeuvringAt(bay: { linkId: number; alongLink: number }): boolean {
+    return this.vehicles.every((other) => other.state === "parked" || other.linkId !== bay.linkId || Math.abs(other.distance - bay.alongLink) > PARKING_BAY_LENGTH_METRES || other.lateral < 0.5);
+  }
+
+  private findFreeSpot(graph: LaneGraph): { linkId: number; along: number } | null {
+    const deadEnds = graph.links.filter((link) => link.turn === "u-turn");
+    const candidates = deadEnds.length > 0 && this.random() < 0.6 ? deadEnds : graph.links.filter((link) => !link.junction && link.turn === "straight" && link.path.length > 10);
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const link = candidates[Math.floor(this.random() * candidates.length)];
+      if (!link) return null;
+      const along = link.turn === "u-turn" ? link.path.length * 0.55 : link.path.length / 2;
+      if (this.spotIsFree(graph, link, along)) return { linkId: link.id, along };
+    }
+    return null;
+  }
+
+  private spotIsFree(graph: LaneGraph, link: LaneLink, along: number): boolean {
+    const point = link.path.sample(along, { x: 0, z: 0, headingX: 0, headingZ: 0 });
+    for (const vehicle of this.vehicles) {
+      if (Math.hypot(vehicle.x - point.x, vehicle.z - point.z) < 14) return false;
+    }
+    for (const nextId of link.next) {
+      const occupants = this.occupancy.get(nextId);
+      if (occupants && occupants.length > 0 && occupants[0].distance < 10) return false;
+    }
+    return graph.links.length > 0;
+  }
+
+  private createVehicle(linkId: number, distance: number, allowedKinds: readonly VehicleKind[] = ALL_KINDS): Vehicle {
+    const weights = KIND_WEIGHTS.filter(([candidate]) => allowedKinds.includes(candidate));
+    let roll = this.random() * weights.reduce((total, [, weight]) => total + weight, 0);
+    let kind: VehicleKind = "sedan";
+    for (const [candidate, weight] of weights) {
+      if (roll < weight) {
+        kind = candidate;
+        break;
+      }
+      roll -= weight;
+    }
+    const dimensions = VEHICLE_DIMENSIONS[kind];
+    return {
+      id: this.nextId++,
+      kind,
+      length: dimensions.length,
+      width: dimensions.width,
+      colourSeed: this.random(),
+      state: "driving",
+      linkId,
+      distance,
+      speed: 0,
+      acceleration: 0,
+      lateral: 0,
+      lateralVelocity: 0,
+      laneChangeFromLinkId: null,
+      route: [],
+      destination: null,
+      committedLinkId: null,
+      bayId: null,
+      parkedUntil: 0,
+      stoppedSeconds: 0,
+      opacity: 1,
+      braking: false,
+      indicator: 0,
+      x: 0,
+      z: 0,
+      headingX: 1,
+      headingZ: 0,
+      previousX: 0,
+      previousZ: 0,
+      previousHeadingX: 1,
+      previousHeadingZ: 0,
+    };
+  }
+
+  private settlePrevious(vehicle: Vehicle): void {
+    vehicle.previousX = vehicle.x;
+    vehicle.previousZ = vehicle.z;
+    vehicle.previousHeadingX = vehicle.headingX;
+    vehicle.previousHeadingZ = vehicle.headingZ;
+  }
+
+  remapToGraph(graph: LaneGraph, locator: LinkLocator): void {
+    this.junctionOccupants.clear();
+    this.approaches.clear();
+    this.nextApproaches.clear();
+    this.bayOccupant.clear();
+    this.attachGraph(graph);
+    const survivors: Vehicle[] = [];
+    for (const vehicle of this.vehicles) {
+      vehicle.committedLinkId = null;
+      vehicle.laneChangeFromLinkId = null;
+      if (vehicle.state === "parked") {
+        const bay = graph.bays.find((candidate) => Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
+        if (bay) {
+          vehicle.bayId = bay.id;
+          this.bayOccupant.set(bay.id, vehicle.id);
+          survivors.push(vehicle);
+        }
+        continue;
+      }
+      const located = locator.locate(vehicle.x, vehicle.z, vehicle.headingX, vehicle.headingZ, 2.5);
+      if (!located) continue;
+      vehicle.linkId = located.linkId;
+      vehicle.distance = located.along;
+      vehicle.lateral = 0;
+      vehicle.route = [];
+      vehicle.bayId = null;
+      if (vehicle.state === "parking") vehicle.state = "driving";
+      vehicle.destination = null;
+      survivors.push(vehicle);
+    }
+    this.vehicles = survivors;
+    this.rebuildOccupancy();
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "parked") continue;
+      const link = graph.links[vehicle.linkId];
+      if (link.junction && vehicle.distance > Math.max(0, link.junction.stopDistance)) this.commit(vehicle, link);
+      this.chooseDestination(vehicle, graph);
+    }
+  }
+
+  clear(): void {
+    this.vehicles = [];
+    this.occupancy.clear();
+    this.junctionOccupants.clear();
+    this.approaches.clear();
+    this.nextApproaches.clear();
+    this.bayOccupant.clear();
+  }
+
+  occupantsOf(linkId: number): ReadonlyArray<{ vehicle: Vehicle; distance: number }> {
+    return this.occupancy.get(linkId) ?? [];
+  }
+}
