@@ -48,8 +48,8 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "add-parking-lanes", category: "roads", unlocked: true, name: "Add Parking Lanes", costUsd: 650, costUnit: "tile", upkeepMonthlyUsd: 3, parkingBays: 4 }),
   tool({ id: "widen", category: "roads", unlocked: true, name: "Widen Road", costUsd: 500, costUnit: "lane-tile", upkeepMonthlyUsd: 3 }),
   tool({ id: "remove-road", category: "roads", unlocked: true, name: "Remove Road", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
-  tool({ id: "bridge", category: "roads", name: "Bridge", costUsd: 8000, costUnit: "tile", upkeepMonthlyUsd: 45 }),
-  tool({ id: "tunnel", category: "roads", name: "Tunnel", costUsd: 12000, costUnit: "tile", upkeepMonthlyUsd: 60 }),
+  tool({ id: "bridge", category: "roads", unlocked: true, name: "Bridge", costUsd: 38000, costUnit: "tile", upkeepMonthlyUsd: 45 }),
+  tool({ id: "tunnel", category: "roads", unlocked: true, name: "Tunnel", costUsd: 52000, costUnit: "tile", upkeepMonthlyUsd: 60 }),
 
   tool({ id: "roundabout", category: "traffic", name: "Roundabout", costUsd: 9000, costUnit: "each", upkeepMonthlyUsd: 35 }),
   tool({ id: "traffic-light", category: "traffic", unlocked: true, name: "Traffic Light", costUsd: 4500, costUnit: "each", upkeepMonthlyUsd: 25 }),

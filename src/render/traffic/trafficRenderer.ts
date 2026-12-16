@@ -1,3 +1,4 @@
+import { bridgeElevationAt } from "../../sim/roads/underpass";
 import {
   Color,
   DynamicDrawUsage,
@@ -166,8 +167,10 @@ export class TrafficRenderer {
   }
 
   update(traffic: TrafficSystem, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
-    this.updateVehicles([traffic.vehicles.vehicles, traffic.highway.vehicles], interpolation, realTimeSeconds, visible);
-    this.updatePedestrians(traffic.pedestrians.pedestrians, interpolation);
+    const underpasses = traffic.vehicles.underpasses;
+    const liftOnBridges = (x: number, z: number) => bridgeElevationAt(underpasses, x, z);
+    this.updateVehicles([traffic.vehicles.vehicles, traffic.highway.vehicles], [liftOnBridges, null], interpolation, realTimeSeconds, visible);
+    this.updatePedestrians(traffic.pedestrians.pedestrians, liftOnBridges, interpolation);
     this.updateSignals(traffic);
   }
 
@@ -183,10 +186,11 @@ export class TrafficRenderer {
     };
   }
 
-  private updateVehicles(groups: ReadonlyArray<readonly RenderableVehicle[]>, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
+  private updateVehicles(groups: ReadonlyArray<readonly RenderableVehicle[]>, lifts: ReadonlyArray<((x: number, z: number) => number) | null>, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
     const counts = new Map<VehicleKind, number>(VEHICLE_KINDS.map((kind) => [kind, 0]));
     const blinkOn = (realTimeSeconds * INDICATOR_BLINKS_PER_SECOND) % 1 < 0.5 ? 1 : 0;
-    for (const vehicles of groups) for (const vehicle of vehicles) {
+    for (const [groupIndex, vehicles] of groups.entries()) for (const vehicle of vehicles) {
+      const lift = lifts[groupIndex];
       if (vehicle.x < visible.minX - CULLING_MARGIN_METRES || vehicle.x > visible.maxX + CULLING_MARGIN_METRES || vehicle.z < visible.minZ - CULLING_MARGIN_METRES || vehicle.z > visible.maxZ + CULLING_MARGIN_METRES) continue;
       const body = this.bodies.get(vehicle.kind)!;
       const lamp = this.lamps.get(vehicle.kind)!;
@@ -194,7 +198,7 @@ export class TrafficRenderer {
       if (index >= VEHICLE_CAPACITY_PER_KIND) continue;
       counts.set(vehicle.kind, index + 1);
       const pose = this.interpolatedPose(vehicle, interpolation);
-      this.position.set(pose.x, ASPHALT_SURFACE_HEIGHT, pose.z);
+      this.position.set(pose.x, ASPHALT_SURFACE_HEIGHT + (lift ? lift(pose.x, pose.z) : 0), pose.z);
       this.rotation.setFromAxisAngle(this.upAxis, pose.yaw);
       this.matrix.compose(this.position, this.rotation, this.scale);
       body.mesh.setMatrixAt(index, this.matrix);
@@ -211,14 +215,14 @@ export class TrafficRenderer {
     }
   }
 
-  private updatePedestrians(pedestrians: Pedestrian[], interpolation: number): void {
+  private updatePedestrians(pedestrians: Pedestrian[], lift: (x: number, z: number) => number, interpolation: number): void {
     const layer = this.pedestrians;
     let index = 0;
     for (const pedestrian of pedestrians) {
       if (index >= PEDESTRIAN_CAPACITY) break;
       const pose = this.interpolatedPose(pedestrian, interpolation);
       const bob = pedestrian.state === "walking" ? Math.abs(Math.sin(pedestrian.walkPhase)) * 0.05 : 0;
-      this.position.set(pose.x, (pedestrian.onAsphalt ? ASPHALT_SURFACE_HEIGHT : ROAD_HEIGHTS.kerbTop) + bob, pose.z);
+      this.position.set(pose.x, (pedestrian.onAsphalt ? ASPHALT_SURFACE_HEIGHT : ROAD_HEIGHTS.kerbTop) + bob + lift(pose.x, pose.z), pose.z);
       this.rotation.setFromAxisAngle(this.upAxis, pose.yaw);
       this.scale.setScalar(pedestrian.heightScale);
       this.matrix.compose(this.position, this.rotation, this.scale);

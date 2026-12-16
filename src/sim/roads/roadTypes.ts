@@ -14,6 +14,7 @@ export interface RoadTile {
   crossing?: boolean;
   cityGate?: boolean;
   oneWayFrom?: Direction;
+  underpass?: "tunnel" | "bridge";
 }
 
 export type Direction = 1 | 2 | 4 | 8;

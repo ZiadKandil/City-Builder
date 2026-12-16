@@ -11,6 +11,16 @@ const screenOf = (x, z) => page.evaluate(([x, z]) => window.cityGame.debugTileTo
 const lookAt = (x, z, height, turns) => page.evaluate(([x, z, height, turns]) => window.cityGame.debugLookAt(x, z, height, turns), [x, z, height, turns]);
 const highway = () => page.evaluate(() => window.cityGame.debugHighway());
 
+async function dragTiles(from, to) {
+  const start = await screenOf(...from);
+  const end = await screenOf(...to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 6 });
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+}
+
 async function tapTile(x, z) {
   const point = await screenOf(x, z);
   await page.mouse.move(point.x, point.y);
@@ -91,6 +101,35 @@ check(later.arrivals > 0, `cars leave the highway into the city (${later.arrival
 await lookAt(8, -195, 90, 0);
 await page.waitForTimeout(800);
 await shot("h07-traffic-on-ramps");
+
+await page.evaluate(() => window.cityGame.debugBuildRoad("street", [-12, -8], [0, -8]));
+for (const [toolId, column] of [["tunnel", -6], ["bridge", -11]]) {
+  await lookAt(column * 16 + 8, -215, 520, 0);
+  await page.waitForTimeout(400);
+  await tap("dock-roads");
+  await tap(`tool-${toolId}`);
+  await page.waitForTimeout(200);
+  const ends = [await screenOf(column, -9), await screenOf(column, -19)];
+  check(ends.every((point) => point.y > 120 && point.y < 700), `both ends of the ${toolId} drag are on screen (${JSON.stringify(ends)})`);
+  await dragTiles([column, -9], [column, -19]);
+  await page.waitForTimeout(300);
+  const cardText = await page.locator('[data-testid="placement-card"]').textContent();
+  const buildable = await page.locator('[data-testid="placement-confirm"]').isEnabled();
+  check(buildable, `a ${toolId} can be drawn across the highway (${cardText.slice(0, 100)})`);
+  await tap(buildable ? "placement-confirm" : "placement-cancel");
+  await page.waitForTimeout(400);
+  check((await roadAt(column, -14))?.underpass === toolId, `the ${toolId} is built under or over the highway`);
+}
+await page.waitForTimeout(6000);
+await lookAt(-8 * 16 + 8, -216, 70, 1);
+await page.waitForTimeout(800);
+await shot("h08-bridge-and-tunnel");
+await lookAt(-6 * 16 + 8, -150, 45, 0);
+await page.waitForTimeout(800);
+await shot("h09-tunnel-portal");
+await lookAt(-11 * 16 + 8, -230, 55, 3);
+await page.waitForTimeout(800);
+await shot("h10-bridge-deck");
 
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();

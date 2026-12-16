@@ -1,4 +1,4 @@
-import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
+import { findTool, formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
 import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
@@ -20,6 +20,8 @@ const ROAD_TOOL_SPECS: Record<string, { kind: RoadKind; parking: boolean }> = {
   "street-parking": { kind: "street", parking: true },
   avenue: { kind: "avenue", parking: false },
 };
+
+const UNDERPASS_TOOLS: Record<string, "tunnel" | "bridge"> = { tunnel: "tunnel", bridge: "bridge" };
 
 const UPGRADE_TOOLS: Record<string, "pavement" | "parking" | "widen"> = {
   "add-pavement": "pavement",
@@ -66,7 +68,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
+  return tool.id in ROAD_TOOL_SPECS || tool.id in UNDERPASS_TOOLS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
 }
 
 export class RoadTools {
@@ -183,6 +185,12 @@ export class RoadTools {
     const network = this.context.simulation().roads;
     const path = planPath(this.dragStart, this.dragEnd);
     if (tool.id === EXTEND_TOOL_ID && this.extendProfile) return proposeRoad(network, path, this.extendProfile);
+    const underpass = UNDERPASS_TOOLS[tool.id];
+    if (underpass) {
+      const continued = continuesStraightFrom(network, path);
+      const base = continued ? extensionSpec(continued) : { ...ROAD_TOOL_SPECS.street, costPerTileUsd: findTool("street")?.costUsd ?? 0 };
+      return proposeRoad(network, path, { ...base, underpass, underpassCostPerTileUsd: tool.costUsd });
+    }
     const roadSpec = ROAD_TOOL_SPECS[tool.id];
     if (roadSpec) {
       const continued = continuesStraightFrom(network, path);
@@ -235,7 +243,7 @@ export class RoadTools {
     if (baysAdded > 0) detailLines.push(`+${baysAdded} parking bays`);
     if (baysAdded < 0) detailLines.push(`${baysAdded} parking bays`);
     const newTiles = [...proposal.changes.values()].filter((tile): tile is RoadTile => tile !== null);
-    if (this.activeTool && (this.activeTool.id in ROAD_TOOL_SPECS || this.activeTool.id === EXTEND_TOOL_ID) && newTiles.some((tile) => !tile.pavement)) {
+    if (this.activeTool && (this.activeTool.id in ROAD_TOOL_SPECS || this.activeTool.id in UNDERPASS_TOOLS || this.activeTool.id === EXTEND_TOOL_ID) && newTiles.some((tile) => !tile.pavement)) {
       warning = "No pavement: people will walk on the road and slow traffic.";
     }
     const isRemoval = this.activeTool?.id === "remove-road";
@@ -410,6 +418,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
+  if (toolId in UNDERPASS_TOOLS) return "Drag straight across the highway from a road on one side to the other. It copies the road you start from.";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";

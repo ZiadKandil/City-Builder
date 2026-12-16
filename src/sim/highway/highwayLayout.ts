@@ -98,6 +98,7 @@ export function highwayDirectionFromRow(z: number): number {
 }
 
 export function isHighwayConnection(tile: RoadTile): boolean {
+  if (tile.underpass) return false;
   const direction = highwayDirectionFromRow(tile.z);
   return direction !== 0 && (tile.connections & direction) !== 0;
 }

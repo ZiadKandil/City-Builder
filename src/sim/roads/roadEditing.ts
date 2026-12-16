@@ -2,6 +2,7 @@ import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rect
 import { cityGatePillarRectangles } from "./cityGateLayout";
 import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
+import { crossingRows, type UnderpassKind } from "./underpass";
 import { findTool } from "../catalog";
 import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
 import {
@@ -12,6 +13,8 @@ import {
   DIRECTIONS,
   isStraight,
   MIN_LANES_PER_DIRECTION,
+  NORTH,
+  SOUTH,
   oppositeDirection,
   reachInTiles,
   ROAD_KIND_RANK,
@@ -49,6 +52,8 @@ export interface RoadBuildSpec {
   costPerTileUsd: number;
   lanesPerDirection?: number;
   pavement?: boolean;
+  underpass?: UnderpassKind;
+  underpassCostPerTileUsd?: number;
 }
 
 const ROAD_TOOL_FOR_PROFILE: Record<RoadKind, string> = { "small-street": "small-street", street: "street", avenue: "avenue" };
@@ -101,7 +106,8 @@ export function tileUpkeepUsd(tile: RoadTile): number {
     (tile.trafficLights ? trafficControlTool("traffic-light").upkeepMonthlyUsd : 0) +
     (tile.crossing ? trafficControlTool("crosswalk").upkeepMonthlyUsd : 0) +
     (tile.cityGate ? catalogPrice("city-gate").upkeepMonthlyUsd : 0) +
-    (isHighwayConnection(tile) ? catalogPrice("slip-roads").upkeepMonthlyUsd : 0);
+    (isHighwayConnection(tile) ? catalogPrice("slip-roads").upkeepMonthlyUsd : 0) +
+    (tile.underpass ? catalogPrice(tile.underpass).upkeepMonthlyUsd : 0);
   return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3 + controls;
 }
 
@@ -230,7 +236,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -332,6 +338,8 @@ function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, t
   dropBrokenOneWays(view, changes);
   pruneUnchanged(view, changes);
   const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [], blockingBuildingIds: [] } : validateChanges(view, changes);
+  const joinedPartWay = [...changes.values()].filter((tile): tile is RoadTile => !!tile && !!tile.underpass && (tile.connections & ~(NORTH | SOUTH)) !== 0);
+  if (joinedPartWay.length > 0 && validation.valid) Object.assign(validation, { valid: false, reason: "Roads cannot join a bridge or tunnel part-way. Connect beyond its ends.", blockers: joinedPartWay });
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };
 }
 
@@ -360,7 +368,19 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
   let paidTiles = 0;
   let path = requestedPath;
   let highwayLink: { coordinate: TileCoordinate; direction: Direction } | null = null;
-  const bandIndex = path.findIndex((coordinate) => isHighwayRow(coordinate.z));
+  let crossing: { first: number; last: number } | null = null;
+  if (spec.underpass) {
+    const label = spec.underpass === "bridge" ? "Bridge" : "Tunnel";
+    title = `${baseTitle} ${label}`;
+    crossing = crossingRows(spec.underpass);
+    if (path.some((coordinate) => coordinate.x !== path[0].x)) return refusedProposal(title, path.length, `Drag the ${label.toLowerCase()} straight across the highway, north to south.`);
+    const rows = path.map((coordinate) => coordinate.z);
+    if (Math.min(...rows) > crossing.first || Math.max(...rows) < crossing.last) return refusedProposal(title, path.length, `Drag all the way across the highway to build a ${label.toLowerCase()}.`);
+    const crossingRow = crossing;
+    const occupied = path.filter((coordinate) => coordinate.z >= crossingRow.first && coordinate.z <= crossingRow.last).map((coordinate) => view.get(coordinate.x, coordinate.z)).filter((tile): tile is RoadTile => !!tile);
+    if (occupied.length > 0) return refusedProposal(title, path.length, `There is already a road where the ${label.toLowerCase()} would go.`, occupied);
+  }
+  const bandIndex = spec.underpass ? -1 : path.findIndex((coordinate) => isHighwayRow(coordinate.z));
   if (bandIndex === 0) return refusedProposal(title, path.length, "The highway runs here. Start your road outside it and drag up to the highway to connect.");
   if (bandIndex > 0) {
     const last = path[bandIndex - 1];
@@ -452,7 +472,15 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
       return { changes: new Map(), costUsd: 0, upkeepChangeUsd: 0, tileCount: 1, title, summary: "1 tile", valid: false, reason: "Drag along the ground to draw a road.", blockers: [], blockingBuildingIds: [] };
     }
   }
-  const costUsd = paidTiles * spec.costPerTileUsd + slipRoadCost;
+  let crossingTiles = 0;
+  if (crossing && spec.underpass) {
+    for (const tile of changes.values()) {
+      if (!tile || tile.z < crossing.first || tile.z > crossing.last || tile.x !== path[0].x) continue;
+      tile.underpass = spec.underpass;
+      crossingTiles++;
+    }
+  }
+  const costUsd = paidTiles * spec.costPerTileUsd + slipRoadCost + crossingTiles * (spec.underpassCostPerTileUsd ?? 0);
   return finishProposal(view, changes, costUsd, path.length, title, `${path.length} tile${path.length === 1 ? "" : "s"}`, "This road is already here.");
 }
 
@@ -493,9 +521,16 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
   return proposal;
 }
 
-export function proposeDemolish(view: RoadView, tiles: TileCoordinate[]): RoadProposal {
+export function proposeDemolish(view: RoadView, requestedTiles: TileCoordinate[]): RoadProposal {
   const changes: RoadChanges = new Map();
   let removed = 0;
+  const tiles = [...requestedTiles];
+  for (const coordinate of requestedTiles) {
+    const tile = view.get(coordinate.x, coordinate.z);
+    if (!tile?.underpass) continue;
+    const rows = crossingRows(tile.underpass);
+    for (let z = rows.first; z <= rows.last; z++) if (view.get(tile.x, z)?.underpass === tile.underpass) tiles.push({ x: tile.x, z });
+  }
   for (const coordinate of tiles) {
     const existing = workingTile(view, changes, coordinate.x, coordinate.z);
     if (!existing) continue;

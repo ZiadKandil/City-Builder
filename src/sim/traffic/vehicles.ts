@@ -1,4 +1,5 @@
 import { PARKING_BAY_LENGTH_METRES, VEHICLE_DIMENSIONS } from "../units";
+import { tunnelVisibilityAt, type UnderpassIndex } from "../roads/underpass";
 import type { RandomSource } from "../random";
 import { ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS, type CrossingZone, type LaneGraph, type LaneLink } from "./laneGraph";
 import type { LinkLocator } from "./linkLocator";
@@ -429,11 +430,15 @@ export class VehicleSystem {
       if (vehicle.trip && vehicle.trip.circlingAttempts > 0 && vehicle.state !== "parked") this.circlingVehicles++;
     }
     this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0) && vehicle.state !== "merged");
-    for (const vehicle of this.vehicles) this.place(vehicle, graph);
+    for (const vehicle of this.vehicles) {
+      this.place(vehicle, graph);
+      if (this.underpasses.tunnelColumns.size > 0 && vehicle.state !== "vanishing" && vehicle.state !== "parked") vehicle.opacity = Math.min(vehicle.opacity, tunnelVisibilityAt(this.underpasses, vehicle.x, vehicle.z));
+    }
   }
 
   private readonly vehicleById = new Map<number, Vehicle>();
   private readonly departureSpotsThisStep = new Set<string>();
+  underpasses: UnderpassIndex = { bridgeColumns: new Set(), tunnelColumns: new Set() };
   private bendUse = new Map<string, BendUse>();
 
   private rebuildBendUse(graph: LaneGraph): void {

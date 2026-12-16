@@ -16,8 +16,10 @@ export class MeshAccumulator {
     return this.positions.length === 0;
   }
 
+  lift: ((x: number, z: number) => number) | null = null;
+
   private vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, colour: Color): void {
-    this.positions.push(x, y, z);
+    this.positions.push(x, y + (this.lift ? this.lift(x, z) : 0), z);
     this.normals.push(nx, ny, nz);
     this.colours.push(colour.r, colour.g, colour.b);
   }

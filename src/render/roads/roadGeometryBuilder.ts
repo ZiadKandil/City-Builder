@@ -10,8 +10,10 @@ import {
   type Direction,
   type RoadTile,
 } from "../../sim/roads/roadTypes";
-import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../../sim/units";
+import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../../sim/units";
 import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
+import { bridgeProfileAt, BRIDGE_DECK_HEIGHT_METRES, isUnderground } from "../../sim/roads/underpass";
+import { HIGHWAY_CENTRE_Z, HIGHWAY_FIRST_ROW, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "../../sim/highway/highwayLayout";
 import { CROSSING_HALF_WIDTH_METRES, junctionArmGeometry } from "../../sim/traffic/laneGraph";
 
 export const ROAD_COLOURS = {
@@ -42,6 +44,13 @@ const STOP_LINE_WIDTH = 0.35;
 const GIVE_WAY_DASH = 0.6;
 const GIVE_WAY_PERIOD = 1;
 const ONE_WAY_ARROW_LENGTH = 4.2;
+const BRIDGE_DECK_THICKNESS = 1.1;
+const BRIDGE_PARAPET_THICKNESS = 0.45;
+const BRIDGE_PARAPET_HEIGHT = 1.05;
+const TUNNEL_WALL_THICKNESS = 1.4;
+const TUNNEL_OPENING_HEIGHT = 5;
+const TUNNEL_PORTAL_HEIGHT = 6.4;
+const BRIDGE_COLOURS = { deck: 0x9a968d, parapet: 0xc4bfb4, pier: 0xb3ada2, tunnelDark: 0x121416 } as const;
 const ONE_WAY_ARROW_HEAD_LENGTH = 1.5;
 
 export interface StreetFurniturePlacement {
@@ -99,6 +108,66 @@ class RoadSurfaceWriter {
   constructor(private readonly view: RoadView) {}
 
   writeTile(tile: RoadTile): void {
+    if (isUnderground(tile)) return;
+    this.surface.lift = tile.underpass === "bridge" ? (_x: number, z: number) => bridgeProfileAt(z) : null;
+    this.writeTileSurface(tile);
+    this.surface.lift = null;
+    if (tile.underpass === "bridge") this.writeBridgeStructure(tile);
+    if (tile.underpass === "tunnel") this.writeTunnelPortal(tile);
+  }
+
+  private writeBridgeStructure(tile: RoadTile): void {
+    const layout = layoutTile(this.view, tile);
+    const section = layout.section;
+    const centreX = tileCentre(tile.x);
+    const minZ = tile.z * METRES_PER_TILE;
+    const maxZ = minZ + METRES_PER_TILE;
+    const deckHalf = section.corridorHalf + BRIDGE_PARAPET_THICKNESS;
+    const deck = [{ x: centreX - deckHalf, z: minZ }, { x: centreX + deckHalf, z: minZ }, { x: centreX + deckHalf, z: maxZ }, { x: centreX - deckHalf, z: maxZ }];
+    this.surface.lift = (_x: number, z: number) => bridgeProfileAt(z);
+    for (const side of [-1, 1]) {
+      const inner = centreX + side * section.corridorHalf;
+      const outer = centreX + side * deckHalf;
+      this.surface.slab([{ x: Math.min(inner, outer), z: minZ }, { x: Math.max(inner, outer), z: minZ }, { x: Math.max(inner, outer), z: maxZ }, { x: Math.min(inner, outer), z: maxZ }], -BRIDGE_DECK_THICKNESS, BRIDGE_PARAPET_HEIGHT, BRIDGE_COLOURS.parapet, BRIDGE_COLOURS.parapet);
+    }
+    for (const [a, b] of [[deck[0], deck[1]], [deck[1], deck[2]], [deck[2], deck[3]], [deck[3], deck[0]]]) this.surface.wall(a, b, -BRIDGE_DECK_THICKNESS, 0, BRIDGE_COLOURS.deck, { x: (a.x + b.x) / 2 * 2 - centreX, z: (a.z + b.z) / 2 * 2 - (minZ + maxZ) / 2 });
+    this.surface.lift = null;
+    const centreZ = (minZ + maxZ) / 2;
+    if (Math.abs(centreZ - HIGHWAY_CENTRE_Z) < METRES_PER_TILE / 2) {
+      for (const side of [-1, 1]) {
+        const pierX = centreX + side * section.carriagewayHalf * 0.6;
+        this.surface.slab([{ x: pierX - 0.7, z: HIGHWAY_CENTRE_Z - 0.4 }, { x: pierX + 0.7, z: HIGHWAY_CENTRE_Z - 0.4 }, { x: pierX + 0.7, z: HIGHWAY_CENTRE_Z + 0.4 }, { x: pierX - 0.7, z: HIGHWAY_CENTRE_Z + 0.4 }], 0, BRIDGE_DECK_HEIGHT_METRES - BRIDGE_DECK_THICKNESS, BRIDGE_COLOURS.pier, BRIDGE_COLOURS.pier);
+      }
+    }
+    for (const abutmentZ of [HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z]) {
+      if (abutmentZ < minZ || abutmentZ >= maxZ + 0.01) continue;
+      const depth = abutmentZ === HIGHWAY_NORTH_EDGE_Z ? -1.2 : 1.2;
+      this.surface.slab([{ x: centreX - deckHalf, z: abutmentZ }, { x: centreX + deckHalf, z: abutmentZ }, { x: centreX + deckHalf, z: abutmentZ + depth }, { x: centreX - deckHalf, z: abutmentZ + depth }], 0, BRIDGE_DECK_HEIGHT_METRES - BRIDGE_DECK_THICKNESS, BRIDGE_COLOURS.pier, BRIDGE_COLOURS.pier);
+    }
+  }
+
+  private writeTunnelPortal(tile: RoadTile): void {
+    const edgeZ = tile.z < HIGHWAY_FIRST_ROW ? HIGHWAY_NORTH_EDGE_Z : HIGHWAY_SOUTH_EDGE_Z;
+    const outward = tile.z < HIGHWAY_FIRST_ROW ? -1 : 1;
+    const section = layoutTile(this.view, tile).section;
+    const centreX = tileCentre(tile.x);
+    const openingHalf = section.corridorHalf;
+    const wallHalf = openingHalf + TUNNEL_WALL_THICKNESS;
+    const face = edgeZ + outward * 0.05;
+    const back = edgeZ - outward * 1.2;
+    const box = (minX: number, maxX: number, bottom: number, top: number, colour: number) => this.surface.slab([{ x: minX, z: Math.min(face, back) }, { x: maxX, z: Math.min(face, back) }, { x: maxX, z: Math.max(face, back) }, { x: minX, z: Math.max(face, back) }], bottom, top, colour, colour);
+    box(centreX - wallHalf, centreX - openingHalf, 0, TUNNEL_PORTAL_HEIGHT, BRIDGE_COLOURS.parapet);
+    box(centreX + openingHalf, centreX + wallHalf, 0, TUNNEL_PORTAL_HEIGHT, BRIDGE_COLOURS.parapet);
+    box(centreX - wallHalf, centreX + wallHalf, TUNNEL_OPENING_HEIGHT, TUNNEL_PORTAL_HEIGHT, BRIDGE_COLOURS.parapet);
+    this.surface.wall({ x: centreX - openingHalf, z: edgeZ }, { x: centreX + openingHalf, z: edgeZ }, 0.02, TUNNEL_OPENING_HEIGHT, BRIDGE_COLOURS.tunnelDark, { x: centreX, z: edgeZ + outward });
+    for (const side of [-1, 1]) {
+      const x = centreX + side * (openingHalf + TUNNEL_WALL_THICKNESS / 2);
+      const near = edgeZ + outward * METRES_PER_TILE * 0.6;
+      this.surface.slab([{ x: x - TUNNEL_WALL_THICKNESS / 2, z: Math.min(edgeZ, near) }, { x: x + TUNNEL_WALL_THICKNESS / 2, z: Math.min(edgeZ, near) }, { x: x + TUNNEL_WALL_THICKNESS / 2, z: Math.max(edgeZ, near) }, { x: x - TUNNEL_WALL_THICKNESS / 2, z: Math.max(edgeZ, near) }], 0, 1.2, BRIDGE_COLOURS.parapet, BRIDGE_COLOURS.parapet);
+    }
+  }
+
+  private writeTileSurface(tile: RoadTile): void {
     const layout = layoutTile(this.view, tile);
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
     if (layout.shape === "arc-corner") {
@@ -108,7 +177,7 @@ class RoadSurfaceWriter {
     for (const arm of layout.arms) this.writeArm(layout, arm, centre);
     if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
-    if (layout.shape === "straight") this.placeFurniture(layout, centre);
+    if (layout.shape === "straight" && !tile.underpass) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
   }
 
