@@ -22,9 +22,9 @@ export class RoadCard {
   private actionHandler: ((id: string) => void) | null = null;
   private closeHandler: (() => void) | null = null;
 
-  constructor(parent: HTMLElement) {
-    this.element = createElement("section", "info-card road-card");
-    this.element.dataset.testid = "road-card";
+  constructor(parent: HTMLElement, private readonly testPrefix = "road") {
+    this.element = createElement("section", `info-card ${testPrefix}-card road-card`);
+    this.element.dataset.testid = `${testPrefix}-card`;
     const top = createElement("div", "card-top");
     this.body = createElement("div", "placement-body");
     const close = createElement("button", "tray-close", icon("close"));
@@ -57,7 +57,7 @@ export class RoadCard {
     this.actionRow.innerHTML = content.actions
       .map(
         (action) =>
-          `<button class="card-button compact" data-action="${action.id}" data-testid="road-action-${action.id}" ${action.enabled ? "" : "disabled"}><span>${escapeHtml(action.label)}</span><small>${escapeHtml(action.detail)}</small></button>`,
+          `<button class="card-button compact" data-action="${action.id}" data-testid="${this.testPrefix}-action-${action.id}" ${action.enabled ? "" : "disabled"}><span>${escapeHtml(action.label)}</span><small>${escapeHtml(action.detail)}</small></button>`,
       )
       .join("");
     this.element.classList.add("visible");

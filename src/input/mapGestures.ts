@@ -8,6 +8,8 @@ const WHEEL_ZOOM_SENSITIVITY = 0.0016;
 export interface MapGestureHandlers {
   onTap?: (screenX: number, screenY: number) => void;
   onHold?: (screenX: number, screenY: number) => void;
+  onHoldMove?: (screenX: number, screenY: number) => void;
+  onHoldEnd?: (screenX: number, screenY: number) => void;
   onCameraMoved?: () => void;
   onToolDragStart?: (screenX: number, screenY: number) => void;
   onToolDragMove?: (screenX: number, screenY: number) => void;
@@ -120,6 +122,7 @@ export class MapGestures {
     if (this.holdFired) {
       tracked.x = point.x;
       tracked.y = point.y;
+      if (this.pointers.size === 1) this.handlers.onHoldMove?.(point.x, point.y);
       return;
     }
     if (this.pointers.size === 1) {
@@ -152,6 +155,11 @@ export class MapGestures {
     if (this.toolDragActive) {
       this.toolDragActive = false;
       this.handlers.onToolDragEnd?.(tracked.x, tracked.y);
+      return;
+    }
+    if (this.holdFired && this.pointers.size === 0) {
+      this.holdFired = false;
+      this.handlers.onHoldEnd?.(tracked.x, tracked.y);
       return;
     }
     const isTap = this.pointers.size === 0 && !this.gestureMovedTooFar && !this.multiTouchHappened && !this.holdFired && performance.now() - tracked.startTime < TAP_MAX_DURATION_MS;

@@ -928,3 +928,12 @@ body.tray-open .active-tool {
 .tool-card.selected {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+
+.card-button[hidden] {
+  display: none;
+}
+
+.card-button.card-rotate {
+  flex: 0 0 auto;
+  padding: 0 12px;
+}

@@ -7,6 +7,7 @@ import { RoadRenderer } from "./roads/roadRenderer";
 import { TrafficRenderer } from "./traffic/trafficRenderer";
 import { HighwayRenderer } from "./highway/highwayRenderer";
 import { CityGateRenderer } from "./cityGateRenderer";
+import { BuildingRenderer } from "./buildings/buildingRenderer";
 
 const MAX_PIXEL_RATIO = 2;
 
@@ -20,6 +21,7 @@ export class GameView {
   readonly traffic: TrafficRenderer;
   readonly highway: HighwayRenderer;
   readonly cityGate: CityGateRenderer;
+  readonly buildings: BuildingRenderer;
   private readonly ground: Mesh;
 
   constructor(readonly canvas: HTMLCanvasElement, seed: number) {
@@ -30,6 +32,7 @@ export class GameView {
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true;
     this.lighting = new SceneLighting(this.scene);
     this.ground = createGround();
     this.scene.add(this.ground);
@@ -37,6 +40,7 @@ export class GameView {
     this.roads = new RoadRenderer(this.scene);
     this.highway = new HighwayRenderer(this.scene);
     this.cityGate = new CityGateRenderer(this.scene);
+    this.buildings = new BuildingRenderer(this.scene);
     this.traffic = new TrafficRenderer(this.scene);
     this.resize();
   }

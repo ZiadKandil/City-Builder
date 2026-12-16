@@ -34,7 +34,7 @@ await page.waitForTimeout(12000);
 const first = await traffic();
 check(first.vehicles.length > 20, `vehicles spawned (${first.vehicles.length})`);
 check(first.pedestrians.length > 10, `pedestrians spawned (${first.pedestrians.length})`);
-await page.waitForTimeout(4000);
+await page.waitForFunction((startTime) => window.cityGame.debugTraffic().time > startTime + 4, first.time, { timeout: 30000, polling: 200 });
 const second = await traffic();
 const statesNow = second.vehicles.reduce((counts, vehicle) => ({ ...counts, [vehicle.state]: (counts[vehicle.state] ?? 0) + 1 }), {});
 console.log(`vehicle states ${JSON.stringify(statesNow)}`);

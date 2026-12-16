@@ -8,12 +8,15 @@ export interface PlacementCardContent {
   problem: string | null;
   confirmLabel: string;
   canConfirm: boolean;
+  rotateLabel?: string;
 }
 
 export class PlacementCard {
   private readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly confirmButton: HTMLButtonElement;
+  private readonly rotateButton: HTMLButtonElement;
+  private rotateHandler: (() => void) | null = null;
   private confirmHandler: (() => void) | null = null;
   private cancelHandler: (() => void) | null = null;
 
@@ -30,7 +33,10 @@ export class PlacementCard {
     onPress(this.confirmButton, () => {
       if (!this.confirmButton.disabled) this.confirmHandler?.();
     });
-    actions.append(cancel, this.confirmButton);
+    this.rotateButton = createElement("button", "card-button card-rotate", "⟳ Rotate");
+    this.rotateButton.dataset.testid = "placement-rotate";
+    onPress(this.rotateButton, () => this.rotateHandler?.());
+    actions.append(cancel, this.rotateButton, this.confirmButton);
     this.element.append(this.body, actions);
     parent.appendChild(this.element);
   }
@@ -39,9 +45,12 @@ export class PlacementCard {
     return this.element.classList.contains("visible");
   }
 
-  show(content: PlacementCardContent, onConfirm: () => void, onCancel: () => void): void {
+  show(content: PlacementCardContent, onConfirm: () => void, onCancel: () => void, onRotate: (() => void) | null = null): void {
     this.confirmHandler = onConfirm;
     this.cancelHandler = onCancel;
+    this.rotateHandler = onRotate;
+    this.rotateButton.hidden = !onRotate;
+    this.rotateButton.textContent = content.rotateLabel ?? "⟳ Rotate";
     const lines = [
       `<div class="placement-title">${escapeHtml(content.title)}</div>`,
       `<div class="placement-cost">${escapeHtml(content.costLine)}</div>`,

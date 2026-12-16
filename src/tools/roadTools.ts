@@ -55,6 +55,7 @@ export interface RoadToolContext {
   toaster: Toaster;
   mapBounds: () => { top: number; bottom: number; left: number; right: number };
   onRoadsChanged: (changedKeys: Iterable<string>) => void;
+  showBlockingBuildings: (buildingIds: number[]) => void;
   onToolChanged: (tool: ToolDefinition | null) => void;
 }
 
@@ -197,6 +198,7 @@ export class RoadTools {
     const proposal = this.proposal;
     this.context.roadRenderer.showGhost(network, proposal && proposal.changes.size > 0 ? proposal.changes : null, proposal?.valid ?? false);
     this.context.roadRenderer.showHighlights(proposal ? new OverlayRoadView(network, proposal.changes) : network, proposal?.blockers ?? [], []);
+    this.context.showBlockingBuildings(proposal?.blockingBuildingIds ?? []);
     this.updateDragLabel();
   }
 
@@ -253,6 +255,7 @@ export class RoadTools {
     this.proposal = null;
     this.context.roadRenderer.showGhost(simulation.roads, null, true);
     this.context.roadRenderer.showHighlights(simulation.roads, [], []);
+    this.context.showBlockingBuildings([]);
     this.context.placementCard.hide();
     this.phase = "idle";
     this.context.onRoadsChanged(changedKeys);
@@ -272,6 +275,7 @@ export class RoadTools {
     const roads = this.context.simulation().roads;
     this.context.roadRenderer.showGhost(roads, null, true);
     this.context.roadRenderer.showHighlights(roads, [], []);
+    this.context.showBlockingBuildings([]);
   }
 
   inspectAt(screenX: number, screenY: number): boolean {
@@ -292,6 +296,7 @@ export class RoadTools {
     this.inspectedTile = null;
     this.context.roadCard.hide();
     this.context.roadRenderer.showHighlights(this.context.simulation().roads, [], []);
+    this.context.showBlockingBuildings([]);
   }
 
   refreshAfterExternalChange(): void {
@@ -347,6 +352,7 @@ export class RoadTools {
     const proposal = inspectorProposal(actionId, roads, segment, tile);
     if (!proposal.valid) {
       this.context.roadRenderer.showHighlights(new OverlayRoadView(roads, proposal.changes), proposal.blockers, []);
+      this.context.showBlockingBuildings(proposal.blockingBuildingIds);
       this.context.toaster.show(proposal.reason ?? "Not possible here.");
       return;
     }

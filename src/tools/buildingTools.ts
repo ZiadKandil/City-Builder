@@ -1,0 +1,365 @@
+import { describePeople, formatUsd, type ToolDefinition } from "../sim/catalog";
+import { proposeBuilding, type BuildingProposal } from "../sim/buildings/buildingPlacement";
+import { anchorOf, constructionProgress, definitionOf, rotateClockwise, specOf, type Building } from "../sim/buildings/buildingTypes";
+import { influenceSummary, residentsOf, type InfluenceSummary } from "../sim/buildings/serviceCoverage";
+import { METRES_PER_TILE } from "../sim/units";
+import type { Direction } from "../sim/roads/roadTypes";
+import type { TileCoordinate } from "../sim/roads/roadEditing";
+import type { Simulation } from "../sim/simulation";
+import type { CameraRig } from "../render/cameraRig";
+import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
+import type { RoadRenderer } from "../render/roads/roadRenderer";
+import type { PlacementCard } from "../ui/placementCard";
+import type { RoadCard } from "../ui/roadCard";
+import type { ActiveToolBar } from "../ui/activeToolBar";
+import type { Toaster } from "../ui/toaster";
+
+export interface BuildingToolContext {
+  simulation: () => Simulation;
+  cameraRig: CameraRig;
+  buildingRenderer: BuildingRenderer;
+  roadRenderer: RoadRenderer;
+  placementCard: PlacementCard;
+  buildingCard: RoadCard;
+  activeToolBar: ActiveToolBar;
+  toaster: Toaster;
+  onBuildingsChanged: () => void;
+  onToolChanged: (tool: ToolDefinition | null) => void;
+}
+
+const INFLUENCE_NAMES: Record<string, string> = {
+  police: "police",
+  fire: "fire cover",
+  health: "health care",
+  education: "schooling",
+  parks: "green space",
+  civic: "civic life",
+  entertainment: "entertainment",
+  prosperity: "banking",
+  transport: "transport",
+};
+
+function influenceLines(summary: InfluenceSummary | null): string[] {
+  if (!summary) return [];
+  const homes = summary.homesInRange.length;
+  const reach = `Reaches ${homes} home${homes === 1 ? "" : "s"} within ${Math.round(summary.radiusMetres / METRES_PER_TILE)} tiles`;
+  const coverage = summary.cityCoveragePercent === null ? "" : ` · ${INFLUENCE_NAMES[summary.kind]} for ${summary.cityCoveragePercent}% of homes`;
+  const capacity = `Serves up to ${summary.servesResidents.toLocaleString("en-US")} people · ${summary.residentsInRange.toLocaleString("en-US")} live in range`;
+  return [`${reach}${coverage}`, capacity];
+}
+
+export class BuildingTools {
+  private activeTool: ToolDefinition | null = null;
+  private moving: Building | null = null;
+  private anchor: TileCoordinate | null = null;
+  private facing: Direction | null = null;
+  private proposal: BuildingProposal | null = null;
+  private dragging = false;
+  private inspected: Building | null = null;
+  private hintShown = new Set<string>();
+
+  constructor(private readonly context: BuildingToolContext) {}
+
+  get tool(): ToolDefinition | null {
+    return this.activeTool;
+  }
+
+  get isActive(): boolean {
+    return this.activeTool !== null || this.moving !== null;
+  }
+
+  get hiddenBuildingId(): number | null {
+    return this.moving?.id ?? null;
+  }
+
+  get inspectedBuilding(): Building | null {
+    return this.inspected;
+  }
+
+  select(tool: ToolDefinition): void {
+    if (this.activeTool?.id === tool.id) {
+      this.deselect();
+      return;
+    }
+    this.closeInspector();
+    this.endMove();
+    this.clearPreview();
+    this.activeTool = tool;
+    this.context.activeToolBar.show(tool.name);
+    this.context.onToolChanged(tool);
+    if (!this.hintShown.has("place")) {
+      this.hintShown.add("place");
+      this.context.toaster.show("Tap where you want it. Drag to move it, ⟳ to turn it.");
+    }
+  }
+
+  deselect(): void {
+    this.clearPreview();
+    this.endMove();
+    this.activeTool = null;
+    this.context.activeToolBar.hide();
+    this.context.onToolChanged(null);
+  }
+
+  private tileAt(screenX: number, screenY: number): TileCoordinate | null {
+    const ground = this.context.cameraRig.screenToGround(screenX, screenY);
+    if (!ground) return null;
+    return { x: Math.floor(ground.x / METRES_PER_TILE), z: Math.floor(ground.z / METRES_PER_TILE) };
+  }
+
+  buildingAt(screenX: number, screenY: number): Building | undefined {
+    const tile = this.tileAt(screenX, screenY);
+    return tile ? this.context.simulation().buildings.atTile(tile.x, tile.z) : undefined;
+  }
+
+  private typeId(): string | null {
+    return this.moving?.typeId ?? this.activeTool?.id ?? null;
+  }
+
+  dragStartAt(screenX: number, screenY: number): void {
+    if (!this.isActive) return;
+    this.dragging = true;
+    this.context.placementCard.hide();
+    this.moveAnchorTo(screenX, screenY);
+  }
+
+  dragMoveTo(screenX: number, screenY: number): void {
+    if (this.dragging) this.moveAnchorTo(screenX, screenY);
+  }
+
+  dragEndAt(screenX: number, screenY: number): void {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.moveAnchorTo(screenX, screenY);
+    this.showPlacementCard();
+  }
+
+  dragCancel(): void {
+    this.dragging = false;
+  }
+
+  private moveAnchorTo(screenX: number, screenY: number): void {
+    const tile = this.tileAt(screenX, screenY);
+    if (!tile) return;
+    if (this.anchor && this.anchor.x === tile.x && this.anchor.z === tile.z && this.proposal) return;
+    this.anchor = tile;
+    this.refreshProposal();
+  }
+
+  private refreshProposal(): void {
+    const typeId = this.typeId();
+    if (!typeId || !this.anchor) return;
+    const simulation = this.context.simulation();
+    this.proposal = proposeBuilding(simulation, {
+      typeId,
+      anchor: this.anchor,
+      facing: this.facing,
+      existing: this.moving,
+      newId: simulation.allocateBuildingId(),
+      elapsedMinutes: simulation.world.elapsedGameMinutes,
+      variant: Math.floor(simulation.world.elapsedGameMinutes) + simulation.allocateBuildingId() * 7,
+    });
+    const proposal = this.proposal;
+    this.context.buildingRenderer.showGhost(proposal.building, proposal.valid);
+    this.context.buildingRenderer.showBlockers(proposal.blockingBuildings);
+    this.context.roadRenderer.showHighlights(simulation.roads, proposal.blockingRoads, []);
+    const summary = influenceSummary(proposal.building, simulation.buildings.all(), simulation.world.elapsedGameMinutes);
+    this.context.buildingRenderer.showInfluence(proposal.building, summary);
+  }
+
+  private showPlacementCard(): void {
+    const proposal = this.proposal;
+    const typeId = this.typeId();
+    if (!proposal || !typeId) return;
+    const definition = definitionOf(typeId);
+    const simulation = this.context.simulation();
+    const summary = influenceSummary(proposal.building, simulation.buildings.all(), simulation.world.elapsedGameMinutes);
+    const people = describePeople(definition).join(" · ");
+    const isMove = this.moving !== null;
+    this.context.placementCard.show(
+      {
+        title: isMove ? `Move ${definition.name}` : definition.name,
+        costLine: isMove ? "Free · keeps its progress" : `${formatUsd(definition.costUsd)} · upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`,
+        detailLines: proposal.valid ? [people, ...influenceLines(summary).slice(0, 1)].filter(Boolean) : [],
+        warning: null,
+        problem: proposal.valid ? null : proposal.reason,
+        confirmLabel: isMove ? "Move here" : "Build",
+        canConfirm: proposal.valid,
+      },
+      () => this.confirm(),
+      () => this.cancel(),
+      () => this.rotatePreview(),
+    );
+  }
+
+  private rotatePreview(): void {
+    if (!this.proposal) return;
+    this.facing = rotateClockwise(this.proposal.building.facing);
+    this.refreshProposal();
+    this.showPlacementCard();
+  }
+
+  private confirm(): void {
+    const proposal = this.proposal;
+    if (!proposal || !proposal.valid) return;
+    const simulation = this.context.simulation();
+    const definition = definitionOf(proposal.building.typeId);
+    const isMove = this.moving !== null;
+    simulation.applyBuildingChanges(new Map([[proposal.building.id, proposal.building]]), isMove ? `Move ${definition.name}` : definition.name);
+    this.context.toaster.show(isMove ? `${definition.name} moved.` : `${definition.name}: construction started for ${formatUsd(definition.costUsd)}.`);
+    const placed = proposal.building;
+    this.deselect();
+    this.context.onBuildingsChanged();
+    if (isMove) this.inspect(simulation.buildings.get(placed.id) ?? null);
+  }
+
+  private cancel(): void {
+    if (this.moving) {
+      const moved = this.moving;
+      this.deselect();
+      this.inspect(this.context.simulation().buildings.get(moved.id) ?? null);
+      return;
+    }
+    this.clearPreview();
+  }
+
+  private clearPreview(): void {
+    this.anchor = null;
+    this.facing = null;
+    this.proposal = null;
+    this.dragging = false;
+    this.context.placementCard.hide();
+    this.context.buildingRenderer.showGhost(null, true);
+    this.context.buildingRenderer.showBlockers([]);
+    this.context.buildingRenderer.showInfluence(null, null);
+    this.context.roadRenderer.showHighlights(this.context.simulation().roads, [], []);
+  }
+
+  private endMove(): void {
+    this.moving = null;
+  }
+
+  startMove(building: Building, followPointer: boolean): void {
+    this.closeInspector();
+    this.clearPreview();
+    this.activeTool = null;
+    this.moving = building;
+    this.facing = building.facing;
+    this.anchor = anchorOf(building);
+    this.dragging = followPointer;
+    this.context.activeToolBar.show(`Move ${definitionOf(building.typeId).name}`);
+    this.context.onToolChanged(definitionOf(building.typeId));
+    this.refreshProposal();
+    if (!followPointer) this.showPlacementCard();
+  }
+
+  holdAt(screenX: number, screenY: number): boolean {
+    const building = this.buildingAt(screenX, screenY);
+    if (!building) return false;
+    this.startMove(building, true);
+    return true;
+  }
+
+  inspectAt(screenX: number, screenY: number): boolean {
+    const building = this.buildingAt(screenX, screenY);
+    if (!building) {
+      this.closeInspector();
+      return false;
+    }
+    this.inspect(building);
+    return true;
+  }
+
+  private inspect(building: Building | null): void {
+    this.inspected = building;
+    if (!building) {
+      this.closeInspector();
+      return;
+    }
+    this.showInspector();
+  }
+
+  closeInspector(): void {
+    if (!this.inspected) return;
+    this.inspected = null;
+    this.context.buildingCard.hide();
+    this.context.buildingRenderer.showSelection(null);
+    this.context.buildingRenderer.showInfluence(null, null);
+    this.context.buildingRenderer.showBlockers([]);
+  }
+
+  refreshInspector(): void {
+    if (!this.inspected) return;
+    const fresh = this.context.simulation().buildings.get(this.inspected.id);
+    if (!fresh) this.closeInspector();
+    else {
+      this.inspected = fresh;
+      this.showInspector();
+    }
+  }
+
+  private showInspector(): void {
+    const building = this.inspected;
+    if (!building) return;
+    const simulation = this.context.simulation();
+    const definition = definitionOf(building.typeId);
+    const elapsed = simulation.world.elapsedGameMinutes;
+    const progress = constructionProgress(building, elapsed);
+    const summary = influenceSummary(building, simulation.buildings.all(), elapsed);
+    const status = progress < 1 ? `Under construction · ${Math.floor(progress * 100)}%` : "Open";
+    const lines: string[] = [];
+    const residents = residentsOf(building);
+    if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `Homes for ${residents} people · waiting for residents`);
+    else if (definition.jobs) lines.push(`${definition.jobs} jobs${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
+    lines.push(...influenceLines(summary).slice(0, specOf(building.typeId).influence ? 2 : 0));
+    lines.push(`Upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`);
+    this.context.buildingRenderer.showSelection(building);
+    this.context.buildingRenderer.showInfluence(building, summary);
+    this.context.buildingCard.show(
+      {
+        title: `${definition.name} · ${status}`,
+        lines: lines.slice(0, 3),
+        warning: null,
+        actions: [
+          { id: "move", label: "Move", detail: "Free", enabled: true },
+          { id: "rotate", label: "⟳ Rotate", detail: "Free", enabled: true },
+          { id: "remove", label: "Remove", detail: "Free", enabled: true },
+        ],
+      },
+      (actionId) => this.applyInspectorAction(actionId, building),
+      () => this.closeInspector(),
+    );
+  }
+
+  private applyInspectorAction(actionId: string, building: Building): void {
+    const simulation = this.context.simulation();
+    const definition = definitionOf(building.typeId);
+    if (actionId === "move") {
+      this.startMove(building, false);
+      return;
+    }
+    if (actionId === "remove") {
+      simulation.applyBuildingChanges(new Map([[building.id, null]]), `Remove ${definition.name}`);
+      this.closeInspector();
+      this.context.onBuildingsChanged();
+      this.context.toaster.show(`${definition.name} removed. Undo brings it back.`);
+      return;
+    }
+    let facing = building.facing;
+    for (let turn = 0; turn < 3; turn++) {
+      facing = rotateClockwise(facing);
+      const proposal = proposeBuilding(simulation, { typeId: building.typeId, anchor: anchorOf(building), facing, existing: building, newId: building.id, elapsedMinutes: simulation.world.elapsedGameMinutes, variant: building.variant });
+      if (proposal.valid) {
+        simulation.applyBuildingChanges(new Map([[building.id, proposal.building]]), `Rotate ${definition.name}`);
+        this.context.onBuildingsChanged();
+        this.inspect(simulation.buildings.get(building.id) ?? null);
+        return;
+      }
+      if (turn === 0 && proposal.blockingBuildings.length + proposal.blockingRoads.length > 0) {
+        this.context.buildingRenderer.showBlockers(proposal.blockingBuildings);
+        this.context.roadRenderer.showHighlights(simulation.roads, proposal.blockingRoads, []);
+      }
+    }
+    this.context.toaster.show("It can't turn here: the entrance must face a road and nothing may be in the way.");
+  }
+}

@@ -23,11 +23,15 @@ import { PlacementCard } from "./ui/placementCard";
 import { RoadCard } from "./ui/roadCard";
 import { ActiveToolBar } from "./ui/activeToolBar";
 import { isRoadTool, RoadTools } from "./tools/roadTools";
+import { BuildingTools } from "./tools/buildingTools";
+import { isBuildingTool } from "./sim/buildings/buildingTypes";
 import { groundGridOpacity } from "./render/ground";
 import { pointInsideRoad } from "./sim/roads/roadFootprint";
 import { findHighwayConnections, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "./sim/highway/highwayLayout";
 import { cityGatePillars } from "./sim/roads/cityGateLayout";
-import type { RoadTile } from "./sim/roads/roadTypes";
+import type { Direction, RoadTile } from "./sim/roads/roadTypes";
+import { proposeBuilding } from "./sim/buildings/buildingPlacement";
+import { constructionMinutes, constructionProgress, definitionOf, lotRectangle } from "./sim/buildings/buildingTypes";
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
@@ -50,6 +54,7 @@ export class Game {
   private readonly cityReport: CityReport;
   private readonly reportButton: HTMLButtonElement;
   private readonly roadTools: RoadTools;
+  private readonly buildingTools: BuildingTools;
   private readonly overlay: HTMLElement;
   private readonly gestures: MapGestures;
   private lastFrameTime = performance.now();
@@ -83,6 +88,7 @@ export class Game {
       onCategoryOpened: () => {
         this.closeReport();
         this.roadTools.closeInspector();
+        this.buildingTools.closeInspector();
       },
     });
     this.reportButton = createElement("button", "report-button", icon("report"));
@@ -94,7 +100,8 @@ export class Game {
     this.renameCard = new RenameCard(overlay);
     const placementCard = new PlacementCard(overlay);
     const roadCard = new RoadCard(overlay);
-    const activeToolBar = new ActiveToolBar(overlay, () => this.roadTools.deselect());
+    const activeToolBar = new ActiveToolBar(overlay, () => this.deselectTools());
+    const buildingCard = new RoadCard(overlay, "building");
     this.toaster = new Toaster(overlay);
     this.roadTools = new RoadTools({
       simulation: () => this.simulation,
@@ -106,6 +113,23 @@ export class Game {
       toaster: this.toaster,
       mapBounds: () => this.mapBounds(),
       onRoadsChanged: (keys) => this.handleRoadsChanged(keys),
+      showBlockingBuildings: (buildingIds) => this.view.buildings.showBlockers(buildingIds.map((id) => this.simulation.buildings.get(id)).filter((building) => building !== undefined)),
+      onToolChanged: (tool) => {
+        this.gestures.setToolMode(tool !== null);
+        groundGridOpacity.value = tool ? 1 : 0;
+        this.dock.markSelectedTool(tool?.id ?? null);
+      },
+    });
+    this.buildingTools = new BuildingTools({
+      simulation: () => this.simulation,
+      cameraRig: this.view.cameraRig,
+      buildingRenderer: this.view.buildings,
+      roadRenderer: this.view.roads,
+      placementCard,
+      buildingCard,
+      activeToolBar,
+      toaster: this.toaster,
+      onBuildingsChanged: () => this.handleBuildingsChanged(),
       onToolChanged: (tool) => {
         this.gestures.setToolMode(tool !== null);
         groundGridOpacity.value = tool ? 1 : 0;
@@ -124,10 +148,16 @@ export class Game {
     });
     this.gestures = new MapGestures(canvas, this.view.cameraRig, {
       onTap: (x, y) => this.handleMapTap(x, y),
-      onToolDragStart: (x, y) => this.roadTools.dragStartAt(x, y),
-      onToolDragMove: (x, y) => this.roadTools.dragMoveTo(x, y),
-      onToolDragEnd: (x, y) => this.roadTools.dragEndAt(x, y),
-      onToolDragCancel: () => this.roadTools.dragCancel(),
+      onHold: (x, y) => this.handleMapHold(x, y),
+      onHoldMove: (x, y) => this.buildingTools.dragMoveTo(x, y),
+      onHoldEnd: (x, y) => this.buildingTools.dragEndAt(x, y),
+      onToolDragStart: (x, y) => (this.buildingTools.isActive ? this.buildingTools.dragStartAt(x, y) : this.roadTools.dragStartAt(x, y)),
+      onToolDragMove: (x, y) => (this.buildingTools.isActive ? this.buildingTools.dragMoveTo(x, y) : this.roadTools.dragMoveTo(x, y)),
+      onToolDragEnd: (x, y) => (this.buildingTools.isActive ? this.buildingTools.dragEndAt(x, y) : this.roadTools.dragEndAt(x, y)),
+      onToolDragCancel: () => {
+        this.roadTools.dragCancel();
+        this.buildingTools.dragCancel();
+      },
     });
     this.gestures.setEnabled(false);
     window.addEventListener("resize", () => this.view.resize());
@@ -212,6 +242,27 @@ export class Game {
     return { valid: proposal.valid, reason: proposal.reason };
   }
 
+  debugPlaceBuilding(typeId: string, anchor: [number, number], facing: Direction | null = null, progress: number | boolean = true): { valid: boolean; reason: string | null; id: number | null } {
+    const proposal = proposeBuilding(this.simulation, {
+      typeId,
+      anchor: { x: anchor[0], z: anchor[1] },
+      facing,
+      existing: null,
+      newId: this.simulation.allocateBuildingId(),
+      elapsedMinutes: this.simulation.world.elapsedGameMinutes - constructionMinutes(typeId) * (progress === true ? 1 : Number(progress)),
+      variant: this.simulation.allocateBuildingId(),
+    });
+    if (!proposal.valid) return { valid: false, reason: proposal.reason, id: null };
+    this.simulation.applyBuildingChanges(new Map([[proposal.building.id, proposal.building]]), definitionOf(typeId).name);
+    this.handleBuildingsChanged();
+    return { valid: true, reason: null, id: proposal.building.id };
+  }
+
+  debugBuildings() {
+    const elapsed = this.simulation.world.elapsedGameMinutes;
+    return [...this.simulation.buildings.all()].map((building) => ({ ...building, progress: constructionProgress(building, elapsed) }));
+  }
+
   debugTileToScreen(tileX: number, tileZ: number): { x: number; y: number } {
     const point = new Vector3((tileX + 0.5) * 16, 0, (tileZ + 0.5) * 16).project(this.view.cameraRig.camera);
     const rect = this.view.canvas.getBoundingClientRect();
@@ -239,13 +290,22 @@ export class Game {
     const visible = this.view.cameraRig.visibleGroundBounds(20);
     this.refreshStaticWorld();
     this.view.highway.update(visible.minX, visible.maxX, visible.minZ, visible.maxZ);
+    this.view.buildings.update(this.simulation.buildings.all(), this.simulation.world.elapsedGameMinutes, now / 1000, this.buildingTools.hiddenBuildingId);
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
     this.view.render(deltaSeconds);
     this.framesRendered++;
     requestAnimationFrame(this.frame);
   };
 
+  private lastInspectorRefresh = 0;
+
   private refreshHud(): void {
+    const now = performance.now();
+    if (now - this.lastInspectorRefresh > 1000) {
+      this.lastInspectorRefresh = now;
+      const inspected = this.buildingTools.inspectedBuilding;
+      if (inspected && constructionProgress(inspected, this.simulation.world.elapsedGameMinutes) < 1) this.buildingTools.refreshInspector();
+    }
     const world = this.simulation.world;
     const date = this.simulation.currentDate();
     this.simulation.refreshHappiness();
@@ -305,11 +365,17 @@ export class Game {
     this.simulation = new Simulation(world);
     this.simulation.onEvent((event) => {
       if (event.type === "new-month") this.toaster.show(`${formatMonthYear(event.date)} begins.`);
+      if (event.type === "building-complete") {
+        this.toaster.show(`${definitionOf(event.building.typeId).name} is finished.`);
+        this.refreshTreeClearance();
+        this.buildingTools.refreshInspector();
+      }
     });
     this.view.resetWorld(world.seed);
     this.view.cameraRig.restore(world.camera);
-    this.roadTools.deselect();
+    this.deselectTools();
     this.roadTools.closeInspector();
+    this.buildingTools.closeInspector();
     this.view.roads.rebuildAll(this.simulation.roads, this.simulation.roads.all());
     this.refreshTreeClearance();
     this.dock.setUndoAvailable(false);
@@ -375,8 +441,9 @@ export class Game {
 
   private async openCityMenu(): Promise<void> {
     this.dock.closeTray();
-    this.roadTools.deselect();
+    this.deselectTools();
     this.roadTools.closeInspector();
+    this.buildingTools.closeInspector();
     this.setPlaying(false);
     await this.autosave();
     await this.menu.openCityMenu();
@@ -413,14 +480,26 @@ export class Game {
     }
     if (isRoadTool(tool)) {
       const deselecting = this.roadTools.tool?.id === tool.id;
+      if (this.buildingTools.isActive) this.buildingTools.deselect();
+      this.buildingTools.closeInspector();
       this.roadTools.select(tool);
+      if (!deselecting) this.dock.closeTray();
+    } else if (isBuildingTool(tool)) {
+      const deselecting = this.buildingTools.tool?.id === tool.id;
+      if (this.roadTools.tool) this.roadTools.deselect();
+      this.roadTools.closeInspector();
+      this.buildingTools.select(tool);
       if (!deselecting) this.dock.closeTray();
     }
   }
 
   private handleMapTap(screenX: number, screenY: number): void {
-    if (this.roadTools.tool) return;
+    if (this.roadTools.tool || this.buildingTools.isActive) return;
     this.closeReport();
+    if (this.buildingTools.inspectAt(screenX, screenY)) {
+      this.roadTools.closeInspector();
+      return;
+    }
     this.roadTools.inspectAt(screenX, screenY);
   }
 
@@ -465,16 +544,37 @@ export class Game {
     const gate = this.cityGateTile();
     const pillars = gate ? cityGatePillars(gate) : [];
     const insideHighway = (z: number, margin: number) => z > HIGHWAY_NORTH_EDGE_Z - margin && z < HIGHWAY_SOUTH_EDGE_Z + margin;
+    const lots = [...this.simulation.buildings.all()].map((building) => lotRectangle(building));
     this.view.trees.setHiddenTreeFilter((tree) => {
       const margin = 1.2 * tree.scale;
+      if (lots.some((lot) => tree.x > lot.minX - margin && tree.x < lot.maxX + margin && tree.z > lot.minZ - margin && tree.z < lot.maxZ + margin)) return true;
       if (insideHighway(tree.z, margin)) return true;
       if (pillars.some((pillar) => Math.hypot(pillar.x - tree.x, pillar.z - tree.z) < 3 + margin)) return true;
       return roads.size > 0 && pointInsideRoad(roads, tree.x, tree.z, margin);
     });
   }
 
-  private undo(): void {
+  private handleMapHold(screenX: number, screenY: number): void {
+    if (this.roadTools.tool || this.buildingTools.isActive) return;
+    this.closeReport();
+    this.roadTools.closeInspector();
+    this.buildingTools.holdAt(screenX, screenY);
+  }
+
+  private deselectTools(): void {
     if (this.roadTools.tool) this.roadTools.deselect();
+    if (this.buildingTools.isActive) this.buildingTools.deselect();
+  }
+
+  private handleBuildingsChanged(): void {
+    this.refreshTreeClearance();
+    this.dock.setUndoAvailable(this.simulation.undoHistory.canUndo);
+    this.refreshHud();
+    this.lastAutosave = Math.min(this.lastAutosave, performance.now() - AUTOSAVE_INTERVAL_MS + 3000);
+  }
+
+  private undo(): void {
+    this.deselectTools();
     const result = this.simulation.undo();
     if (!result) {
       this.toaster.show("Nothing to undo.");
@@ -482,6 +582,8 @@ export class Game {
     }
     this.handleRoadsChanged(result.changedKeys);
     this.roadTools.refreshAfterExternalChange();
+    if (result.buildingsChanged) this.handleBuildingsChanged();
+    this.buildingTools.refreshInspector();
     this.toaster.show(`Undone: ${result.label}.`);
   }
 
