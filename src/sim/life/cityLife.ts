@@ -1,4 +1,4 @@
-import { buildingCentre, definitionOf, frontTiles, isComplete, lotRectangle, specOf, type Building } from "../buildings/buildingTypes";
+import { buildingCentre, definitionOf, isComplete, lotRectangle, specOf, type Building } from "../buildings/buildingTypes";
 import { staffedShare } from "../buildings/serviceCoverage";
 import { EAST, NORTH, SOUTH, WEST } from "../roads/roadTypes";
 import type { ServiceCoverage, ServiceKind } from "../worldState";
@@ -14,7 +14,7 @@ export interface BayPosition {
 export interface LifeInputs {
   buildings: Building[];
   elapsedMinutes: number;
-  hasRoadAt(x: number, z: number): boolean;
+  reachesRoad(building: Building): boolean;
   bays: BayPosition[];
   services: Record<ServiceKind, ServiceCoverage>;
 }
@@ -157,7 +157,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
       capacity,
       occupants: Math.min(building.occupants ?? 0, capacity),
       target: 0,
-      roadAccess: frontTiles(building).some((tile) => inputs.hasRoadAt(tile.x, tile.z)),
+      roadAccess: inputs.reachesRoad(building),
       entranceX: entrance.x,
       entranceZ: entrance.z,
       nearbyBayIds: nearbyBays(entrance, inputs.bays),

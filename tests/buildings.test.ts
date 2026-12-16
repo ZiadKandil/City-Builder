@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { proposeBuilding, type BuildingProposal } from "../src/sim/buildings/buildingPlacement";
-import { constructionMinutes, footprintTiles, rotateClockwise, type Building } from "../src/sim/buildings/buildingTypes";
+import { proposeBuilding, reachesRoad, type BuildingProposal } from "../src/sim/buildings/buildingPlacement";
+import { constructionMinutes, defaultSolidRectangle, footprintTiles, rotateClockwise, solidRectangle, type Building } from "../src/sim/buildings/buildingTypes";
 import { capacitySummary, MINIMUM_STAFFED_SHARE } from "../src/sim/buildings/serviceCoverage";
 import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade } from "../src/sim/roads/roadEditing";
+import { rectanglesOverlap, roadFootprint } from "../src/sim/roads/roadFootprint";
 import { NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { Simulation } from "../src/sim/simulation";
 import { createNewWorld } from "../src/sim/worldState";
 import { migrateSave } from "../src/save/migrations";
 import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
-import { AVENUE, STREET } from "./support/testCity";
+import { AVENUE, STREET, STREET_PARKING } from "./support/testCity";
 
-function newSimulation(): Simulation {
+function newSimulation(spec = STREET): Simulation {
   const world = createNewWorld(5, "Testville", "test", "2027-01-01T00:00:00.000Z");
   world.roads = [];
   const simulation = new Simulation(world);
-  buildRoad(simulation, [-6, 0], [8, 0]);
+  buildRoad(simulation, [-6, 0], [8, 0], spec);
   return simulation;
 }
 
@@ -85,12 +86,52 @@ describe("placing buildings", () => {
   it("keeps a front yard clear of a wide avenue", () => {
     const simulation = newSimulation();
     buildRoad(simulation, [-6, 10], [8, 10], AVENUE);
-    expect(propose(simulation, "apartment-building", [0, 11]).valid).toBe(true);
-    expect(propose(simulation, "apartment-building", [0, 11], { facing: WEST }).valid).toBe(false);
+    const facingAvenue = propose(simulation, "apartment-building", [0, 11]);
+    expect(facingAvenue.valid).toBe(true);
+    expect(facingAvenue.building.fit).toBeUndefined();
+    const sideOn = propose(simulation, "apartment-building", [0, 11], { facing: WEST });
+    expect(sideOn.valid).toBe(true);
+    expect(sideOn.building.fit).toBeDefined();
+    expect(sideOn.building.fit!.minZ).toBeGreaterThan(defaultSolidRectangle(sideOn.building).minZ);
   });
 });
 
 describe("roads next to buildings", () => {
+  it("squeezes a building beside a widened street instead of refusing it", () => {
+    for (const spec of [STREET, STREET_PARKING, AVENUE]) {
+      const simulation = newSimulation(spec);
+      for (let widening = 0; widening < 2; widening++) {
+        const widen = proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, simulation.roads.get(0, 0)!), "widen");
+        expect(widen.valid).toBe(true);
+        simulation.applyRoadChanges(widen.changes, "widen");
+      }
+      for (const typeId of ["apartment-building", "villa", "school"]) {
+        for (const anchor of [[1, 2], [1, -2]] as Array<[number, number]>) {
+          const proposal = propose(simulation, typeId, anchor);
+          expect(proposal.valid, `${spec.kind} ${typeId} ${anchor}`).toBe(true);
+          const fit = solidRectangle(proposal.building);
+          const original = defaultSolidRectangle(proposal.building);
+          expect(fit.maxX - fit.minX).toBeGreaterThan((original.maxX - original.minX) * 0.5);
+          expect(fit.maxZ - fit.minZ).toBeGreaterThan((original.maxZ - original.minZ) * 0.5);
+          const footprints = [...simulation.roads.all()].flatMap((road) => roadFootprint(simulation.roads, road));
+          expect(footprints.some((rectangle) => rectanglesOverlap(rectangle, fit))).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("lets a building one row back use a road widened up to its front", () => {
+    const simulation = newSimulation(STREET_PARKING);
+    for (let widening = 0; widening < 4; widening++) {
+      const widen = proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, simulation.roads.get(0, 0)!), "widen");
+      simulation.applyRoadChanges(widen.changes, "widen");
+    }
+    const proposal = propose(simulation, "apartment-building", [1, 2], { facing: NORTH });
+    expect(proposal.valid).toBe(true);
+    expect(proposal.warning).toBeNull();
+    expect(reachesRoad(simulation.roads, proposal.building)).toBe(true);
+  });
+
   it("refuses roads through buildings and widening into them", () => {
     const simulation = newSimulation();
     const home = place(simulation, "apartment-building", [0, 1]);

@@ -248,8 +248,8 @@ const BEND_STANDING_CLEARANCE_METRES = 2;
 const PEDESTRIAN_PREDICTION_SECONDS = 2.5;
 const ASSERTIVE_AFTER_WAITING_SECONDS = 20;
 const ASSERTIVE_IGNORES_SLOWER_THAN = 3.5;
-const COURTESY_AFTER_WAITING_SECONDS = 30;
-const COURTESY_WAIT_MARGIN_SECONDS = 5;
+const COURTESY_AFTER_WAITING_SECONDS = 10;
+const COURTESY_WAIT_MARGIN_SECONDS = 3;
 const MAXIMUM_MANOEUVRE_YAW = 0.3;
 const DRIVING_METRES_PER_VEHICLE = 110;
 const FREE_FLOWING_EXIT_SPEED = 5;
@@ -951,28 +951,45 @@ export class VehicleSystem {
   private handleJunction(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, offset: number, environment: TrafficEnvironment, profile: Profile, stopAt: (distance: number) => void): void {
     const movement = link.junction!;
     const centreToStop = offset + movement.stopDistance - vehicle.length / 2;
-    const secondsToStop = centreToStop / Math.max(vehicle.speed, 0.5);
+    const waitingSpot = vehicle.committedLinkId === link.id ? null : this.crossingTooCloseToStopLine(vehicle, link, environment.graph);
+    const beforeWaitingSpot = waitingSpot !== null && centreToStop > waitingSpot.centreToStopAtEntry - 0.5;
+    const centreToWaitingSpot = beforeWaitingSpot ? centreToStop - Math.max(0, waitingSpot.centreToStopAtEntry) : centreToStop;
+    const secondsToStop = centreToWaitingSpot / Math.max(vehicle.speed, 0.5);
     const records = this.nextApproaches.get(link.id);
-    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop, distanceToStop: centreToStop, speed: vehicle.speed, ready: true, waitedSeconds: vehicle.stoppedSeconds, heldOnlyByJunction: false };
+    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop, distanceToStop: centreToWaitingSpot, speed: vehicle.speed, ready: true, waitedSeconds: vehicle.stoppedSeconds, heldOnlyByJunction: false };
     if (records) records.push(record);
     else this.nextApproaches.set(link.id, [record]);
     if (centreToStop > 60) return;
     const junctionClear = this.conflictingOccupantsCleared(vehicle, link, environment.graph);
     const roomToEnter = junctionClear && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
     const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
-    const courteous = vehicle.committedLinkId !== link.id && centreToStop > brakingDistance + 1 && this.someoneWaitedTooLong(vehicle, link);
+    const courteous = vehicle.committedLinkId !== link.id && centreToWaitingSpot > brakingDistance + 1 && this.someoneWaitedTooLong(vehicle, link);
     record.ready = roomToEnter && !courteous;
     record.heldOnlyByJunction = !junctionClear && !courteous && vehicle.stoppedSeconds > COURTESY_AFTER_WAITING_SECONDS && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
     const permitted = record.ready && this.noPriorityTraffic(vehicle, link, environment);
     if (permitted) {
-      if (centreToStop <= Math.max(2.5, brakingDistance + 3)) this.commit(vehicle, link);
+      if (centreToWaitingSpot <= Math.max(2.5, brakingDistance + 3)) this.commit(vehicle, link);
       return;
     }
     if (centreToStop < -1.5) {
       this.commit(vehicle, link);
       return;
     }
-    stopAt(centreToStop + vehicle.length / 2);
+    const canWaitBeforeCrossing = waitingSpot !== null && centreToStop - waitingSpot.centreToStopAtEntry > brakingDistance + 0.3;
+    stopAt((canWaitBeforeCrossing ? centreToStop - waitingSpot.centreToStopAtEntry : centreToStop) + vehicle.length / 2);
+  }
+
+  private crossingTooCloseToStopLine(vehicle: Vehicle, junctionLink: LaneLink, graph: LaneGraph): { centreToStopAtEntry: number } | null {
+    const approach = graph.links[vehicle.linkId];
+    if (!approach || approach.junction || !approach.next.includes(junctionLink.id) || !junctionLink.junction) return null;
+    const stopBeyondLinkEnd = Math.min(0, junctionLink.junction.stopDistance);
+    for (const crossingOnLink of approach.crossings) {
+      if (graph.crossings[crossingOnLink.crossingId]?.kind !== "zebra") continue;
+      const roomAfterCrossing = approach.path.length - crossingOnLink.exit + stopBeyondLinkEnd;
+      if (roomAfterCrossing >= vehicle.length + KEEP_CLEAR_MARGIN_METRES) continue;
+      return { centreToStopAtEntry: approach.path.length - crossingOnLink.enter + junctionLink.junction.stopDistance };
+    }
+    return null;
   }
 
   private hasRoomToEnter(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, centreToStop: number, environment: TrafficEnvironment): boolean {

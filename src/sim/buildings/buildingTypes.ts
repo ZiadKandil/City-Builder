@@ -13,6 +13,7 @@ export interface Building {
   constructionStartMinutes: number;
   variant: number;
   occupants?: number;
+  fit?: Rectangle;
 }
 
 export type BuildingChanges = Map<number, Building | null>;
@@ -134,7 +135,11 @@ export function lotRectangle(building: Pick<Building, "typeId" | "facing" | "x" 
   return { minX: building.x * METRES_PER_TILE, maxX: (building.x + tilesX) * METRES_PER_TILE, minZ: building.z * METRES_PER_TILE, maxZ: (building.z + tilesZ) * METRES_PER_TILE };
 }
 
-export function solidRectangle(building: Pick<Building, "typeId" | "facing" | "x" | "z">): Rectangle {
+export function solidRectangle(building: Pick<Building, "typeId" | "facing" | "x" | "z" | "fit">): Rectangle {
+  return building.fit ?? defaultSolidRectangle(building);
+}
+
+export function defaultSolidRectangle(building: Pick<Building, "typeId" | "facing" | "x" | "z">): Rectangle {
   const lot = lotRectangle(building);
   const inset = (direction: Direction) => (building.facing === direction ? FRONT_SETBACK_METRES : SIDE_SETBACK_METRES);
   return { minX: lot.minX + inset(WEST), maxX: lot.maxX - inset(EAST), minZ: lot.minZ + inset(NORTH), maxZ: lot.maxZ - inset(SOUTH) };
@@ -143,6 +148,27 @@ export function solidRectangle(building: Pick<Building, "typeId" | "facing" | "x
 export function buildingCentre(building: Pick<Building, "typeId" | "facing" | "x" | "z">): { x: number; z: number } {
   const lot = lotRectangle(building);
   return { x: (lot.minX + lot.maxX) / 2, z: (lot.minZ + lot.maxZ) / 2 };
+}
+
+export interface ModelPlacement {
+  x: number;
+  z: number;
+  scale: number;
+}
+
+export function modelPlacement(building: Pick<Building, "typeId" | "facing" | "x" | "z" | "fit">): ModelPlacement {
+  const centre = buildingCentre(building);
+  if (!building.fit) return { x: centre.x, z: centre.z, scale: 1 };
+  const original = defaultSolidRectangle(building);
+  const fit = building.fit;
+  const scale = Math.min(1, (fit.maxX - fit.minX) / (original.maxX - original.minX), (fit.maxZ - fit.minZ) / (original.maxZ - original.minZ));
+  const originalCentreX = (original.minX + original.maxX) / 2;
+  const originalCentreZ = (original.minZ + original.maxZ) / 2;
+  return {
+    x: (fit.minX + fit.maxX) / 2 + scale * (centre.x - originalCentreX),
+    z: (fit.minZ + fit.maxZ) / 2 + scale * (centre.z - originalCentreZ),
+    scale,
+  };
 }
 
 export function frontTiles(building: Pick<Building, "typeId" | "facing" | "x" | "z">): Array<{ x: number; z: number }> {

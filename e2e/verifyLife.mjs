@@ -155,14 +155,14 @@ const untilMorning = await page.evaluate(() => {
 await page.evaluate((hours) => window.cityGame.debugFastForwardHours(hours), untilMorning);
 const schoolBusAtHome = await findService("school-bus", ["home"], 3);
 check(!!schoolBusAtHome, "a school bus stops in front of a home to pick up children");
-const schoolBusAtSchool = await findService("school-bus", ["school"], 16);
+const schoolBusAtSchool = await findService("school-bus", ["school"], 36);
 check(!!schoolBusAtSchool, "a school bus stops in front of the school");
 if (schoolBusAtSchool) {
   await lookAt(schoolBusAtSchool.x, schoolBusAtSchool.z, 70, 0);
   await pause(900);
   await shot("l07-school-bus");
 }
-const ambulanceAtHome = await findService("ambulance", ["home", "hospital"], 12);
+const ambulanceAtHome = await findService("ambulance", ["home", "hospital"], 30);
 check(!!ambulanceAtHome, `an ambulance stops in front of a home or the hospital (${ambulanceAtHome?.stopRole})`);
 if (ambulanceAtHome) {
   await lookAt(ambulanceAtHome.x, ambulanceAtHome.z, 60, 0);

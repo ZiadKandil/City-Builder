@@ -208,7 +208,7 @@ export class PedestrianSystem {
       return pedestrianWalkAllowed(crossing.armDirection as Direction, environment.time, environment.signalOffsetFor(crossing.junctionKey ?? ""));
     }
     if (crossing.kind === "zebra") return state.longestVehicleWaitSeconds < ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS;
-    if (state.longestVehicleWaitSeconds > JUNCTION_COURTESY_AFTER_VEHICLE_WAIT_SECONDS && pedestrian.waitingSeconds < 40) return false;
+    if (state.longestVehicleWaitSeconds > JUNCTION_COURTESY_AFTER_VEHICLE_WAIT_SECONDS && (pedestrian.waitingSeconds < 40 || pedestrian.waitingSeconds < state.longestVehicleWaitSeconds)) return false;
     const crossingSeconds = edge.length / pedestrian.speed;
     return state.soonestVehicleSeconds > crossingSeconds + UNMARKED_SAFETY_SECONDS || pedestrian.waitingSeconds > 40 && state.soonestVehicleSeconds > 2.5;
   }

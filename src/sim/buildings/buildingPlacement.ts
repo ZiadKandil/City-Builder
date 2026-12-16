@@ -2,10 +2,10 @@ import { isHighwayRow } from "../highway/highwayLayout";
 import { cityGatePillarRectangles } from "../roads/cityGateLayout";
 import { rectanglesOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
 import type { RoadView } from "../roads/roadLayout";
-import { DIRECTIONS, reachInTiles, ROAD_KIND_RANK, SOUTH, tileKey, type Direction, type RoadTile } from "../roads/roadTypes";
+import { DIRECTIONS, EAST, NORTH, reachInTiles, ROAD_KIND_RANK, SOUTH, tileKey, type Direction, type RoadTile } from "../roads/roadTypes";
 import { METRES_PER_TILE } from "../units";
 import type { BuildingView } from "./buildingSet";
-import { definitionOf, footprintTiles, frontTiles, lotRectangle, originForAnchor, solidRectangle, type Building } from "./buildingTypes";
+import { defaultSolidRectangle, definitionOf, footprintTiles, frontTiles, lotRectangle, originForAnchor, solidRectangle, type Building } from "./buildingTypes";
 
 export interface PlacementWorld {
   roads: RoadView;
@@ -30,17 +30,38 @@ interface PlacementProblem {
   blockingRoads: RoadTile[];
 }
 
+const FRONT_REACH_METRES = 2;
+
+function frontStrip(building: Pick<Building, "typeId" | "facing" | "x" | "z">): Rectangle {
+  const lot = lotRectangle(building);
+  if (building.facing === NORTH) return { ...lot, minZ: lot.minZ - FRONT_REACH_METRES, maxZ: lot.minZ };
+  if (building.facing === SOUTH) return { ...lot, minZ: lot.maxZ, maxZ: lot.maxZ + FRONT_REACH_METRES };
+  if (building.facing === EAST) return { ...lot, minX: lot.maxX, maxX: lot.maxX + FRONT_REACH_METRES };
+  return { ...lot, minX: lot.minX - FRONT_REACH_METRES, maxX: lot.minX };
+}
+
+function widenedRoadAtFront(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): RoadTile | null {
+  const strip = frontStrip(building);
+  return roadTilesNear(roads, strip).find((road) => roadFootprint(roads, road).some((rectangle) => rectanglesOverlap(rectangle, strip))) ?? null;
+}
+
+export function reachesRoad(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): boolean {
+  return frontTiles(building).some((tile) => !!roads.get(tile.x, tile.z)) || widenedRoadAtFront(roads, building) !== null;
+}
+
 export function roadAccessScore(world: PlacementWorld, candidate: Building): number {
   let score = 0;
   for (const tile of frontTiles(candidate)) {
     const road = world.roads.get(tile.x, tile.z);
     if (road) score += 1 + ROAD_KIND_RANK[road.kind];
   }
-  return score;
+  if (score > 0) return score;
+  const reached = widenedRoadAtFront(world.roads, candidate);
+  return reached ? 1 + ROAD_KIND_RANK[reached.kind] : 0;
 }
 
-function roadTilesNear(world: PlacementWorld, lot: Rectangle): RoadTile[] {
-  const reach = reachInTiles(world.roads.widestCorridorHalf?.() ?? METRES_PER_TILE);
+function roadTilesNear(roads: RoadView, lot: Rectangle): RoadTile[] {
+  const reach = reachInTiles(roads.widestCorridorHalf?.() ?? METRES_PER_TILE);
   const minX = Math.floor(lot.minX / METRES_PER_TILE) - reach;
   const maxX = Math.ceil(lot.maxX / METRES_PER_TILE) + reach;
   const minZ = Math.floor(lot.minZ / METRES_PER_TILE) - reach;
@@ -48,34 +69,85 @@ function roadTilesNear(world: PlacementWorld, lot: Rectangle): RoadTile[] {
   const tiles: RoadTile[] = [];
   for (let z = minZ; z <= maxZ; z++) {
     for (let x = minX; x <= maxX; x++) {
-      const tile = world.roads.get(x, z);
+      const tile = roads.get(x, z);
       if (tile) tiles.push(tile);
     }
   }
   return tiles;
 }
 
+const FIT_CLEARANCE_METRES = 0.3;
+const SMALLEST_FITTED_SHARE = 0.55;
+const MOST_FITTING_STEPS = 16;
+
+interface FitResult {
+  fit: Rectangle | undefined;
+  tooClose: RoadTile[];
+}
+
+function trimAwayFrom(solid: Rectangle, obstacle: Rectangle): Rectangle {
+  const options: Rectangle[] = [
+    { ...solid, minX: obstacle.maxX + FIT_CLEARANCE_METRES },
+    { ...solid, maxX: obstacle.minX - FIT_CLEARANCE_METRES },
+    { ...solid, minZ: obstacle.maxZ + FIT_CLEARANCE_METRES },
+    { ...solid, maxZ: obstacle.minZ - FIT_CLEARANCE_METRES },
+  ];
+  const area = (rectangle: Rectangle) => Math.max(0, rectangle.maxX - rectangle.minX) * Math.max(0, rectangle.maxZ - rectangle.minZ);
+  return options.reduce((best, option) => (area(option) > area(best) ? option : best));
+}
+
+function fitBesideRoads(world: PlacementWorld, candidate: Building, nearbyRoads: RoadTile[]): FitResult {
+  const original = defaultSolidRectangle(candidate);
+  const obstacles = nearbyRoads.flatMap((road) => roadFootprint(world.roads, road).map((rectangle) => ({ road, rectangle })));
+  const touching = obstacles.filter((obstacle) => rectanglesOverlap(obstacle.rectangle, original));
+  if (touching.length === 0) return { fit: undefined, tooClose: [] };
+  let solid = original;
+  for (let step = 0; step < MOST_FITTING_STEPS; step++) {
+    const obstacle = obstacles.find((entry) => rectanglesOverlap(entry.rectangle, solid));
+    if (!obstacle) break;
+    solid = trimAwayFrom(solid, obstacle.rectangle);
+  }
+  const width = solid.maxX - solid.minX;
+  const depth = solid.maxZ - solid.minZ;
+  const stillTouching = obstacles.some((entry) => rectanglesOverlap(entry.rectangle, solid));
+  const tooSmall = width < (original.maxX - original.minX) * SMALLEST_FITTED_SHARE || depth < (original.maxZ - original.minZ) * SMALLEST_FITTED_SHARE;
+  if (stillTouching || tooSmall) return { fit: undefined, tooClose: [...new Set(touching.map((entry) => entry.road))] };
+  return { fit: solid, tooClose: [] };
+}
+
 export const NO_ROAD_WARNING = "No road at the entrance yet. Nobody can use it until a road reaches its front.";
 
 export function placementProblem(world: PlacementWorld, candidate: Building, ignoreId: number | null): PlacementProblem | null {
+  return assessPlacement(world, candidate, ignoreId).problem;
+}
+
+interface PlacementAssessment {
+  problem: PlacementProblem | null;
+  fit: Rectangle | undefined;
+}
+
+function refused(problem: PlacementProblem): PlacementAssessment {
+  return { problem, fit: undefined };
+}
+
+function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: number | null): PlacementAssessment {
   const tiles = footprintTiles(candidate);
-  if (tiles.some((tile) => isHighwayRow(tile.z))) return { reason: "The highway runs here. Build beside a city road.", blockingBuildings: [], blockingRoads: [] };
+  if (tiles.some((tile) => isHighwayRow(tile.z))) return refused({ reason: "The highway runs here. Build beside a city road.", blockingBuildings: [], blockingRoads: [] });
   const roadsOnLot = tiles.map((tile) => world.roads.get(tile.x, tile.z)).filter((tile): tile is RoadTile => !!tile);
-  if (roadsOnLot.length > 0) return { reason: "A road is in the way. Move it next to the road instead.", blockingBuildings: [], blockingRoads: roadsOnLot };
+  if (roadsOnLot.length > 0) return refused({ reason: "A road is in the way. Move it next to the road instead.", blockingBuildings: [], blockingRoads: roadsOnLot });
   const overlapping = new Map<number, Building>();
   for (const tile of tiles) {
     const other = world.buildings.atTile(tile.x, tile.z);
     if (other && other.id !== ignoreId) overlapping.set(other.id, other);
   }
-  if (overlapping.size > 0) return { reason: "Another building is in the way.", blockingBuildings: [...overlapping.values()], blockingRoads: [] };
-  const solid = solidRectangle(candidate);
+  if (overlapping.size > 0) return refused({ reason: "Another building is in the way.", blockingBuildings: [...overlapping.values()], blockingRoads: [] });
   const lot = lotRectangle(candidate);
-  const nearbyRoads = roadTilesNear(world, lot);
-  const tooClose = nearbyRoads.filter((road) => roadFootprint(world.roads, road).some((rectangle) => rectanglesOverlap(rectangle, solid)));
-  if (tooClose.length > 0) return { reason: "Too close to the road. Turn it or leave more space.", blockingBuildings: [], blockingRoads: tooClose };
+  const nearbyRoads = roadTilesNear(world.roads, lot);
+  const fitted = fitBesideRoads(world, candidate, nearbyRoads);
+  if (fitted.tooClose.length > 0) return refused({ reason: "Too close to the road. Turn it or leave more space.", blockingBuildings: [], blockingRoads: fitted.tooClose });
   const gateBlockers = nearbyRoads.filter((road) => road.cityGate && cityGatePillarRectangles(road).some((pillar) => rectanglesOverlap(pillar, lot)));
-  if (gateBlockers.length > 0) return { reason: "The City Gate stands here.", blockingBuildings: [], blockingRoads: gateBlockers };
-  return null;
+  if (gateBlockers.length > 0) return refused({ reason: "The City Gate stands here.", blockingBuildings: [], blockingRoads: gateBlockers });
+  return { problem: null, fit: fitted.fit };
 }
 
 function candidateFor(typeId: string, anchor: { x: number; z: number }, facing: Direction, template: Omit<Building, "x" | "z" | "facing">): Building {
@@ -112,7 +184,9 @@ export function proposeBuilding(world: PlacementWorld, request: ProposalRequest)
   const ignoreId = existing?.id ?? null;
   const facing = request.facing ?? bestFacing(world, request.typeId, request.anchor, template, ignoreId);
   const building = candidateFor(request.typeId, request.anchor, facing, template);
-  const problem = placementProblem(world, building, ignoreId);
+  const assessment = assessPlacement(world, building, ignoreId);
+  const problem = assessment.problem;
+  if (assessment.fit) building.fit = assessment.fit;
   const definition = definitionOf(request.typeId);
   return {
     building,

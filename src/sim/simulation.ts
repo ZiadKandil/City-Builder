@@ -8,7 +8,7 @@ import { UndoHistory } from "./undoHistory";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
 import { constructionMinutes, definitionOf, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
-import { buildingsOverlappingRectangles } from "./buildings/buildingPlacement";
+import { buildingsOverlappingRectangles, reachesRoad } from "./buildings/buildingPlacement";
 import { computeBuildingTotals, serviceCapacities } from "./buildings/serviceCoverage";
 import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, type CityLifeAssessment } from "./life/cityLife";
 import type { ServicePlace, TripPlace, TripPlan } from "./traffic/vehicles";
@@ -145,7 +145,7 @@ export class Simulation {
       buildings,
       services,
       elapsedMinutes: this.world.elapsedGameMinutes,
-      hasRoadAt: (x: number, z: number) => !!this.roads.get(x, z),
+      reachesRoad: (building: Building) => reachesRoad(this.roads, building),
       bays: this.traffic.graph.bays,
     };
     let life = assessCityLife(inputs);

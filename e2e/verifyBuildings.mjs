@@ -200,6 +200,30 @@ await tap("dock-undo");
 await pause(300);
 check((await buildings()).length === before, "Undo brings the removed building back");
 
+await closeCards();
+const wideStreet = await page.evaluate(() => window.cityGame.debugBuildRoad("street-parking", [30, 24], [46, 24]));
+check(wideStreet.valid, `a street with parking is built (${wideStreet.reason})`);
+for (let widening = 0; widening < 2; widening++) {
+  const widened = await page.evaluate(() => window.cityGame.debugWidenConnectedRoad(38, 24));
+  check(widened.valid, `the parking street widens (${widened.reason})`);
+}
+await lookAt(38 * 16, 24 * 16, 300, 2);
+await pause(400);
+await tap("dock-homes");
+await pause(200);
+await tap("tool-apartment-building");
+await pause(200);
+await tapTile(37, 25);
+cardText = await textOf("placement-card");
+check((await confirmEnabled()) && !cardText.includes("No road"), `a building fits on the square right beside the widened street (${cardText})`);
+await tap("placement-confirm");
+await pause(300);
+const besideWide = await page.evaluate(() => window.cityGame.debugPlaceBuilding("villa", [41, 22], null, true));
+check(besideWide.valid, `a villa fits on the other side of the widened street (${besideWide.reason})`);
+await lookAt(38 * 16, 24 * 16, 220, 2);
+await pause(400);
+await shot("b11-beside-widened-street");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors.slice(0, 3))}`);
 await browser.close();
 server.stop();

@@ -1,5 +1,5 @@
 import { BoxGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, type Scene } from "three";
-import { buildingCentre, constructionProgress, footprintSize, lotRectangle, solidRectangle, specOf, type Building, type InfluenceKind } from "../../sim/buildings/buildingTypes";
+import { constructionProgress, footprintSize, lotRectangle, modelPlacement, solidRectangle, specOf, type Building, type InfluenceKind } from "../../sim/buildings/buildingTypes";
 import { EAST, NORTH, WEST, type Direction } from "../../sim/roads/roadTypes";
 import { buildingModel, hasModel, modelKey } from "./buildingModels";
 import { ConstructionSite } from "./constructionSite";
@@ -29,11 +29,16 @@ export function facingRotation(facing: Direction): number {
   return 0;
 }
 
-function placementMatrix(building: Building, target: Matrix4): Matrix4 {
-  const centre = buildingCentre(building);
-  const holder = new Object3D();
-  holder.position.set(centre.x, 0, centre.z);
+function placeModel(holder: Object3D, building: Building, height = 0): void {
+  const placement = modelPlacement(building);
+  holder.position.set(placement.x, height, placement.z);
   holder.rotation.y = facingRotation(building.facing);
+  holder.scale.set(placement.scale, 1, placement.scale);
+}
+
+function placementMatrix(building: Building, target: Matrix4): Matrix4 {
+  const holder = new Object3D();
+  placeModel(holder, building);
   holder.updateMatrix();
   return target.copy(holder.matrix);
 }
@@ -82,7 +87,7 @@ export class BuildingRenderer {
       if (constructionProgress(entry, elapsedMinutes) >= 1) complete.push(entry);
       else building.push(entry);
     }
-    const signature = complete.map((entry) => `${entry.id}:${entry.typeId}:${entry.x}:${entry.z}:${entry.facing}:${entry.variant}`).join("|");
+    const signature = complete.map((entry) => `${entry.id}:${entry.typeId}:${entry.x}:${entry.z}:${entry.facing}:${entry.variant}:${entry.fit ? entry.fit.minX + "," + entry.fit.maxX + "," + entry.fit.minZ + "," + entry.fit.maxZ : ""}`).join("|");
     if (signature !== this.completedSignature) {
       this.completedSignature = signature;
       this.rebuildInstances(complete);
@@ -144,7 +149,7 @@ export class BuildingRenderer {
     const active = new Set<number>();
     for (const entry of underConstruction) {
       active.add(entry.id);
-      const signature = `${entry.typeId}:${entry.x}:${entry.z}:${entry.facing}:${entry.variant}`;
+      const signature = `${entry.typeId}:${entry.x}:${entry.z}:${entry.facing}:${entry.variant}:${JSON.stringify(entry.fit ?? null)}`;
       let record = this.sites.get(entry.id);
       if (record && record.signature !== signature) {
         this.removeSite(entry.id);
@@ -155,9 +160,7 @@ export class BuildingRenderer {
         const size = footprintSize(entry.typeId, entry.facing);
         const turned = entry.facing === EAST || entry.facing === WEST;
         const site = new ConstructionSite(model, { lotWidth: (turned ? size.tilesZ : size.tilesX) * 16, lotDepth: (turned ? size.tilesX : size.tilesZ) * 16, usesCrane: specOf(entry.typeId).usesCrane, seed: (entry.id * 1.618) % 6.28 }, this.material);
-        const centre = buildingCentre(entry);
-        site.group.position.set(centre.x, 0, centre.z);
-        site.group.rotation.y = facingRotation(entry.facing);
+        placeModel(site.group, entry);
         this.root.add(site.group);
         record = { site, signature };
         this.sites.set(entry.id, record);
@@ -227,9 +230,7 @@ export class BuildingRenderer {
     this.ghostMaterial.color.copy(valid ? GHOST_VALID : GHOST_INVALID);
     const group = this.outline(building, valid ? 0x3fbf6a : 0xe8473a, 0.16);
     const mesh = new Mesh(model.geometry, this.ghostMaterial);
-    const centre = buildingCentre(building);
-    mesh.position.set(centre.x, 0.05, centre.z);
-    mesh.rotation.y = facingRotation(building.facing);
+    placeModel(mesh, building, 0.05);
     group.add(mesh);
     this.ghost = group;
     this.overlayRoot.add(group);

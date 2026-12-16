@@ -67,6 +67,18 @@ export interface LaneLink {
   highway: HighwayLinkInfo | null;
 }
 
+const THROUGH_ROAD_PRIORITY_BONUS = 0.5;
+
+function giveThroughRoadPriority(arms: Map<Direction, { rank: number }>): void {
+  if (arms.size !== 3) return;
+  const stem = [...arms.keys()].find((direction) => !arms.has(oppositeDirection(direction)));
+  if (stem === undefined) return;
+  const stemRank = arms.get(stem)!.rank;
+  for (const [direction, arm] of arms) {
+    if (direction !== stem && arm.rank >= stemRank) arm.rank += THROUGH_ROAD_PRIORITY_BONUS;
+  }
+}
+
 export interface JunctionInfo {
   key: string;
   x: number;
@@ -415,6 +427,7 @@ class LaneGraphBuilder {
         rank: junction.signalised ? 0 : geometry.rank,
       });
     }
+    if (!junction.signalised) giveThroughRoadPriority(armInfo);
     const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
     for (const arm of layout.arms) {
       const approach = arm.direction;
