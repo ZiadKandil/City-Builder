@@ -1,6 +1,6 @@
 import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_LANE_WIDTH_METRES, PAVEMENT_WIDTH_METRES } from "../units";
 
-export type RoadKind = "small-street" | "street" | "avenue";
+export type RoadKind = "footpath" | "small-street" | "street" | "avenue";
 
 export interface RoadTile {
   x: number;
@@ -59,15 +59,21 @@ export const DIRECTION_STEP: Record<Direction, { dx: number; dz: number }> = {
 };
 
 export const ROAD_KIND_LABELS: Record<RoadKind, string> = {
+  footpath: "Footpath",
   "small-street": "Small Street",
   street: "Street",
   avenue: "Avenue",
 };
 
-export const ROAD_KIND_RANK: Record<RoadKind, number> = { "small-street": 0, street: 1, avenue: 2 };
-export const SPEED_LIMIT_METRES_PER_SECOND: Record<RoadKind, number> = { "small-street": 30 / 3.6, street: 40 / 3.6, avenue: 60 / 3.6 };
-export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 1, street: 1, avenue: 2 };
+export const ROAD_KIND_RANK: Record<RoadKind, number> = { footpath: -1, "small-street": 0, street: 1, avenue: 2 };
+export const SPEED_LIMIT_METRES_PER_SECOND: Record<RoadKind, number> = { footpath: 5 / 3.6, "small-street": 30 / 3.6, street: 40 / 3.6, avenue: 60 / 3.6 };
+export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { footpath: 0, "small-street": 1, street: 1, avenue: 2 };
 export const MEDIAN_WIDTH_METRES = 2;
+export const FOOTPATH_HALF_WIDTH_METRES = 2;
+
+export function isFootpath(tile: Pick<RoadTile, "kind">): boolean {
+  return tile.kind === "footpath";
+}
 export const KERB_RETURN_RADIUS_METRES = 3;
 export const ROUNDABOUT_RING_RADIUS_METRES = 4.5;
 export const ROUNDABOUT_ISLAND_RADIUS_METRES = 2.5;
@@ -126,6 +132,7 @@ export interface CrossSection {
 }
 
 export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections" | "oneWayFrom" | "busBay">): CrossSection {
+  if (tile.kind === "footpath") return { medianHalf: 0, lanesPerDirection: 0, parkingWidth: 0, pavementWidth: FOOTPATH_HALF_WIDTH_METRES, carriagewayHalf: 0, corridorHalf: FOOTPATH_HALF_WIDTH_METRES, oneWay: false };
   const medianHalf = tile.kind === "avenue" ? MEDIAN_WIDTH_METRES / 2 : 0;
   const parkingAllowedHere = (tile.parking || !!tile.busBay) && isStraight(tile.connections);
   const parkingWidth = parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;

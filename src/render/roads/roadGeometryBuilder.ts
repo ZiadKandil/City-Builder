@@ -3,6 +3,9 @@ import {
   DIRECTION_STEP,
   DIRECTIONS,
   HALF_TILE,
+  crossSectionOf,
+  FOOTPATH_HALF_WIDTH_METRES,
+  isFootpath,
   isStraight,
   KERB_RETURN_RADIUS_METRES,
   oppositeDirection,
@@ -38,6 +41,8 @@ export const ROAD_HEIGHTS = {
 };
 
 const MARKING_WIDTH = 0.13;
+const FOOTPATH_SURFACE_HEIGHT = 0.12;
+const FOOTPATH_COLOUR = 0xc9b99a;
 const DASH_PERIOD = 6;
 const DASH_LENGTH = 3;
 const ARC_SEGMENTS = 14;
@@ -131,6 +136,10 @@ class RoadSurfaceWriter {
 
   writeTile(tile: RoadTile): void {
     if (isUnderground(tile)) return;
+    if (isFootpath(tile)) {
+      this.writeFootpath(tile);
+      return;
+    }
     if (tile.level || tile.ramp) {
       this.writeStructureTile(tile);
       return;
@@ -140,6 +149,23 @@ class RoadSurfaceWriter {
     this.surface.lift = null;
     if (tile.underpass === "bridge") this.writeBridgeStructure(tile);
     if (tile.underpass === "tunnel") this.writeTunnelPortal(tile);
+  }
+
+  private writeFootpath(tile: RoadTile): void {
+    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    const half = FOOTPATH_HALF_WIDTH_METRES;
+    this.surface.slab([{ x: centre.x - half, z: centre.z - half }, { x: centre.x + half, z: centre.z - half }, { x: centre.x + half, z: centre.z + half }, { x: centre.x - half, z: centre.z + half }], 0, FOOTPATH_SURFACE_HEIGHT, FOOTPATH_COLOUR, ROAD_COLOURS.kerb);
+    for (const direction of DIRECTIONS) {
+      const frame = frameFor(centre, direction);
+      let reach = 0;
+      if (tile.connections & direction) reach = HALF_TILE;
+      else {
+        const step = DIRECTION_STEP[direction];
+        const neighbour = this.view.get(tile.x + step.dx, tile.z + step.dz);
+        if (neighbour && !isFootpath(neighbour) && !neighbour.ramp) reach = HALF_TILE + Math.max(0, HALF_TILE - crossSectionOf(neighbour).corridorHalf);
+      }
+      if (reach > half) this.surface.slab(frameRect(frame, half, reach, -half, half), 0, FOOTPATH_SURFACE_HEIGHT, FOOTPATH_COLOUR, ROAD_COLOURS.kerb);
+    }
   }
 
   private writeStructureTile(tile: RoadTile): void {

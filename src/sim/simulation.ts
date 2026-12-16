@@ -20,9 +20,12 @@ const TRAFFIC_STATISTICS_INTERVAL_SECONDS = 1;
 const MAXIMUM_CATCH_UP_HOURS = 24;
 const BACKGROUND_METRES_PER_VISITOR_CAR = 450;
 const MAXIMUM_BACKGROUND_CARS = 30;
-const JOBS_PER_ERRAND_VEHICLE = 90;
+const JOBS_PER_ERRAND_VEHICLE = 40;
+const WORKERS_PER_STAFF_CAR = 25;
+const STAFF_SHARE_OF_NEARBY_BAYS = 0.6;
+const MAXIMUM_STAFF_CARS = 200;
 const DAILY_VISITORS_PER_ERRAND_VEHICLE = 700;
-const MAXIMUM_ERRAND_VEHICLES = 22;
+const MAXIMUM_ERRAND_VEHICLES = 48;
 const VISITOR_WEIGHT_FOR_ERRANDS = 0.15;
 const VISITOR_CAR_SHARE_ON_STREETS = 0.5;
 const PEOPLE_PER_BUS = 900;
@@ -140,6 +143,7 @@ export class Simulation {
     const statistics = this.world.statistics;
     this.traffic.setParkingSites(this.parkingSites());
     statistics.parkingTotal = totals.parkingBays + this.traffic.parkingLotStallCount;
+    statistics.parkingStreetBays = totals.parkingBays;
     statistics.housingCapacity = buildingTotals.housingCapacity;
     statistics.jobsTotal = buildingTotals.jobsTotal;
     statistics.entertainmentVarietyCount = buildingTotals.entertainmentVarietyCount;
@@ -223,6 +227,7 @@ export class Simulation {
     const visitorShare = Math.min(1, life.population / 400);
     let visitorCars = 0;
     let jobsFilled = 0;
+    let staffCars = 0;
     let dailyVisitors = 0;
     for (const building of this.buildings.all()) {
       const entry = life.byBuilding.get(building.id);
@@ -242,10 +247,14 @@ export class Simulation {
         jobsFilled += workers;
         dailyVisitors += entry.visitorsPerDay;
       }
-      if (entry.nearbyBayIds.length === 0) continue;
-      const base = { buildingId: building.id, bayIds: entry.nearbyBayIds, entranceX: entry.entranceX, entranceZ: entry.entranceZ, eveningVenue: specOf(building.typeId).entertainmentVenue };
+      const bayIds = entry.nearbyBayIds.length > 0 ? entry.nearbyBayIds : entry.commuterBayIds;
+      if (bayIds.length === 0) continue;
+      const base = { buildingId: building.id, bayIds, entranceX: entry.entranceX, entranceZ: entry.entranceZ, eveningVenue: specOf(building.typeId).entertainmentVenue };
       if (entry.role === "home" && entry.occupants > 0) places.push({ ...base, role: "home", weight: entry.occupants });
-      if (entry.role === "work" && entry.occupants > 0) places.push({ ...base, role: "work", weight: entry.occupants });
+      if (entry.role === "work" && entry.occupants > 0) {
+        places.push({ ...base, role: "work", weight: entry.occupants });
+        staffCars += Math.min(Math.ceil(entry.occupants / WORKERS_PER_STAFF_CAR), Math.floor(bayIds.length * STAFF_SHARE_OF_NEARBY_BAYS));
+      }
       if (entry.visitorsPerDay > 0 && visitorShare > 0) {
         places.push({ ...base, role: "visit", weight: entry.visitorsPerDay });
         visitorCars += Math.min(entry.parkingSupply, entry.visitorsPerDay * CARS_PER_DAILY_VISITOR) * visitorShare;
@@ -258,7 +267,7 @@ export class Simulation {
     const schoolBusCount = homesServed && hasRole("school") ? Math.min(MAXIMUM_SCHOOL_BUSES, Math.ceil(Math.min(pupils, life.population) * SCHOOL_AGE_SHARE / CHILDREN_PER_SCHOOL_BUS)) : 0;
     const ambulanceCount = homesServed && hasRole("hospital") ? Math.min(MAXIMUM_AMBULANCES, Math.ceil(life.population / RESIDENTS_PER_AMBULANCE)) : 0;
     const errandCount = life.population > 0 ? Math.min(MAXIMUM_ERRAND_VEHICLES, Math.round(jobsFilled / JOBS_PER_ERRAND_VEHICLE + (dailyVisitors * visitorShare) / DAILY_VISITORS_PER_ERRAND_VEHICLE)) : 0;
-    return { places, fleetTarget: Math.round(life.residentCarsWithParking + visitorCars * VISITOR_CAR_SHARE_ON_STREETS + background), busCount, servicePlaces, schoolBusCount, ambulanceCount, errandCount };
+    return { places, fleetTarget: Math.round(life.residentCarsWithParking + visitorCars * VISITOR_CAR_SHARE_ON_STREETS + background), busCount, servicePlaces, schoolBusCount, ambulanceCount, errandCount, staffCars: Math.min(MAXIMUM_STAFF_CARS, staffCars) };
   }
 
   private pedestrianTarget(life: CityLifeAssessment): number {

@@ -60,6 +60,11 @@ export class GameView {
     this.cameraRig.setViewport(width, height);
   }
 
+  setTimeOfDay(minuteOfDay: number): void {
+    this.lighting.setTimeOfDay(minuteOfDay);
+    this.roads.setNightAmount(this.lighting.nightAmount);
+  }
+
   render(deltaSeconds: number, frameGapMs: number): void {
     this.quality.recordFrame(frameGapMs);
     const rig = this.cameraRig;

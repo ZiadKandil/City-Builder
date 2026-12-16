@@ -1,6 +1,8 @@
 import { bridgeElevationAt } from "../../sim/roads/underpass";
 import {
+  AdditiveBlending,
   Color,
+  DoubleSide,
   DynamicDrawUsage,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -20,7 +22,8 @@ import type { TrafficSystem } from "../../sim/traffic/trafficSystem";
 import type { Vehicle, VehicleKind } from "../../sim/traffic/vehicles";
 import type { Pedestrian } from "../../sim/traffic/pedestrians";
 import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
-import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry, FIXED_LIVERY_KINDS } from "./trafficModels";
+import { nightGlow } from "../dayCycle";
+import { buildHeadlightBeamGeometry, buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry, FIXED_LIVERY_KINDS } from "./trafficModels";
 
 const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus", "school-bus", "ambulance"];
 const FIXED_LIVERY_COLOUR = new Color(0xffffff);
@@ -28,6 +31,9 @@ const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;
 const INDICATOR_BLINKS_PER_SECOND = 1.5;
+const HEADLIGHTS_ON_AT_NIGHT_AMOUNT = 0.35;
+const HEADLIGHT_BEAM_STRENGTH = 0.32;
+const TAIL_LIGHT_SHARE = 0.5;
 const TELEPORT_DISTANCE_METRES = 25;
 const CULLING_MARGIN_METRES = 12;
 const ASPHALT_SURFACE_HEIGHT = ROAD_HEIGHTS.asphalt;
@@ -140,6 +146,8 @@ type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "brak
 export class TrafficRenderer {
   private readonly bodies = new Map<VehicleKind, InstancedLayer>();
   private readonly lamps = new Map<VehicleKind, InstancedLayer>();
+  private readonly beams = new Map<VehicleKind, InstancedMesh>();
+  private readonly beamMaterial = new MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
   private readonly pedestrians: InstancedLayer;
   private readonly signalPoles: InstancedLayer;
   private readonly signalLamps: InstancedLayer;
@@ -158,6 +166,13 @@ export class TrafficRenderer {
     for (const kind of VEHICLE_KINDS) {
       this.bodies.set(kind, createLayer(scene, buildVehicleBodyGeometry(kind), bodyMaterial, VEHICLE_CAPACITY_PER_KIND, false, true));
       this.lamps.set(kind, createLayer(scene, buildVehicleLampGeometry(kind), vehicleLampMaterial, VEHICLE_CAPACITY_PER_KIND, true, false));
+      const beam = new InstancedMesh(buildHeadlightBeamGeometry(kind), this.beamMaterial, VEHICLE_CAPACITY_PER_KIND);
+      beam.instanceMatrix.setUsage(DynamicDrawUsage);
+      beam.count = 0;
+      beam.frustumCulled = false;
+      beam.renderOrder = 3;
+      scene.add(beam);
+      this.beams.set(kind, beam);
     }
     const pedestrianMaterial = withInstanceOpacity(new MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }));
     this.pedestrians = createLayer(scene, buildPedestrianGeometry(), pedestrianMaterial, PEDESTRIAN_CAPACITY, false, true);
@@ -189,6 +204,9 @@ export class TrafficRenderer {
   private updateVehicles(groups: ReadonlyArray<readonly RenderableVehicle[]>, lifts: ReadonlyArray<((x: number, z: number) => number) | null>, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
     const counts = new Map<VehicleKind, number>(VEHICLE_KINDS.map((kind) => [kind, 0]));
     const blinkOn = (realTimeSeconds * INDICATOR_BLINKS_PER_SECOND) % 1 < 0.5 ? 1 : 0;
+    const lightsOn = nightGlow.value > HEADLIGHTS_ON_AT_NIGHT_AMOUNT;
+    this.beamMaterial.opacity = nightGlow.value * HEADLIGHT_BEAM_STRENGTH;
+    const beamCounts = new Map<VehicleKind, number>(VEHICLE_KINDS.map((kind) => [kind, 0]));
     for (const [groupIndex, vehicles] of groups.entries()) for (const vehicle of vehicles) {
       const lift = lifts[groupIndex];
       if (vehicle.x < visible.minX - CULLING_MARGIN_METRES || vehicle.x > visible.maxX + CULLING_MARGIN_METRES || vehicle.z < visible.minZ - CULLING_MARGIN_METRES || vehicle.z > visible.maxZ + CULLING_MARGIN_METRES) continue;
@@ -207,10 +225,21 @@ export class TrafficRenderer {
       body.mesh.setColorAt(index, FIXED_LIVERY_KINDS.includes(vehicle.kind) ? FIXED_LIVERY_COLOUR : paletteColour(PAINT_COLOURS, vehicle.colourSeed, this.colour));
       body.opacity.setX(index, vehicle.opacity);
       lamp.opacity.setX(index, vehicle.opacity);
-      const braking = vehicle.braking && vehicle.state !== "parked" ? 1 : 0;
-      lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 || vehicle.indicator === 2 ? blinkOn : 0, vehicle.indicator === 1 || vehicle.indicator === 2 ? blinkOn : 0, 0);
+      const running = vehicle.state !== "parked" && vehicle.opacity > 0.5;
+      const headlights = lightsOn && running ? 1 : 0;
+      const braking = vehicle.braking && vehicle.state !== "parked" ? 1 : headlights * TAIL_LIGHT_SHARE;
+      lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 || vehicle.indicator === 2 ? blinkOn : 0, vehicle.indicator === 1 || vehicle.indicator === 2 ? blinkOn : 0, headlights);
+      if (headlights && elevation > -0.5) {
+        const beamIndex = beamCounts.get(vehicle.kind)!;
+        beamCounts.set(vehicle.kind, beamIndex + 1);
+        this.beams.get(vehicle.kind)!.setMatrixAt(beamIndex, this.matrix);
+      }
     }
     for (const kind of VEHICLE_KINDS) {
+      const beam = this.beams.get(kind)!;
+      beam.count = beamCounts.get(kind)!;
+      beam.visible = beam.count > 0;
+      beam.instanceMatrix.needsUpdate = true;
       const count = counts.get(kind)!;
       for (const layer of [this.bodies.get(kind)!, this.lamps.get(kind)!]) this.commit(layer, count);
     }

@@ -6,7 +6,7 @@ import { METRES_PER_TILE } from "../sim/units";
 import type { Direction } from "../sim/roads/roadTypes";
 import type { TileCoordinate } from "../sim/roads/roadEditing";
 import type { Simulation } from "../sim/simulation";
-import { localLivingFactor, WALK_TO_PARKING_METRES, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
+import { localLivingFactor, parkingReachOf, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
 import { isParkingBuilding, stallCount } from "../sim/buildings/parkingStalls";
 import type { CameraRig } from "../render/cameraRig";
 import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
@@ -21,7 +21,7 @@ function parkingLine(simulation: Simulation, building: Building, progress: numbe
   if (progress < 1) return `${total} parking spaces when finished`;
   const use = simulation.traffic.parkingLotUse(building.id);
   if (use.stalls === 0) return "Cars cannot get in: put the entrance beside a road";
-  return `${use.used} of ${use.stalls} spaces in use · serves buildings within ${WALK_TO_PARKING_METRES} m`;
+  return `${use.used} of ${use.stalls} spaces in use · serves buildings within ${parkingReachOf(building.typeId)} m (${parkingReachOf(building.typeId) / 16} tiles)`;
 }
 
 function surroundingsLine(life: BuildingLife, typeId: string): string | null {
@@ -37,8 +37,9 @@ const BLOCKER_WARNINGS: Record<LifeBlocker, string | null> = {
   construction: null,
   "no-road": "No road at the front door. Build a road along its front.",
   "no-jobs": "Waiting for jobs: nobody moves in until there are shops, offices or factories.",
+  "jobs-full": "Full for now: the city already has a worker for every job it can fill. Build more workplaces, or parking beside existing ones so they can hire their whole staff.",
   "no-workers": "Short of workers: build more homes nearby.",
-  "no-parking": "No parking nearby: people can't drive here. Add parking lanes within 6 tiles.",
+  "no-parking": "No parking nearby: people can't drive here. Add Street + Parking within 6 tiles, or a parking lot (12 tiles) or garage (18 tiles).",
   "no-homes": "No workers yet: nobody lives in the city.",
   "no-water": "No water: build a water tower, pumping station or treatment plant.",
   "no-power": "No power: build wind turbines, a solar farm or a gas power plant.",

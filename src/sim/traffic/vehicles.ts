@@ -45,6 +45,7 @@ export interface TripPlan {
   schoolBusCount: number;
   ambulanceCount: number;
   errandCount: number;
+  staffCars: number;
 }
 
 export interface ServiceStop {
@@ -114,6 +115,7 @@ export interface Vehicle {
   trip: Trip | null;
   parkedFor: TripPlace | null;
   previousRole: TripRole | null;
+  commuter: boolean;
   busStopIndex: number;
   serviceStops: ServiceStop[];
   serviceStopIndex: number;
@@ -308,6 +310,19 @@ const BUS_DWELL_SECONDS = 12;
 const BUS_BAY_REJOIN_CLEARANCE_METRES = 24;
 const BUS_BAY_OUT_OF_LANE_TOLERANCE_METRES = 0.4;
 const BAYS_CONSIDERED_PER_PLACE = 40;
+const RESIDENT_FLEET_CAP = 320;
+const STAFF_ARRIVAL_START_HOUR = 6.5;
+const STAFF_ALL_ARRIVED_HOUR = 9;
+const STAFF_LEAVING_START_HOUR = 16.5;
+const STAFF_ALL_LEFT_HOUR = 19;
+
+export function staffPresenceShare(minuteOfDay: number): number {
+  const hour = minuteOfDay / 60;
+  if (hour < STAFF_ARRIVAL_START_HOUR || hour >= STAFF_ALL_LEFT_HOUR) return 0;
+  if (hour < STAFF_ALL_ARRIVED_HOUR) return (hour - STAFF_ARRIVAL_START_HOUR) / (STAFF_ALL_ARRIVED_HOUR - STAFF_ARRIVAL_START_HOUR);
+  if (hour < STAFF_LEAVING_START_HOUR) return 1;
+  return 1 - (hour - STAFF_LEAVING_START_HOUR) / (STAFF_ALL_LEFT_HOUR - STAFF_LEAVING_START_HOUR);
+}
 const ROLE_WEIGHTS_BY_PERIOD: Record<"night" | "morning" | "day" | "evening", Record<TripRole, number>> = {
   night: { home: 0.85, work: 0.05, visit: 0.1 },
   morning: { home: 0.2, work: 0.65, visit: 0.15 },
@@ -433,12 +448,27 @@ export class VehicleSystem {
 
   setFleetTarget(graph: LaneGraph): void {
     if (this.tripPlan) {
-      this.fleetTarget = Math.min(320, this.tripPlan.fleetTarget);
+      this.refreshPlannedFleetTarget();
       return;
     }
     const driving = Math.round(graph.totalLaneLength / DRIVING_METRES_PER_VEHICLE);
     const parked = Math.round(graph.bays.length * 0.55);
     this.fleetTarget = Math.min(320, driving + parked);
+  }
+
+  private refreshPlannedFleetTarget(): void {
+    if (!this.tripPlan) return;
+    this.fleetTarget = Math.min(RESIDENT_FLEET_CAP, this.tripPlan.fleetTarget) + Math.round(this.tripPlan.staffCars * staffPresenceShare(this.minuteOfDay));
+  }
+
+  private staffWanted(): number {
+    return Math.round((this.tripPlan?.staffCars ?? 0) * staffPresenceShare(this.minuteOfDay));
+  }
+
+  private commuterCount(): number {
+    let count = 0;
+    for (const vehicle of this.vehicles) if (vehicle.commuter) count++;
+    return count;
   }
 
   finishAppearing(): void {
@@ -1483,6 +1513,7 @@ export class VehicleSystem {
       const destination = this.tripDestination(vehicle, graph);
       if (destination) return destination;
     }
+    vehicle.trip = null;
     const highwayExits = links.filter((link) => link.highway?.role === "merge");
     if (highwayExits.length > 0 && (excess || this.random() < HIGHWAY_LEAVING_SHARE)) {
       const exit = highwayExits[Math.floor(this.random() * highwayExits.length)];
@@ -1532,6 +1563,15 @@ export class VehicleSystem {
     return places[places.length - 1];
   }
 
+  private onShift(): boolean {
+    return staffPresenceShare(this.minuteOfDay) > 0 && this.minuteOfDay / 60 < STAFF_LEAVING_START_HOUR;
+  }
+
+  private commuterRole(vehicle: Vehicle): TripRole {
+    if (this.onShift() && vehicle.previousRole !== "work") return "work";
+    return vehicle.previousRole === "work" ? "home" : this.chooseTripRole(vehicle.previousRole);
+  }
+
   private chooseTripRole(previousRole: TripRole | null): TripRole {
     const weights = { ...ROLE_WEIGHTS_BY_PERIOD[periodOfDay(this.minuteOfDay)] };
     if (previousRole === "home") weights.home = 0;
@@ -1561,7 +1601,9 @@ export class VehicleSystem {
       vehicle.trip = null;
       return this.leaveTheCity(graph);
     }
-    const place = circling?.place ?? this.pickPlace(this.chooseTripRole(vehicle.previousRole)) ?? this.pickPlace(null);
+    if (!vehicle.commuter && !circling && vehicle.previousRole !== "work" && this.onShift() && this.commuterCount() < this.staffWanted()) vehicle.commuter = true;
+    const role = vehicle.commuter ? this.commuterRole(vehicle) : this.chooseTripRole(vehicle.previousRole);
+    const place = circling?.place ?? this.pickPlace(role) ?? this.pickPlace(null);
     if (!place || place.bayIds.length === 0) return null;
     const bayId = this.freeBayNear(place, vehicle, graph);
     if (bayId !== null) {
@@ -1648,6 +1690,11 @@ export class VehicleSystem {
   }
 
   private spawnForPlan(graph: LaneGraph, time: number, budget: number): void {
+    this.refreshPlannedFleetTarget();
+    const staffWanted = this.staffWanted();
+    while (this.carCount() < this.fleetTarget && this.commuterCount() < staffWanted && budget-- > 0) {
+      if (!this.spawnCommuter(graph, time)) break;
+    }
     while (this.carCount() < this.fleetTarget && budget-- > 0) {
       const home = this.pickPlace("home");
       const bayId = home ? home.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id])) : undefined;
@@ -1680,6 +1727,43 @@ export class VehicleSystem {
     this.spawnBuses(graph);
     this.spawnServiceVehicles(graph);
     this.spawnErrands(graph);
+  }
+
+  private spawnCommuter(graph: LaneGraph, time: number): boolean {
+    const workplace = this.pickPlace("work");
+    if (!workplace) return false;
+    if (this.warmingUp) {
+      const bayId = workplace.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id]));
+      if (bayId === undefined) return false;
+      const bay = graph.bays[bayId];
+      const vehicle = this.createVehicle(bay.linkId, bay.alongLink, PARKABLE_KINDS);
+      vehicle.commuter = true;
+      vehicle.state = "parked";
+      vehicle.bayId = bay.id;
+      vehicle.lateral = bay.sideOffset;
+      vehicle.opacity = bay.hiddenInside ? 0 : 1;
+      vehicle.parkedFor = workplace;
+      vehicle.previousRole = "work";
+      vehicle.parkedUntil = time + 2 + this.random() * this.stayingSeconds(workplace);
+      this.bayOccupant.set(bay.id, vehicle.id);
+      this.place(vehicle, graph);
+      this.settlePrevious(vehicle);
+      this.vehicles.push(vehicle);
+      return true;
+    }
+    if (this.arrivalsByHighway) return false;
+    const spot = this.findFreeSpot(graph);
+    if (!spot) return false;
+    const vehicle = this.createVehicle(spot.linkId, spot.along, PARKABLE_KINDS);
+    vehicle.commuter = true;
+    vehicle.previousRole = "home";
+    vehicle.state = "appearing";
+    vehicle.opacity = 0;
+    this.place(vehicle, graph);
+    this.settlePrevious(vehicle);
+    this.vehicles.push(vehicle);
+    this.chooseDestination(vehicle, graph);
+    return true;
   }
 
   serviceVehicles(kind: ServiceVehicleKind): Vehicle[] {
@@ -1932,6 +2016,7 @@ export class VehicleSystem {
       trip: null,
       parkedFor: null,
       previousRole: null,
+      commuter: false,
       busStopIndex: 0,
       serviceStops: [],
       serviceStopIndex: 0,
@@ -2039,6 +2124,10 @@ export class VehicleSystem {
       bucket.push({ vehicle, distance });
       bucket.sort((first, second) => first.distance - second.distance);
     } else this.occupancy.set(linkId, [{ vehicle, distance }]);
+    if (vehicle.length <= PARKING_BAY_LENGTH_METRES - 1 && this.commuterCount() < this.staffWanted()) {
+      vehicle.commuter = true;
+      vehicle.previousRole = "home";
+    }
     this.chooseDestination(vehicle, graph, false);
   }
 

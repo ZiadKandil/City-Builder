@@ -163,7 +163,7 @@ await tap("dock-roads");
 await page.waitForTimeout(200);
 await tap("tool-bridge");
 await page.waitForTimeout(200);
-await dragTiles([5, 0], [11, 0]);
+await dragTiles([6, 0], [10, 0]);
 await page.waitForTimeout(300);
 const bridgeCard = await page.locator('[data-testid="placement-card"]').textContent();
 const bridgeAllowed = await page.locator('[data-testid="placement-confirm"]').isEnabled();

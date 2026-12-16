@@ -21,6 +21,7 @@ import {
   type CrossSection,
   type Direction,
   type RoadTile,
+  isFootpath,
 } from "../roads/roadTypes";
 import { tileElevationAt } from "../roads/structures";
 import { PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
@@ -810,5 +811,5 @@ class LaneGraphBuilder {
 }
 
 export function buildLaneGraph(view: RoadView, tiles: Iterable<RoadTile>): LaneGraph {
-  return new LaneGraphBuilder(view, [...tiles]).build();
+  return new LaneGraphBuilder(view, [...tiles].filter((tile) => !isFootpath(tile))).build();
 }

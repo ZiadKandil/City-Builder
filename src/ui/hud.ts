@@ -79,7 +79,7 @@ export class Hud {
     this.snapshot = snapshot;
     const statistics = snapshot.statistics;
     setTextIfChanged(this.values.get("city")!, snapshot.cityName);
-    setTextIfChanged(this.values.get("date")!, snapshot.dateLabel);
+    setTextIfChanged(this.values.get("date")!, `${snapshot.clockLabel} · ${snapshot.dateLabel.replace(/ \d{4}$/, "")}`);
     setTextIfChanged(this.values.get("rank")!, `#${snapshot.overallRank}`);
     setTextIfChanged(this.values.get("money")!, formatSignedUsd(statistics.monthlyBalanceUsd));
     setTextIfChanged(this.values.get("population")!, `${formatCount(statistics.population)}/${formatCount(statistics.housingCapacity)}`);
@@ -207,7 +207,8 @@ export class Hud {
           lines:
             statistics.parkingTotal > 0
               ? [
-                  `People need about ${statistics.parkingDemand.toLocaleString("en-US")} bays at busy times.`,
+                  `Street parking ${(statistics.parkingStreetBays ?? 0).toLocaleString("en-US")} bays · lots and garages ${Math.max(0, statistics.parkingTotal - (statistics.parkingStreetBays ?? 0)).toLocaleString("en-US")} spaces.`,
+                  `People need about ${statistics.parkingDemand.toLocaleString("en-US")} spaces at busy times.`,
                   statistics.circlingDrivers > 0 ? `${statistics.circlingDrivers} drivers are circling, looking for a space.` : "Drivers park in bays near where they are going.",
                   ...(statistics.homesWithoutParking > 0 ? [`${statistics.homesWithoutParking} home${statistics.homesWithoutParking === 1 ? " has" : "s have"} no parking nearby.`] : []),
                 ]

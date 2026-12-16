@@ -38,6 +38,7 @@ function tool(definition: Omit<ToolDefinition, "unlocked"> & { unlocked?: boolea
 }
 
 export const TOOL_CATALOG: ToolDefinition[] = [
+  tool({ id: "footpath", category: "roads", unlocked: true, name: "Footpath", costUsd: 250, costUnit: "tile", upkeepMonthlyUsd: 1 }),
   tool({ id: "small-street", category: "roads", unlocked: true, name: "Small Street", costUsd: 600, costUnit: "tile", upkeepMonthlyUsd: 4 }),
   tool({ id: "street", category: "roads", unlocked: true, name: "Street", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 6 }),
   tool({ id: "street-parking", category: "roads", unlocked: true, name: "Street + Parking", costUsd: 1400, costUnit: "tile", upkeepMonthlyUsd: 9, parkingBays: 4 }),
@@ -57,8 +58,8 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "u-turn", category: "traffic", unlocked: true, name: "U-Turn", costUsd: 2500, costUnit: "each", upkeepMonthlyUsd: 8 }),
   tool({ id: "one-way", category: "traffic", unlocked: true, name: "One-Way", costUsd: 150, costUnit: "each", upkeepMonthlyUsd: 1 }),
   tool({ id: "bus-bay", category: "traffic", unlocked: true, name: "Bus Bay", costUsd: 2200, costUnit: "each", upkeepMonthlyUsd: 6 }),
-  tool({ id: "parking-lot", category: "traffic", unlocked: true, name: "Parking Lot", costUsd: 60000, costUnit: "each", upkeepMonthlyUsd: 400, parkingBays: 48, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 6 }),
-  tool({ id: "parking-garage", category: "traffic", unlocked: true, name: "Parking Garage", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 3800, parkingBays: 220, footprintTiles: { width: 2, depth: 3 }, influenceRadiusTiles: 6 }),
+  tool({ id: "parking-lot", category: "traffic", unlocked: true, name: "Parking Lot", costUsd: 60000, costUnit: "each", upkeepMonthlyUsd: 400, parkingBays: 48, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 12 }),
+  tool({ id: "parking-garage", category: "traffic", unlocked: true, name: "Parking Garage", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 3800, parkingBays: 220, footprintTiles: { width: 2, depth: 3 }, influenceRadiusTiles: 18 }),
 
   tool({ id: "apartment-building", category: "homes", unlocked: true, name: "Apartment Building", costUsd: 85000, costUnit: "each", upkeepMonthlyUsd: 400, residents: 120, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "apartment-tower", category: "homes", unlocked: true, name: "Apartment Tower", costUsd: 240000, costUnit: "each", upkeepMonthlyUsd: 1100, residents: 320, footprintTiles: { width: 2, depth: 2 } }),

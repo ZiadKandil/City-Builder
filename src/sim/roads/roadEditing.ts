@@ -28,6 +28,7 @@ import {
   type RoadKind,
   type RoadTile,
   sameProfile,
+  isFootpath,
 } from "./roadTypes";
 
 export interface TileCoordinate {
@@ -60,7 +61,7 @@ export interface RoadBuildSpec {
   underpassCostPerTileUsd?: number;
 }
 
-const ROAD_TOOL_FOR_PROFILE: Record<RoadKind, string> = { "small-street": "small-street", street: "street", avenue: "avenue" };
+const ROAD_TOOL_FOR_PROFILE: Record<RoadKind, string> = { footpath: "footpath", "small-street": "small-street", street: "street", avenue: "avenue" };
 
 export function extensionSpec(tile: RoadTile): RoadBuildSpec {
   const baseToolId = tile.kind === "street" && tile.parking ? "street-parking" : ROAD_TOOL_FOR_PROFILE[tile.kind];
@@ -87,7 +88,7 @@ export function continuesStraightFrom(view: RoadView, path: TileCoordinate[]): R
 
 export const UPGRADE_COST_PER_TILE_USD: Record<RoadUpgrade, number> = { pavement: 300, parking: 650, widen: 1000 };
 
-const BASE_UPKEEP_USD: Record<RoadKind, number> = { "small-street": 4, street: 6, avenue: 14 };
+const BASE_UPKEEP_USD: Record<RoadKind, number> = { footpath: 1, "small-street": 4, street: 6, avenue: 14 };
 
 export function defaultPavementFor(kind: RoadKind): boolean {
   return kind !== "small-street";
@@ -195,6 +196,7 @@ function busBayProblem(tile: RoadTile | undefined): string | null {
 
 export function trafficControlProblem(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): string | null {
   const tile = view.get(coordinate.x, coordinate.z);
+  if (tile && isFootpath(tile)) return "Not on a footpath. Choose a road.";
   if (tile?.ramp) return `Not on the ramp of a ${STRUCTURE_NAMES[kindOfLevel(tile.ramp.level)].toLowerCase()}.`;
   if (control === "traffic-light") {
     if (!tile || armDirections(tile.connections).length < 3) return "Traffic lights go on a junction. Tap where three or four roads meet.";
@@ -497,6 +499,79 @@ function rampProblem(existing: RoadTile | undefined, view: RoadView, coordinate:
   return null;
 }
 
+export function pathFollowsRoad(view: RoadView, path: TileCoordinate[]): boolean {
+  return path.length > 1 && path.every((coordinate) => {
+    const tile = view.get(coordinate.x, coordinate.z);
+    return !!tile && tile.structureId === undefined && !tile.ramp && !isFootpath(tile);
+  });
+}
+
+export function proposeStructureOverRoad(view: RoadView, path: TileCoordinate[], kind: StructureKind, costPerSpanTileUsd: number): RoadProposal {
+  const level = levelOfKind(kind);
+  const label = STRUCTURE_NAMES[kind];
+  const first = view.get(path[0].x, path[0].z)!;
+  const title = `${ROAD_KIND_LABELS[first.kind]} ${label}`;
+  const shortest = STRUCTURE_RAMP_TILES * 2 + 1;
+  if (path.some((coordinate) => isHighwayRow(coordinate.z))) return refusedProposal(title, path.length, `To cross the highway, drag the ${label.toLowerCase()} straight across it, north to south.`);
+  if (path.length < shortest) return refusedProposal(title, path.length, `Select at least ${shortest} road tiles: ${STRUCTURE_RAMP_TILES} for each ramp and 1 to cross.`);
+  const along = directionBetween(path[0], path[1]);
+  const straight = path.slice(1).every((coordinate, index) => directionBetween(path[index], coordinate) === along);
+  if (!straight) return refusedProposal(title, path.length, `Select a straight run of road. A ${label.toLowerCase()} cannot turn.`);
+  const axisMask = along | oppositeDirection(along);
+  const tiles = path.map((coordinate) => view.get(coordinate.x, coordinate.z)!);
+  const offAxis = tiles.find((tile, index) => {
+    const needed = (index > 0 ? oppositeDirection(along) : 0) | (index < path.length - 1 ? along : 0);
+    return (tile.connections & needed) !== needed;
+  });
+  if (offAxis) return refusedProposal(title, path.length, "Select tiles along one road, following its direction.", [offAxis]);
+  const plainTiles = tiles.filter((tile) => tile.connections === axisMask || (tile.connections & ~axisMask) === 0);
+  const profileTiles = plainTiles.length > 0 ? plainTiles : tiles;
+  const widest = profileTiles.reduce((best, tile) => (ROAD_KIND_RANK[tile.kind] > ROAD_KIND_RANK[best.kind] || (tile.kind === best.kind && tile.lanesPerDirection > best.lanesPerDirection) ? tile : best), profileTiles[0]);
+  const spanStart = STRUCTURE_RAMP_TILES;
+  const spanEnd = path.length - 1 - STRUCTURE_RAMP_TILES;
+  const structureId = structureIdFor(path[spanStart].x, path[spanStart].z, level);
+  const pavement = kind === "bridge" ? profileTiles.some((tile) => tile.pavement) : false;
+  const profile = { kind: widest.kind, lanesPerDirection: widest.lanesPerDirection, pavement, parking: false, structureId, oneWayFrom: first.oneWayFrom };
+  const changes: RoadChanges = new Map();
+  const blockers: RoadTile[] = [];
+  let problem: string | null = null;
+  path.forEach((coordinate, index) => {
+    const existing = tiles[index];
+    const ends = (index === 0 ? existing.connections & oppositeDirection(along) : oppositeDirection(along)) | (index === path.length - 1 ? existing.connections & along : along);
+    if (index >= spanStart && index <= spanEnd) {
+      const occupied = view.getAt?.(coordinate.x, coordinate.z, level);
+      if (occupied) {
+        problem ??= `Another ${label.toLowerCase()} is already here.`;
+        blockers.push(occupied);
+      }
+      changes.set(layerKey(coordinate.x, coordinate.z, level), { x: coordinate.x, z: coordinate.z, level, connections: axisMask, ...profile });
+      const remaining = existing.connections & ~axisMask;
+      if (remaining === 0) {
+        changes.set(tileKey(coordinate.x, coordinate.z), null);
+        return;
+      }
+      const crossNeighbour = armDirections(remaining).map((direction) => view.get(coordinate.x + DIRECTION_STEP[direction].dx, coordinate.z + DIRECTION_STEP[direction].dz)).find((neighbour) => !!neighbour);
+      const crossProfile = crossNeighbour ?? existing;
+      changes.set(tileKey(coordinate.x, coordinate.z), { x: coordinate.x, z: coordinate.z, connections: remaining, kind: crossProfile.kind, lanesPerDirection: crossProfile.lanesPerDirection, pavement: crossProfile.pavement, parking: !!crossNeighbour && crossNeighbour.parking });
+      return;
+    }
+    const nearStart = index < spanStart;
+    const step = nearStart ? spanStart - index : index - spanEnd;
+    const towards = nearStart ? along : oppositeDirection(along);
+    const reason = rampProblem(existing, view, coordinate, axisMask);
+    if (reason) {
+      problem ??= reason.replace("Leave two straight tiles at each end.", "Start and end your selection 2 tiles away from junctions.");
+      blockers.push(existing);
+    }
+    changes.set(tileKey(coordinate.x, coordinate.z), { x: coordinate.x, z: coordinate.z, connections: ends, ...profile, ramp: { towards, level, step } });
+  });
+  if (problem) return refusedProposal(title, path.length, problem, blockers);
+  const spanTiles = spanEnd - spanStart + 1;
+  const rampTiles = STRUCTURE_RAMP_TILES * 2;
+  const summary = kind === "bridge" ? `${spanTiles} tile${spanTiles === 1 ? "" : "s"} lifted over the cross streets, same lanes and pavements, ramps of ${STRUCTURE_RAMP_TILES} tiles at each end` : `${spanTiles} tile${spanTiles === 1 ? "" : "s"} sunk below the cross streets, same lanes, ramps of ${STRUCTURE_RAMP_TILES} tiles at each end`;
+  return finishProposal(view, changes, spanTiles * costPerSpanTileUsd + rampTiles * Math.round(costPerSpanTileUsd / 2), path.length, title, summary, "Drag along the road tiles to turn into a bridge.", true);
+}
+
 export function proposeStructure(view: RoadView, requestedPath: TileCoordinate[], spec: RoadBuildSpec, kind: StructureKind, costPerSpanTileUsd: number): RoadProposal {
   const level = levelOfKind(kind);
   const label = STRUCTURE_NAMES[kind];
@@ -660,6 +735,10 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
     path = path.slice(0, bandIndex);
     highwayLink = { coordinate: last, direction };
   }
+  const buildsFootpath = spec.kind === "footpath";
+  if (buildsFootpath && highwayLink) return refusedProposal(title, path.length, "Footpaths cannot join the highway.");
+  const mixedTiles = path.map((coordinate) => view.get(coordinate.x, coordinate.z)).filter((tile): tile is RoadTile => !!tile && isFootpath(tile) !== buildsFootpath);
+  if (mixedTiles.length > 0) return refusedProposal(title, path.length, buildsFootpath ? "Footpaths cannot run over roads. Stop beside the road: walkers step onto its pavement." : "A footpath is in the way. Remove it first or go around it.", mixedTiles);
   path.forEach((coordinate, index) => {
     const previous = path[index - 1];
     const next = path[index + 1];
@@ -717,7 +796,7 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
     const step = DIRECTION_STEP[direction];
     const neighbour = workingTile(view, changes, coordinate.x + step.dx, coordinate.z + step.dz);
     const endTile = changes.get(tileKey(coordinate.x, coordinate.z));
-    if (!neighbour || !endTile || view.get(coordinate.x, coordinate.z)) continue;
+    if (!neighbour || !endTile || view.get(coordinate.x, coordinate.z) || isFootpath(neighbour) !== buildsFootpath) continue;
     endTile.connections |= direction;
     neighbour.connections |= oppositeDirection(direction);
     changes.set(tileKey(neighbour.x, neighbour.z), neighbour);
@@ -760,7 +839,7 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
   let upgradedTiles = 0;
   for (const coordinate of tiles) {
     const existing = workingTile(view, changes, coordinate.x, coordinate.z);
-    if (!existing) continue;
+    if (!existing || isFootpath(existing)) continue;
     if (upgrade === "pavement" && !existing.pavement) {
       existing.pavement = true;
       upgradedTiles++;

@@ -16,6 +16,7 @@ export const ICONS = {
   fast: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12l8-6zM12.5 6v12l8-6z" fill="currentColor"/></svg>',
   fastest: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7v10l6-5zM9 7v10l6-5zM16 7v10l6-5z" fill="currentColor"/></svg>',
   rotate: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.2v4.6h-4.6"/>'),
+  buildingView: svg('<path d="M4.5 20.5v-11l5-3v14M9.5 20.5V4l6 3v13.5M15.5 20.5V11l4 2v7.5" stroke-dasharray="0"/><path d="M3 20.5h18"/>'),
   undo: svg('<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10h10a5 5 0 0 1 0 10H11"/>'),
   close: svg('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'),
   lock: svg('<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>'),

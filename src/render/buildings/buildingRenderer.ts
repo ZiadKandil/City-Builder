@@ -1,10 +1,11 @@
-import { BoxGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, type Scene } from "three";
+import { BoxGeometry, Color, Group, type Material, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, type Scene } from "three";
 import { constructionProgress, footprintSize, lotRectangle, modelPlacement, solidRectangle, specOf, type Building, type InfluenceKind } from "../../sim/buildings/buildingTypes";
 import { EAST, NORTH, WEST, type Direction } from "../../sim/roads/roadTypes";
 import { buildingModel, hasModel, modelKey } from "./buildingModels";
 import { ConstructionSite } from "./constructionSite";
 import { signTexture } from "./signTextures";
-import type { BuildingModel } from "./modelKit";
+import { FACADE_GLAZING_COLOURS, WINDOW_COLOURS, type BuildingModel } from "./modelKit";
+import { addNightGlow } from "../nightGlowMaterial";
 
 export const INFLUENCE_COLOURS: Record<InfluenceKind, number> = {
   police: 0x2f6fd6,
@@ -17,6 +18,18 @@ export const INFLUENCE_COLOURS: Record<InfluenceKind, number> = {
   banking: 0xc9a227,
   transport: 0x3a8fa6,
 };
+
+function litAtNight(material: MeshStandardMaterial): MeshStandardMaterial {
+  addNightGlow(material, { glowingColours: WINDOW_COLOURS, facadeColours: FACADE_GLAZING_COLOURS, facadeLitShare: 0.38, facadeIntensity: 0.75, glowColour: 0xffd391, intensity: 0.95, litShare: 0.5, cellSizeMetres: [2.4, 3.3, 2.4] });
+  return material;
+}
+
+export type BuildingViewMode = "solid" | "see-through" | "low";
+
+export const BUILDING_VIEW_ORDER: BuildingViewMode[] = ["solid", "see-through", "low"];
+
+const SEE_THROUGH_OPACITY = 0.22;
+const LOW_VIEW_HEIGHT_SCALE = 0.08;
 
 const GHOST_VALID = new Color(0xffffff);
 const GHOST_INVALID = new Color(0xff5a4a);
@@ -58,7 +71,7 @@ interface InstancedGroup {
 export class BuildingRenderer {
   private readonly root = new Group();
   private readonly overlayRoot = new Group();
-  private readonly material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
+  private readonly material = litAtNight(new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 }));
   private readonly ghostMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.8, transparent: true, opacity: 0.72, depthWrite: true });
   private readonly signMaterials = new Map<string, MeshStandardMaterial>();
   private readonly instanced = new Map<string, InstancedGroup>();
@@ -77,6 +90,37 @@ export class BuildingRenderer {
     this.overlayRoot.name = "building-overlays";
     scene.add(this.root);
     scene.add(this.overlayRoot);
+  }
+
+  private viewMode: BuildingViewMode = "solid";
+  private readonly solidLooks = new Map<Material, { transparent: boolean; opacity: number; depthWrite: boolean }>();
+
+  setViewMode(mode: BuildingViewMode): void {
+    this.viewMode = mode;
+    this.root.scale.y = mode === "low" ? LOW_VIEW_HEIGHT_SCALE : 1;
+    this.applyViewMode();
+  }
+
+  private applyViewMode(): void {
+    const seeThrough = this.viewMode === "see-through";
+    this.root.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh) return;
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        let solid = this.solidLooks.get(material);
+        if (!solid) {
+          solid = { transparent: material.transparent, opacity: material.opacity, depthWrite: material.depthWrite };
+          this.solidLooks.set(material, solid);
+        }
+        const transparent = seeThrough || solid.transparent;
+        if (material.transparent !== transparent) material.needsUpdate = true;
+        material.transparent = transparent;
+        material.opacity = seeThrough ? solid.opacity * SEE_THROUGH_OPACITY : solid.opacity;
+        material.depthWrite = seeThrough ? false : solid.depthWrite;
+      }
+      if (mesh.userData.solidCastShadow === undefined) mesh.userData.solidCastShadow = mesh.castShadow;
+      mesh.castShadow = !seeThrough && mesh.userData.solidCastShadow === true;
+    });
   }
 
   objectRoot(): Object3D {
@@ -98,6 +142,7 @@ export class BuildingRenderer {
     }
     this.updateSites(building, elapsedMinutes, timeSeconds);
     this.updateForecourts([...complete, ...building]);
+    if (this.viewMode === "see-through") this.applyViewMode();
   }
 
   private updateForecourts(buildings: Building[]): void {

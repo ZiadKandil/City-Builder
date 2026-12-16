@@ -77,6 +77,15 @@ function coverageLine(label: string, service: ServiceCoverage, residents: number
   return `${name} can handle ${service.capacity.toLocaleString("en-US")} of ${residents.toLocaleString("en-US")} residents (${percentText(service.capacityPercent)}).`;
 }
 
+function prosperityAdvice(unemploymentPercent: number, schoolPercent: number, bankingPercent: number): string[] {
+  const steps: string[] = [];
+  if (unemploymentPercent > 5) steps.push(`${percentText(unemploymentPercent)} of workers have no job: build offices, shops or factories (Work tab).`);
+  if (schoolPercent < 100) steps.push(`Schools fit ${percentText(Math.min(100, schoolPercent))} of children: build schools (Services tab).`);
+  if (bankingPercent < 100) steps.push(`Banks serve ${percentText(Math.min(100, bankingPercent))} of residents: build a bank (Work tab).`);
+  if (steps.length === 0) return ["Jobs, schools and banks are all covered. Keep them growing as the city grows."];
+  return ["To raise it:", ...steps];
+}
+
 function metric(id: MetricId, name: string, score: number | null, summary: string, details: string[]): CityMetric {
   const rounded = score === null ? null : Math.round(clampPercent(score));
   return { id, name, score: rounded, grade: gradeFor(rounded), summary, details };
@@ -150,7 +159,7 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
       coverageLine("parks", services.parks, statistics.population),
       `Pollution ${percentText(statistics.pollutionPercent)}.`,
     ]),
-    metric("prosperity", "Prosperity", hasResidents ? prosperityScore : null, hasResidents ? (prosperityScore >= 75 ? "Most households are doing well." : "Many households are struggling.") : noResidents, [`${percentText(statistics.povertyPercent)} of households in poverty.`, coverageLine("banking", services.banking, statistics.population)]),
+    metric("prosperity", "Prosperity", hasResidents ? prosperityScore : null, hasResidents ? (prosperityScore >= 75 ? "Most households are doing well." : "Many households are struggling.") : noResidents, [`${percentText(statistics.povertyPercent)} of households in poverty.`, coverageLine("banking", services.banking, statistics.population), ...prosperityAdvice(unemploymentPercent, services.education.capacityPercent, services.banking.capacityPercent)]),
     metric("community", "Community", hasResidents ? civicScore : null, hasResidents ? serviceSummary(civicScore, "People feel part of the city.", "Civic places are crowded.", "Residents lack civic places.") : noResidents, [coverageLine("city hall and community centres", services.civic, statistics.population)]),
     metric("water", "Water", hasHomes ? waterScore : null, hasHomes ? utilitySummary(waterScore, "water", "a water tower or pumping station") : "No homes yet.", [
       `Supply ${Math.round(statistics.waterSupply).toLocaleString("en-US")} m³/day · use ${Math.round(statistics.waterDemand).toLocaleString("en-US")} m³/day.`,

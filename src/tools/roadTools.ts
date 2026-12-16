@@ -1,10 +1,10 @@
 import { isHighwayRow } from "../sim/highway/highwayLayout";
 import { isStructureTile, kindOfLevel, structureLevelOf, structureMembers, STRUCTURE_NAMES, topmostTileAt } from "../sim/roads/structures";
 import { findTool, formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeStructure, proposeStructureRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
-import { armDirections, describeLanes, ROAD_KIND_LABELS, roadKey, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
+import { armDirections, describeLanes, isFootpath, tileCentre, ROAD_KIND_LABELS, roadKey, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
 import { isHighwayConnection } from "../sim/highway/highwayLayout";
 
@@ -17,6 +17,7 @@ import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
 
 const ROAD_TOOL_SPECS: Record<string, { kind: RoadKind; parking: boolean }> = {
+  footpath: { kind: "footpath", parking: false },
   "small-street": { kind: "small-street", parking: false },
   street: { kind: "street", parking: false },
   "street-parking": { kind: "street", parking: true },
@@ -212,6 +213,7 @@ export class RoadTools {
       const continued = continuesStraightFrom(network, path);
       const base = continued ? extensionSpec(continued) : { ...ROAD_TOOL_SPECS.street, costPerTileUsd: findTool("street")?.costUsd ?? 0 };
       if (path.some((coordinate) => isHighwayRow(coordinate.z))) return proposeRoad(network, path, { ...base, underpass, underpassCostPerTileUsd: tool.costUsd });
+      if (pathFollowsRoad(network, path)) return proposeStructureOverRoad(network, path, underpass, tool.costUsd);
       const startTile = network.get(path[0].x, path[0].z);
       const structureBase = startTile && !isStructureTile(startTile) && !startTile.underpass ? extensionSpec(startTile) : base;
       return proposeStructure(network, path, structureBase, underpass, tool.costUsd);
@@ -373,6 +375,24 @@ export class RoadTools {
     const segment = connectedRoadTiles(roads, tile);
     const segmentTiles = segment.map((coordinate) => roads.get(coordinate.x, coordinate.z)!).filter(Boolean);
     const tileCount = segment.length;
+    if (isFootpath(tile)) {
+      const walkers = this.context.simulation().traffic.pedestrians.pedestrians.filter((walker) => Math.abs(walker.x - tileCentre(tile.x)) < 64 && Math.abs(walker.z - tileCentre(tile.z)) < 64).length;
+      this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
+      this.context.roadCard.show(
+        {
+          title: `Footpath · ${tileCount} tile${tileCount === 1 ? "" : "s"}`,
+          lines: ["For people on foot only. Buildings beside it can open onto it.", "Where it touches a road, walkers step onto that road's pavement.", `${walkers} walker${walkers === 1 ? "" : "s"} nearby.`],
+          warning: null,
+          actions: [
+            { id: "extend", label: "Extend", detail: `${formatUsd(extensionSpec(tile).costPerTileUsd)}/tile`, enabled: true },
+            { id: "remove", label: "Remove", detail: "Free", enabled: true },
+          ],
+        },
+        (actionId) => this.applyInspectorAction(actionId, segment, tile),
+        () => this.closeInspector(),
+      );
+      return;
+    }
     const kindLabel = tile.parking ? `${ROAD_KIND_LABELS[tile.kind]} + Parking` : ROAD_KIND_LABELS[tile.kind];
     const pavementText = tile.pavement ? "pavement both sides" : "no pavement";
     const flow = this.context.simulation().traffic.flowOnTiles(new Set(segment.map((coordinate) => tileKey(coordinate.x, coordinate.z))));
@@ -476,8 +496,9 @@ function firstUseHint(toolId: string): string {
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
-  if (toolId === "bridge") return "Drag like a road, from a road end or open ground. It rises on 2-tile ramps and passes over roads. Drag across the highway to bridge it.";
-  if (toolId === "tunnel") return "Drag like a road. It dips on 2-tile ramps and passes under roads and buildings. Drag across the highway to tunnel under it.";
+  if (toolId === "footpath") return "Drag a path for people on foot, on its own or up to a road. Stop beside a road: walkers step onto its pavement. Buildings can face a footpath.";
+  if (toolId === "bridge") return "Drag along a road, tile by tile: the tiles you select become a bridge with the same lanes and pavements, rising on 2-tile ramps over the streets below. Or drag over open ground to build a new one.";
+  if (toolId === "tunnel") return "Drag along a road, tile by tile: the tiles you select sink into a tunnel with the same lanes, dipping on 2-tile ramps under the streets. Or drag over open ground to build a new one.";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";

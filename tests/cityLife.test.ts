@@ -75,6 +75,18 @@ describe("city life", () => {
     expect(simulation.world.statistics.homesWithoutParking).toBe(withoutParking.length);
   }, 60000);
 
+  it("only says homes are full for lack of jobs when the jobs that can be filled are taken", () => {
+    const { simulation } = livedInCity();
+    runHours(simulation, 40);
+    const lives = [...simulation.life.byBuilding.values()];
+    const waitingForJobs = lives.filter((life) => life.role === "home" && life.blocker === "jobs-full");
+    const workplaces = lives.filter((life) => life.role === "work" && life.complete && life.roadAccess);
+    const filled = workplaces.reduce((total, life) => total + life.occupants, 0);
+    const fillable = workplaces.reduce((total, life) => total + life.target, 0);
+    if (waitingForJobs.length > 0) expect(filled).toBeGreaterThanOrEqual(fillable * 0.9);
+    expect(lives.some((life) => life.blocker === "no-jobs")).toBe(false);
+  }, 60000);
+
   it("lets villas use their own driveway instead of street parking", () => {
     const { simulation } = livedInCity();
     const villaId = [[18, 6], [5, 6], [22, 9], [9, 9]].map((anchor) => placeFinished(simulation, "villa", anchor as [number, number])).find((id) => id !== null)!;
@@ -118,7 +130,8 @@ describe("city life", () => {
         if (vehicle.dwellUntil > 0) busDwellSamples++;
         if (vehicle.state === "parked" && vehicle.parkedFor) {
           const bay = current.traffic.graph.bays[vehicle.bayId!];
-          if (Math.hypot(bay.x - vehicle.parkedFor.entranceX, bay.z - vehicle.parkedFor.entranceZ) > 100) parkedFarFromDestination++;
+          const allowedWalk = vehicle.parkedFor.role === "home" ? 100 : 250;
+          if (Math.hypot(bay.x - vehicle.parkedFor.entranceX, bay.z - vehicle.parkedFor.entranceZ) > allowedWalk) parkedFarFromDestination++;
         }
       }
       for (const pedestrian of current.traffic.pedestrians.pedestrians) if (pedestrian.errand) walkersToEntrances++;

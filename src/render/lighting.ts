@@ -1,6 +1,6 @@
 import { Color, DirectionalLight, HemisphereLight, Scene, Vector3 } from "three";
+import { createDaylightState, daylightAt, nightGlow } from "./dayCycle";
 
-const SUN_DIRECTION = new Vector3(-0.55, 0.78, 0.32).normalize();
 const SHADOW_MAP_SIZE = 2048;
 const MAX_SHADOW_HALF_EXTENT_METRES = 520;
 const SUN_DISTANCE_METRES = 900;
@@ -10,9 +10,13 @@ export class SceneLighting {
   readonly skyLight: HemisphereLight;
   private readonly lightRight = new Vector3();
   private readonly lightUp = new Vector3();
+  private readonly sunDirection = new Vector3(-0.55, 0.78, 0.32).normalize();
+  private readonly daylight = createDaylightState();
+  private readonly background = new Color(0xc9dde6);
+  private lastMinute = -1;
 
   constructor(scene: Scene) {
-    scene.background = new Color(0xc9dde6);
+    scene.background = this.background;
     this.skyLight = new HemisphereLight(0xdcecff, 0x4b6a35, 1.05);
     scene.add(this.skyLight);
     this.sun = new DirectionalLight(0xfff1dc, 2.9);
@@ -25,7 +29,31 @@ export class SceneLighting {
     this.sun.shadow.camera.far = SUN_DISTANCE_METRES * 2;
     scene.add(this.sun);
     scene.add(this.sun.target);
-    const forward = SUN_DIRECTION.clone().negate();
+    this.orientShadowGrid();
+  }
+
+  setTimeOfDay(minuteOfDay: number): void {
+    const minute = Math.round(minuteOfDay * 2) / 2;
+    if (minute === this.lastMinute) return;
+    this.lastMinute = minute;
+    const state = daylightAt(minute, this.daylight);
+    this.sunDirection.copy(state.sunDirection);
+    this.sun.color.copy(state.sunColour);
+    this.sun.intensity = state.sunIntensity;
+    this.skyLight.color.copy(state.skyColour);
+    this.skyLight.groundColor.copy(state.groundColour);
+    this.skyLight.intensity = state.skyIntensity;
+    this.background.copy(state.background);
+    nightGlow.value = state.nightAmount;
+    this.orientShadowGrid();
+  }
+
+  get nightAmount(): number {
+    return nightGlow.value;
+  }
+
+  private orientShadowGrid(): void {
+    const forward = this.sunDirection.clone().negate();
     this.lightRight.crossVectors(new Vector3(0, 1, 0), forward).normalize();
     this.lightUp.crossVectors(forward, this.lightRight).normalize();
   }
@@ -49,7 +77,7 @@ export class SceneLighting {
       .addScaledVector(this.lightRight, Math.round(alongRight / texelSize) * texelSize - alongRight)
       .addScaledVector(this.lightUp, Math.round(alongUp / texelSize) * texelSize - alongUp);
     this.sun.target.position.copy(snappedCentre);
-    this.sun.position.copy(snappedCentre).addScaledVector(SUN_DIRECTION, SUN_DISTANCE_METRES);
+    this.sun.position.copy(snappedCentre).addScaledVector(this.sunDirection, SUN_DISTANCE_METRES);
     this.sun.target.updateMatrixWorld();
   }
 }

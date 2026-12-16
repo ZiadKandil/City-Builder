@@ -6,6 +6,7 @@ export interface DockHandlers {
   onToolChosen: (tool: ToolDefinition) => void;
   onUndo: () => void;
   onRotate: () => void;
+  onCycleBuildingView: () => void;
   onCategoryOpened: () => void;
 }
 
@@ -28,6 +29,7 @@ export class Dock {
   private readonly categoryButtons = new Map<ToolCategory, HTMLButtonElement>();
   private readonly undoButton: HTMLButtonElement;
   readonly rotateButton: HTMLButtonElement;
+  readonly buildingViewButton: HTMLButtonElement;
   private openCategory: ToolCategory | null = null;
 
   constructor(parent: HTMLElement, private readonly handlers: DockHandlers) {
@@ -46,6 +48,11 @@ export class Dock {
     this.rotateButton.setAttribute("aria-label", "Rotate view");
     this.rotateButton.dataset.testid = "rotate-button";
     onPress(this.rotateButton, () => this.handlers.onRotate());
+    this.buildingViewButton = createElement("button", "rotate-button building-view-button", icon("buildingView"));
+    this.buildingViewButton.setAttribute("aria-label", "Change how buildings are shown");
+    this.buildingViewButton.dataset.testid = "building-view-button";
+    this.buildingViewButton.dataset.mode = "solid";
+    onPress(this.buildingViewButton, () => this.handlers.onCycleBuildingView());
 
     this.element = createElement("nav", "dock");
     for (const category of CATEGORY_ORDER) {
@@ -60,10 +67,17 @@ export class Dock {
     onPress(this.undoButton, () => this.handlers.onUndo());
     this.element.appendChild(this.undoButton);
     this.setUndoAvailable(false);
-    parent.append(this.tray, this.rotateButton, this.element);
+    parent.append(this.tray, this.rotateButton, this.buildingViewButton, this.element);
   }
 
+  showBuildingView(mode: string): void {
+    this.buildingViewButton.dataset.mode = mode;
+  }
+
+  private selectedToolId: string | null = null;
+
   markSelectedTool(toolId: string | null): void {
+    this.selectedToolId = toolId;
     for (const card of this.trayCards.querySelectorAll<HTMLElement>(".tool-card")) card.classList.toggle("selected", card.dataset.testid === `tool-${toolId}`);
   }
 
@@ -100,7 +114,7 @@ export class Dock {
   }
 
   private createToolCard(tool: ToolDefinition): HTMLElement {
-    const card = createElement("button", `tool-card${tool.unlocked ? "" : " locked"}`);
+    const card = createElement("button", `tool-card${tool.unlocked ? "" : " locked"}${tool.id === this.selectedToolId ? " selected" : ""}`);
     card.dataset.testid = `tool-${tool.id}`;
     const people = describePeople(tool);
     const upkeepUnit = tool.costUnit === "each" ? "/mo" : "/mo per tile";

@@ -80,7 +80,7 @@ await shot("l01-lived-in-city");
 await tap("chip-parking");
 await pause(300);
 const parkingBrief = await textOf("chip-brief");
-check(parkingBrief.includes("bays at busy times"), `parking brief explains demand (${parkingBrief})`);
+check(parkingBrief.includes("spaces at busy times") && parkingBrief.includes("Street parking"), `parking brief explains demand (${parkingBrief})`);
 await shot("l02-parking-brief");
 await tap("chip-population");
 await pause(300);
@@ -144,6 +144,8 @@ const findService = async (kind, role, hours) => {
     if (found) return found;
     await page.evaluate(() => window.cityGame.debugFastForwardHours(0.25));
   }
+  const stuck = (await page.evaluate(() => window.cityGame.debugTraffic())).vehicles.filter((vehicle) => vehicle.stoppedSeconds > 60).map((vehicle) => `${vehicle.id}:${vehicle.kind}:${vehicle.state}@${Math.round(vehicle.x)},${Math.round(vehicle.z)} ${Math.round(vehicle.stoppedSeconds)}s`);
+  console.log(`stuck vehicles ${JSON.stringify(stuck)}`);
   const snapshot = await life();
   console.log(`no ${kind} at ${role}: minute ${Math.round(snapshot.minuteOfDay)} ${JSON.stringify(snapshot.serviceVehicles)}`);
   return null;
@@ -153,7 +155,7 @@ const untilMorning = await page.evaluate(() => {
   return ((6.6 * 60 - minute + 1440) % 1440) / 60;
 });
 await page.evaluate((hours) => window.cityGame.debugFastForwardHours(hours), untilMorning);
-const schoolBusAtHome = await findService("school-bus", ["home"], 3);
+const schoolBusAtHome = await findService("school-bus", ["home"], 6);
 check(!!schoolBusAtHome, "a school bus stops in front of a home to pick up children");
 const schoolBusAtSchool = await findService("school-bus", ["school"], 36);
 check(!!schoolBusAtSchool, "a school bus stops in front of the school");

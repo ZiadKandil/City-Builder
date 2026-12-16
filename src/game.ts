@@ -1,3 +1,4 @@
+import { BUILDING_VIEW_ORDER, type BuildingViewMode } from "./render/buildings/buildingRenderer";
 import { formatClock, formatMonthYear, formatShortDate } from "./sim/calendar";
 import { generateCityName, sanitiseCityName } from "./sim/cityNames";
 import { createRandom, randomSeed } from "./sim/random";
@@ -43,6 +44,12 @@ function createCityId(): string {
   return `city-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 }
 
+const BUILDING_VIEW_MESSAGES: Record<BuildingViewMode, string> = {
+  solid: "Buildings shown normally.",
+  "see-through": "Buildings see-through: streets and cars show behind them.",
+  low: "Buildings lowered: the whole street plan is visible.",
+};
+
 export class Game {
   private simulation: Simulation;
   private readonly view: GameView;
@@ -86,6 +93,7 @@ export class Game {
       onToolChosen: (tool) => this.chooseTool(tool),
       onUndo: () => this.undo(),
       onRotate: () => this.view.cameraRig.rotateQuarterTurn(1),
+      onCycleBuildingView: () => this.cycleBuildingView(),
       onCategoryOpened: () => {
         this.closeReport();
         this.roadTools.closeInspector();
@@ -190,6 +198,7 @@ export class Game {
     const path = planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] });
     const roads = this.simulation.roads;
     const specs: Record<string, RoadBuildSpec> = {
+      footpath: { kind: "footpath", parking: false, costPerTileUsd: tool.costUsd },
       "small-street": { kind: "small-street", parking: false, costPerTileUsd: tool.costUsd },
       street: { kind: "street", parking: false, costPerTileUsd: tool.costUsd },
       "street-parking": { kind: "street", parking: true, costPerTileUsd: tool.costUsd },
@@ -227,7 +236,7 @@ export class Game {
     return {
       summary: traffic.summary(),
       time: traffic.time,
-      vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator, elevation: vehicle.elevation })),
+      vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator, elevation: vehicle.elevation, stoppedSeconds: vehicle.stoppedSeconds })),
       pedestrians: traffic.pedestrians.pedestrians.map((pedestrian) => ({ id: pedestrian.id, state: pedestrian.state, x: pedestrian.x, z: pedestrian.z, elevation: pedestrian.elevation })),
     };
   }
@@ -360,6 +369,7 @@ export class Game {
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
     const renderStart = performance.now();
     this.recordTiming("sceneUpdateMs", renderStart - sceneUpdateStart);
+    this.view.setTimeOfDay(this.simulation.traffic.vehicles.minuteOfDay);
     this.view.render(deltaSeconds, frameGapMs);
     this.recordTiming("renderMs", performance.now() - renderStart);
     this.framesRendered++;
@@ -404,6 +414,16 @@ export class Game {
       safetyRank: rankings.playerSafetyRank,
       totalCities: rankings.totalCities,
     });
+  }
+
+  private buildingViewMode: BuildingViewMode = "solid";
+
+  private cycleBuildingView(): void {
+    const next = BUILDING_VIEW_ORDER[(BUILDING_VIEW_ORDER.indexOf(this.buildingViewMode) + 1) % BUILDING_VIEW_ORDER.length];
+    this.buildingViewMode = next;
+    this.view.buildings.setViewMode(next);
+    this.dock.showBuildingView(next);
+    this.toaster.show(BUILDING_VIEW_MESSAGES[next]);
   }
 
   private toggleReport(): void {

@@ -291,6 +291,22 @@ body.in-game .ui-layer > * {
   transform: rotate(40deg);
 }
 
+.building-view-button {
+  right: calc(var(--safe-right) + 58px);
+}
+
+.building-view-button[data-mode="see-through"] {
+  background: rgba(64, 160, 140, 0.92);
+}
+
+.building-view-button[data-mode="low"] {
+  background: rgba(214, 150, 60, 0.92);
+}
+
+.building-view-button:active {
+  transform: scale(0.9);
+}
+
 body.tray-open .rotate-button {
   bottom: calc(var(--dock-height) + var(--safe-bottom) + 142px);
 }

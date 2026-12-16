@@ -1,4 +1,4 @@
-import { ModelKit, PALETTE, type BuildingModel } from "./modelKit";
+import { HOME_GLAZING, ModelKit, PALETTE, type BuildingModel } from "./modelKit";
 
 const APARTMENT_WALLS = [0xe8e1d3, 0xd8c3a4, 0xc7735a, 0xb8c2c8];
 const APARTMENT_ACCENTS = [0x8a6f55, 0x6f7f8a, 0xe9e3d6, 0x4f6170];
@@ -126,7 +126,7 @@ export function supermarket(variant: number): BuildingModel {
 
 export function officeBlock(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = [PALETTE.glass, 0x4f7a7a, 0x6d7f95, 0x3f5f80][variant % 4];
+  const glass = HOME_GLAZING[variant % 4];
   const spandrel = [0xd7d9da, 0xbfc4c6, 0xe3ded4, 0xa9b0b5][variant % 4];
   const floors = [10, 11, 9, 12][variant % 4];
   kit.lot(PALETTE.paving);

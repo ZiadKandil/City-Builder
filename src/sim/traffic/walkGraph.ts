@@ -1,5 +1,5 @@
 import { layoutTile, cornerCentrelineRadius, type RoadView, type TileLayout } from "../roads/roadLayout";
-import { armDirections, crossSectionOf, DIRECTION_STEP, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
+import { armDirections, crossSectionOf, DIRECTION_STEP, DIRECTIONS, isFootpath, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
 import { arcPoints, type PathPoint } from "./pathGeometry";
 import { tileElevationAt } from "../roads/structures";
 import { walkLateral, type LaneGraph } from "./laneGraph";
@@ -31,6 +31,8 @@ export interface WalkGraph {
 
 const MERGE_GRID_METRES = 0.25;
 const ELEVATION_MERGE_METRES = 1;
+const HALF_TILE_METRES = 8;
+const FOOTPATH_JOIN_REACH_METRES = 14;
 
 function stepVector(direction: Direction): PathPoint {
   const step = DIRECTION_STEP[direction];
@@ -82,8 +84,13 @@ class WalkGraphBuilder {
   }
 
   build(tiles: Iterable<RoadTile>): WalkGraph {
+    const footpaths: RoadTile[] = [];
     for (const tile of tiles) {
       this.currentTile = tile;
+      if (isFootpath(tile)) {
+        footpaths.push(tile);
+        continue;
+      }
       const layout = layoutTile(this.view, tile);
       const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
       if (layout.shape === "straight") this.straight(layout, centre);
@@ -91,6 +98,8 @@ class WalkGraphBuilder {
       else if (layout.shape === "dead-end") this.deadEnd(layout, centre);
       else this.junction(layout, centre);
     }
+    this.currentTile = null;
+    for (const tile of footpaths) this.footpath(tile);
     let totalLength = 0;
     for (const edge of this.edges) if (edge.kind !== "crossing") totalLength += edge.length;
     return { nodes: this.nodes, edges: this.edges, totalLength };
@@ -121,6 +130,68 @@ class WalkGraphBuilder {
       }
     }
     if (crossing && from < 0 && to > 0) this.edge(at(centre, along, 0, across, lateral), at(centre, along, 0, across, -lateral), "crossing", crossing.id);
+  }
+
+  private footpath(tile: RoadTile): void {
+    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    for (const direction of DIRECTIONS) {
+      const step = DIRECTION_STEP[direction];
+      const border = { x: centre.x + step.dx * HALF_TILE_METRES, z: centre.z + step.dz * HALF_TILE_METRES };
+      if (tile.connections & direction) {
+        this.edge(centre, border, "pavement");
+        continue;
+      }
+      const neighbour = this.view.get(tile.x + step.dx, tile.z + step.dz);
+      if (!neighbour || isFootpath(neighbour) || neighbour.ramp) continue;
+      const joined = this.attachToNearestWalkway(border, FOOTPATH_JOIN_REACH_METRES);
+      if (joined === null) continue;
+      this.edge(centre, border, "pavement");
+      const borderNode = this.node(border);
+      this.link(borderNode, joined, "pavement");
+    }
+  }
+
+  private link(from: number, to: number, kind: WalkEdgeKind): void {
+    if (from === to) return;
+    const a = this.nodes[from];
+    const b = this.nodes[to];
+    const id = this.edges.length;
+    this.edges.push({ id, from, to, kind, crossingId: null, length: Math.hypot(a.x - b.x, a.z - b.z) });
+    a.edges.push(id);
+    b.edges.push(id);
+  }
+
+  private attachToNearestWalkway(point: PathPoint, reach: number): number | null {
+    let best: { edge: WalkEdge; fraction: number; distance: number } | null = null;
+    for (const edge of this.edges) {
+      if (edge.kind === "crossing") continue;
+      const a = this.nodes[edge.from];
+      const b = this.nodes[edge.to];
+      if (Math.abs(a.elevation) > 0.5 || Math.abs(b.elevation) > 0.5) continue;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const lengthSquared = dx * dx + dz * dz;
+      if (lengthSquared < 0.0001) continue;
+      const fraction = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / lengthSquared));
+      const distance = Math.hypot(a.x + dx * fraction - point.x, a.z + dz * fraction - point.z);
+      if (distance <= reach && (!best || distance < best.distance)) best = { edge, fraction, distance };
+    }
+    if (!best) return null;
+    const { edge, fraction } = best;
+    if (fraction < 0.02) return edge.from;
+    if (fraction > 0.98) return edge.to;
+    const a = this.nodes[edge.from];
+    const b = this.nodes[edge.to];
+    const splitId = this.nodes.length;
+    this.nodes.push({ id: splitId, x: a.x + (b.x - a.x) * fraction, z: a.z + (b.z - a.z) * fraction, elevation: 0, edges: [] });
+    const originalTo = edge.to;
+    const toNode = this.nodes[originalTo];
+    toNode.edges = toNode.edges.filter((id) => id !== edge.id);
+    edge.to = splitId;
+    edge.length = Math.hypot(a.x - this.nodes[splitId].x, a.z - this.nodes[splitId].z);
+    this.nodes[splitId].edges.push(edge.id);
+    this.link(splitId, originalTo, edge.kind);
+    return splitId;
   }
 
   private corner(layout: TileLayout, centre: PathPoint): void {

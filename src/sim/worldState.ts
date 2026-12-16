@@ -27,6 +27,7 @@ export interface CityStatistics {
   jobsTotal: number;
   parkingUsed: number;
   parkingTotal: number;
+  parkingStreetBays: number;
   happinessPercent: number | null;
   monthlyBalanceUsd: number;
   monthlyIncomeUsd: number;
@@ -70,6 +71,7 @@ export function createEmptyStatistics(): CityStatistics {
     jobsTotal: 0,
     parkingUsed: 0,
     parkingTotal: 0,
+    parkingStreetBays: 0,
     happinessPercent: null,
     monthlyBalanceUsd: 0,
     monthlyIncomeUsd: 0,

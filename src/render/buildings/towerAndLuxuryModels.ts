@@ -1,4 +1,4 @@
-import { ModelKit, PALETTE, type BodyBox, type BuildingModel } from "./modelKit";
+import { ModelKit, OFFICE_TOWER_GLAZING, PALETTE, RESIDENTIAL_TOWER_GLAZING, type BodyBox, type BuildingModel } from "./modelKit";
 
 const POOL_WATER = 0x4fb6d6;
 const VILLA_WALLS = [0xf3ede1, 0xe9dcc4, 0xf6f3ee, 0xdcd3c3];
@@ -13,7 +13,7 @@ function slimWindowBands(kit: ModelKit, body: BodyBox, fromY: number, floors: nu
 
 export function residentialSkyscraper(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = [0x6f8ea6, 0x7c8f86, 0x8a9db0, 0x5f7488][variant % 4];
+  const glass = RESIDENTIAL_TOWER_GLAZING[variant % 4];
   const frame = [0xeeeae2, 0xd6d0c4, 0xf2f0ea, 0xc8ccd0][variant % 4];
   const floors = [40, 44, 38, 42][variant % 4];
   const floorHeight = 3.2;
@@ -41,7 +41,7 @@ export function residentialSkyscraper(variant: number): BuildingModel {
 
 export function officeSkyscraper(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = [0x3f6f95, 0x2f5a73, 0x4d6a86, 0x35607f][variant % 4];
+  const glass = OFFICE_TOWER_GLAZING[variant % 4];
   const fin = [0xb8c3cc, 0xd6d9dc, 0x9aa7b2, 0xc4ccd2][variant % 4];
   const floors = [46, 50, 44, 48][variant % 4];
   const floorHeight = 3.6;

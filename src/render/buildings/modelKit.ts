@@ -64,6 +64,12 @@ export const PALETTE = {
   stoneShade: 0xb9ae98,
 } as const;
 
+export const HOME_GLAZING = [PALETTE.glass, 0x4f7a7a, 0x6d7f95, 0x3f5f80] as const;
+export const RESIDENTIAL_TOWER_GLAZING = [0x6f8ea6, 0x7c8f86, 0x8a9db0, 0x5f7488] as const;
+export const OFFICE_TOWER_GLAZING = [0x3f6f95, 0x2f5a73, 0x4d6a86, 0x35607f] as const;
+export const WINDOW_COLOURS: number[] = [PALETTE.window, PALETTE.glass, PALETTE.glassLight, PALETTE.glassDark];
+export const FACADE_GLAZING_COLOURS: number[] = [...HOME_GLAZING, ...RESIDENTIAL_TOWER_GLAZING, ...OFFICE_TOWER_GLAZING].filter((colour, index, all) => all.indexOf(colour) === index && !WINDOW_COLOURS.includes(colour));
+
 export class ModelKit {
   readonly parts: BufferGeometry[] = [];
   readonly signs: SignSpec[] = [];

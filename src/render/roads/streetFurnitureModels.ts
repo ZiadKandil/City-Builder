@@ -1,10 +1,13 @@
-import { BoxGeometry, BufferGeometry, CanvasTexture, CylinderGeometry, DoubleSide, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from "three";
+import { BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, CylinderGeometry, DoubleSide, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from "three";
 import { mergePainted, paintGeometry } from "../geometryKit";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { STREET_LAMP_HEIGHT_METRES } from "../../sim/units";
 
 const POLE_COLOUR = 0x737a82;
 const LAMP_HEAD_COLOUR = 0x2f3338;
-const LENS_COLOUR = 0xfff3d6;
+export const LENS_COLOUR = 0xfff3d6;
+const LIGHT_POOL_RADIUS_METRES = 7;
+const LAMP_HEAD_REACH_METRES = 1.75;
 
 function lampArm(direction: 1 | -1): BufferGeometry[] {
   const arm = new BoxGeometry(1.7, 0.09, 0.09);
@@ -24,6 +27,32 @@ export function buildLampGeometry(variant: "single" | "double"): BufferGeometry 
   const parts = [paintGeometry(pole, POLE_COLOUR), paintGeometry(base, POLE_COLOUR), ...lampArm(1)];
   if (variant === "double") parts.push(...lampArm(-1));
   return mergePainted(parts);
+}
+
+export function buildLightPoolGeometry(variant: "single" | "double"): BufferGeometry {
+  const pools = (variant === "double" ? [1, -1] : [1]).map((direction) => {
+    const pool = new CircleGeometry(LIGHT_POOL_RADIUS_METRES, 28);
+    pool.rotateX(-Math.PI / 2);
+    pool.translate(direction * LAMP_HEAD_REACH_METRES, 0.09, 0);
+    return pool;
+  });
+  return pools.length === 1 ? pools[0] : mergeGeometries(pools, false)!;
+}
+
+export function lightPoolTexture(): CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const context = canvas.getContext("2d")!;
+  const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.45, "rgba(255,255,255,0.55)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 64, 64);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
 }
 
 export function buildSignPoleGeometry(): BufferGeometry {

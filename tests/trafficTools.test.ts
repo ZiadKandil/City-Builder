@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planPath, proposeDemolish, proposeStructure, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
+import { planPath, proposeDemolish, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
 import type { StructureKind } from "../src/sim/roads/structures";
 import { NORTH, SOUTH, EAST, WEST } from "../src/sim/roads/roadTypes";
 import { migrateSave } from "../src/save/migrations";
@@ -24,7 +24,7 @@ interface RunReport {
 function run(network: RoadNetwork, seed: number, steps: number, busCount = 0, everyStep: (traffic: TrafficSystem) => void = () => {}): RunReport {
   const traffic = new TrafficSystem(seed);
   traffic.sync(network);
-  if (busCount > 0) traffic.setTripPlan({ places: [], fleetTarget: 45, busCount, servicePlaces: [], schoolBusCount: 0, ambulanceCount: 0, errandCount: 0 }, null);
+  if (busCount > 0) traffic.setTripPlan({ places: [], fleetTarget: 45, busCount, servicePlaces: [], schoolBusCount: 0, ambulanceCount: 0, errandCount: 0, staffCars: 0 }, null);
   const linksUsed = new Set<number>();
   let overlaps = 0;
   let longestStop = 0;
@@ -222,5 +222,54 @@ describe("bridges and tunnels drawn like roads", () => {
     expect(tiles.find((tile) => tile.x === 2 && tile.z === 0 && !tile.level)!.connections).toBe(EAST | WEST);
     expect(tiles.find((tile) => tile.x === 2 && tile.z === -1)!.ramp).toEqual({ towards: SOUTH, level: 1, step: 1 });
     expect(tiles.find((tile) => tile.x === 2 && tile.z === 2)!.ramp).toEqual({ towards: NORTH, level: 1, step: 2 });
+  });
+});
+
+function convert(network: RoadNetwork, from: [number, number], to: [number, number], kind: StructureKind) {
+  const path = planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] });
+  expect(pathFollowsRoad(network, path)).toBe(true);
+  const proposal = proposeStructureOverRoad(network, path, kind, 38000);
+  if (proposal.valid) network.apply(proposal.changes);
+  return proposal;
+}
+
+describe("bridges and tunnels made from selected road tiles", () => {
+  it("turn exactly the selected tiles into a bridge that keeps the road's lanes and pavements", () => {
+    const network = testCity();
+    const avenue = network.get(0, 0)!;
+    expect(convert(network, [2, 0], [6, 0], "bridge").reason).toContain("2 tiles away from junctions");
+    expect(convert(network, [0, 0], [3, 0], "bridge").reason).toContain("at least 5");
+    expect(convert(network, [-1, 0], [5, 0], "bridge").valid).toBe(true);
+    expect(network.get(-2, 0)!.ramp).toBeUndefined();
+    expect(network.get(-1, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 2 });
+    expect(network.get(0, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 1 });
+    expect(network.get(4, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 1 });
+    expect(network.get(5, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 2 });
+    expect(network.get(6, 0)!.ramp).toBeUndefined();
+    expect(network.get(1, 0)).toBeUndefined();
+    expect(network.get(2, 0)!.connections).toBe(NORTH | SOUTH);
+    expect(network.get(2, 0)!.kind).toBe("street");
+    const deck = network.getAt(2, 0, 1)!;
+    expect(deck.kind).toBe("avenue");
+    expect(deck.lanesPerDirection).toBe(avenue.lanesPerDirection);
+    expect(deck.pavement).toBe(avenue.pavement);
+    expect(network.get(-1, 0)!.connections & WEST).toBe(WEST);
+    expect(network.get(5, 0)!.connections & EAST).toBe(EAST);
+    const street = testCity();
+    expect(convert(street, [2, -3], [2, 3], "bridge").valid).toBe(true);
+    expect(street.getAt(2, 0, 1)!.kind).toBe("street");
+    expect(street.get(2, 0)!.kind).toBe("avenue");
+    const report = run(network, 4, 3000);
+    expect(report.overlaps).toBe(0);
+    expect(report.longestStop).toBeLessThan(140);
+  });
+
+  it("sink selected road tiles into a tunnel under a crossing street", () => {
+    const network = testCity();
+    expect(convert(network, [8, -6], [8, 4], "tunnel").valid).toBe(true);
+    expect(network.getAt(8, 0, -1)!.connections).toBe(NORTH | SOUTH);
+    expect(network.get(8, 0)!.connections).toBe(EAST | WEST);
+    expect(network.get(8, 0)!.kind).toBe("avenue");
+    expect(convert(network, [10, 0], [12, 0], "bridge").valid).toBe(false);
   });
 });
