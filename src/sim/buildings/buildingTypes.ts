@@ -51,6 +51,8 @@ export const BUILDING_SPECS: Record<string, BuildingSpec> = {
   "apartment-building": spec(6, 10),
   "apartment-tower": spec(16, 20),
   "residential-skyscraper": spec(42, 36),
+  "parking-lot": spec(0, 2, null, 0, { usesCrane: false, heightMetres: 0.5 }),
+  "parking-garage": spec(4, 12, null, 0, { heightMetres: 12.5 }),
   villa: spec(2, 8, null, 0, { luxury: true, privateParking: true, usesCrane: false, heightMetres: 7.5 }),
   "gated-compound": spec(3, 30, null, 0, { luxury: true, privateParking: true, heightMetres: 10 }),
   "office-skyscraper": spec(48, 40),

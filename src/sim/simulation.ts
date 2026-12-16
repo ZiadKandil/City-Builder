@@ -10,7 +10,8 @@ import { BuildingSet } from "./buildings/buildingSet";
 import { constructionMinutes, definitionOf, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
 import { buildingsOverlappingRectangles, reachesRoad } from "./buildings/buildingPlacement";
 import { computeBuildingTotals, serviceCapacities } from "./buildings/serviceCoverage";
-import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, type CityLifeAssessment } from "./life/cityLife";
+import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, entranceOf, type CityLifeAssessment } from "./life/cityLife";
+import { isParkingBuilding, parkingSiteOf, type ParkingSite } from "./buildings/parkingStalls";
 import type { ServicePlace, TripPlace, TripPlan } from "./traffic/vehicles";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
@@ -127,7 +128,8 @@ export class Simulation {
     const elapsed = this.world.elapsedGameMinutes;
     const buildingTotals = computeBuildingTotals(this.buildings.all(), elapsed);
     const statistics = this.world.statistics;
-    statistics.parkingTotal = totals.parkingBays;
+    this.traffic.setParkingSites(this.parkingSites());
+    statistics.parkingTotal = totals.parkingBays + this.traffic.parkingLotStallCount;
     statistics.housingCapacity = buildingTotals.housingCapacity;
     statistics.jobsTotal = buildingTotals.jobsTotal;
     statistics.entertainmentVarietyCount = buildingTotals.entertainmentVarietyCount;
@@ -138,6 +140,17 @@ export class Simulation {
       if (!isComplete(building, elapsed)) this.nextCompletionMinutes = Math.min(this.nextCompletionMinutes, building.constructionStartMinutes + constructionMinutes(building.typeId));
     }
     this.refreshLife(0);
+  }
+
+  private parkingSites(): ParkingSite[] {
+    const sites: ParkingSite[] = [];
+    const elapsed = this.world.elapsedGameMinutes;
+    for (const building of [...this.buildings.all()].sort((first, second) => first.id - second.id)) {
+      if (!isParkingBuilding(building.typeId) || !isComplete(building, elapsed) || !reachesRoad(this.roads, building)) continue;
+      const site = parkingSiteOf(building, entranceOf(building));
+      if (site) sites.push(site);
+    }
+    return sites;
   }
 
   refreshLife(hours: number): void {

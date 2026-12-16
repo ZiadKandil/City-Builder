@@ -4,6 +4,7 @@ import { cityHall, communityCentre, fireStation, hospital, park, policeStation, 
 import { carPlant, chemicalPlant, foodProcessing, logisticsDepot, recyclingCentre, steelMill, warehouse, workshop } from "./industryModels";
 import { gatedCompound, officeSkyscraper, residentialSkyscraper, techPark, villa } from "./towerAndLuxuryModels";
 import { gasPowerPlant, pumpingStation, solarFarm, waterTower, waterTreatment, windTurbine } from "./utilityModels";
+import { parkingGarage, parkingLot } from "./parkingModels";
 import { botanicalGarden, communityGarden, dogPark, playground, pond, skatePark, sportsField, urbanForest } from "./natureModels";
 import { bakery, bowlingArcade, cafe, cinema, clockTower, fountainPlaza, gymSports, museum, observationTower, restaurant, shoppingMall, theatre } from "./leisureModels";
 
@@ -56,6 +57,8 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "solar-farm": () => solarFarm(),
   "gas-power-plant": () => gasPowerPlant(),
   playground: () => playground(),
+  "parking-lot": () => parkingLot(),
+  "parking-garage": () => parkingGarage(),
   "community-garden": () => communityGarden(),
   "dog-park": () => dogPark(),
   "skate-park": () => skatePark(),

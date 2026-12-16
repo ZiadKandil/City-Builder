@@ -9,6 +9,8 @@ import { buildWalkGraph, type WalkGraph } from "./walkGraph";
 import { HighwayTraffic, type HighwayObstacle, type HighwayVehicle } from "../highway/highwayTraffic";
 import { findHighwayConnections, HIGHWAY_LANES } from "../highway/highwayLayout";
 import { carriagewayAlongOf } from "./vehicles";
+import { parkingLotBays } from "./parkingLotBays";
+import type { ParkingSite } from "../buildings/parkingStalls";
 
 const GRID_CELL_METRES = 8;
 const SPAWN_INTERVAL_SECONDS = 0.5;
@@ -47,6 +49,9 @@ export class TrafficSystem {
   departuresToHighway = 0;
   private divergeLinkByConnection = new Map<string, number>();
   private builtVersion = -1;
+  private parkingSites: ParkingSite[] = [];
+  private parkingSitesSignature = "";
+  private roadBayCount = 0;
   private crossingStates: CrossingState[] = [];
   private spawnTimer = 0;
   private pedestrianGrid = new Map<string, Pedestrian[]>();
@@ -76,6 +81,8 @@ export class TrafficSystem {
     if (network.version === this.builtVersion) return false;
     this.builtVersion = network.version;
     this.graph = buildLaneGraph(network, network.all());
+    this.roadBayCount = this.graph.bays.length;
+    this.graph.bays.push(...parkingLotBays(this.graph, this.parkingSites, this.roadBayCount));
     this.walk = buildWalkGraph(network, network.all(), this.graph);
     this.locator = new LinkLocator(this.graph);
     this.signalOffsets.clear();
@@ -93,6 +100,32 @@ export class TrafficSystem {
     this.environment.locator = this.locator;
     this.environment.crossingStates = this.crossingStates;
     return true;
+  }
+
+  get parkingLotStallCount(): number {
+    return this.graph.bays.length - this.roadBayCount;
+  }
+
+  parkingLotUse(buildingId: number): { stalls: number; used: number } {
+    let stalls = 0;
+    let used = 0;
+    for (let bayId = this.roadBayCount; bayId < this.graph.bays.length; bayId++) {
+      if (this.graph.bays[bayId].lotBuildingId !== buildingId) continue;
+      stalls++;
+      const occupant = this.vehicles.occupantOfBay(bayId);
+      if (occupant && occupant.state === "parked") used++;
+    }
+    return { stalls, used };
+  }
+
+  setParkingSites(sites: ParkingSite[]): void {
+    const signature = JSON.stringify(sites.map((site) => [site.buildingId, site.entranceX, site.entranceZ, site.stalls.length, site.stalls[0]?.x, site.stalls[0]?.z]));
+    if (signature === this.parkingSitesSignature) return;
+    this.parkingSitesSignature = signature;
+    this.parkingSites = sites;
+    this.graph.bays.length = this.roadBayCount;
+    this.graph.bays.push(...parkingLotBays(this.graph, sites, this.roadBayCount));
+    this.vehicles.reattachLotBays(this.graph, this.roadBayCount);
   }
 
   setTripPlan(plan: TripPlan | null, pedestrianTarget: number | null): void {

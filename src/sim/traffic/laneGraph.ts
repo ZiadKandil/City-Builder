@@ -113,6 +113,8 @@ export interface ParkingBay {
   linkId: number;
   alongLink: number;
   sideOffset: number;
+  lotBuildingId?: number;
+  hiddenInside?: boolean;
 }
 
 export interface LaneGraph {

@@ -6,7 +6,8 @@ import { METRES_PER_TILE } from "../sim/units";
 import type { Direction } from "../sim/roads/roadTypes";
 import type { TileCoordinate } from "../sim/roads/roadEditing";
 import type { Simulation } from "../sim/simulation";
-import { localLivingFactor, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
+import { localLivingFactor, WALK_TO_PARKING_METRES, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
+import { isParkingBuilding, stallCount } from "../sim/buildings/parkingStalls";
 import type { CameraRig } from "../render/cameraRig";
 import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
@@ -14,6 +15,14 @@ import type { PlacementCard } from "../ui/placementCard";
 import type { RoadCard } from "../ui/roadCard";
 import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
+
+function parkingLine(simulation: Simulation, building: Building, progress: number): string {
+  const total = stallCount(building.typeId);
+  if (progress < 1) return `${total} parking spaces when finished`;
+  const use = simulation.traffic.parkingLotUse(building.id);
+  if (use.stalls === 0) return "Cars cannot get in: put the entrance beside a road";
+  return `${use.used} of ${use.stalls} spaces in use · serves buildings within ${WALK_TO_PARKING_METRES} m`;
+}
 
 function surroundingsLine(life: BuildingLife, typeId: string): string | null {
   if (life.role === "work") return specOf(typeId).influence !== null ? null : "Staff commute here from anywhere in the city";
@@ -334,6 +343,7 @@ export class BuildingTools {
     const life = simulation.life.byBuilding.get(building.id);
     const occupants = life?.occupants ?? 0;
     if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `${occupants} of ${residents} residents${occupants < (life?.target ?? 0) ? " · moving in" : occupants >= residents ? " · full" : ""}`);
+    else if (isParkingBuilding(building.typeId)) lines.push(parkingLine(simulation, building, progress));
     else if (definition.jobs) lines.push(progress < 1 ? `${definition.jobs} jobs when finished` : `${occupants} of ${definition.jobs} jobs filled${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
     const surroundings = life ? surroundingsLine(life, building.typeId) : null;
     if (surroundings) lines.push(surroundings);

@@ -257,6 +257,7 @@ const PEDESTRIAN_PASS_CLEARANCE = 1.25;
 const PEDESTRIAN_PASSING_SPEED = 3;
 const REPLAN_AFTER_STOPPED_SECONDS = 40;
 const CREEPING_SPEED = 2;
+const LOT_ENTRY_FADE_PER_SECOND = 1.5;
 const GIVE_UP_AFTER_STOPPED_SECONDS = 150;
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.55], ["suv", 0.25], ["van", 0.12], ["truck", 0.08]];
 const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
@@ -334,8 +335,42 @@ export class VehicleSystem {
     return this.nextCrossingReports;
   }
 
+  occupantOfBay(bayId: number): Vehicle | undefined {
+    const vehicleId = this.bayOccupant.get(bayId);
+    return vehicleId === undefined ? undefined : this.vehicleById.get(vehicleId) ?? this.vehicles.find((vehicle) => vehicle.id === vehicleId);
+  }
+
   isBayTaken(bayId: number): boolean {
     return this.bayOccupant.has(bayId);
+  }
+
+  reattachLotBays(graph: LaneGraph, firstLotBayId: number): void {
+    for (const bayId of [...this.bayOccupant.keys()]) if (bayId >= firstLotBayId) this.bayOccupant.delete(bayId);
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "parked" && vehicle.bayId !== null && vehicle.bayId >= firstLotBayId) {
+        const bay = graph.bays.find((candidate) => candidate.id >= firstLotBayId && Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
+        if (bay) {
+          vehicle.bayId = bay.id;
+          this.bayOccupant.set(bay.id, vehicle.id);
+        } else {
+          vehicle.bayId = null;
+          vehicle.state = "vanishing";
+          vehicle.opacity = 0;
+        }
+        continue;
+      }
+      if (vehicle.state === "parking" && vehicle.bayId !== null && vehicle.bayId >= firstLotBayId) {
+        vehicle.bayId = null;
+        vehicle.state = "driving";
+        vehicle.opacity = 1;
+        this.chooseDestination(vehicle, graph);
+        continue;
+      }
+      if (vehicle.destination?.mode === "park" && vehicle.destination.bayId !== null && vehicle.destination.bayId >= firstLotBayId) {
+        vehicle.destination = null;
+        this.chooseDestination(vehicle, graph);
+      }
+    }
   }
 
   setTripPlan(plan: TripPlan | null, graph: LaneGraph): void {
@@ -379,6 +414,7 @@ export class VehicleSystem {
     this.now = environment.time;
     this.rebuildOccupancy();
     this.rebuildBendUse(graph);
+    this.departureSpotsThisStep.clear();
     this.approaches = this.nextApproaches;
     this.nextApproaches = new Map();
     this.nextCrossingReports = graph.crossings.map(() => ({ pedestriansOn: 0, pedestriansWaiting: 0, vehicleCommitted: false, vehicleInside: false, soonestVehicleSeconds: Infinity, longestVehicleWaitSeconds: 0 }));
@@ -397,6 +433,7 @@ export class VehicleSystem {
   }
 
   private readonly vehicleById = new Map<number, Vehicle>();
+  private readonly departureSpotsThisStep = new Set<string>();
   private bendUse = new Map<string, BendUse>();
 
   private rebuildBendUse(graph: LaneGraph): void {
@@ -463,6 +500,7 @@ export class VehicleSystem {
     if (!bay) return;
     if (this.fleetTarget < this.carCount() - 3) {
       vehicle.state = "vanishing";
+      if (bay.lotBuildingId !== undefined) vehicle.opacity = 0;
       this.bayOccupant.delete(vehicle.bayId);
       vehicle.bayId = null;
       vehicle.linkId = bay.linkId;
@@ -479,13 +517,16 @@ export class VehicleSystem {
     });
     const bayLinkLength = environment.graph.links[bay.linkId].path.length;
     const ahead = environment.graph.links[bay.linkId].next.every((nextId) => (this.occupancy.get(nextId) ?? []).every((entry) => bayLinkLength + entry.distance > bay.alongLink + vehicle.length + 3));
-    if (!clear || !behind || !ahead) {
+    const departureSpot = `${bay.linkId}:${Math.round(bay.alongLink)}`;
+    if (!clear || !behind || !ahead || this.departureSpotsThisStep.has(departureSpot)) {
       vehicle.parkedUntil = environment.time + 1.5;
       return;
     }
+    this.departureSpotsThisStep.add(departureSpot);
     this.bayOccupant.delete(vehicle.bayId);
     vehicle.bayId = null;
     vehicle.state = "leaving";
+    if (bay.lotBuildingId !== undefined) vehicle.opacity = 0;
     vehicle.linkId = bay.linkId;
     vehicle.distance = bay.alongLink;
     vehicle.lateral = bay.sideOffset;
@@ -503,6 +544,8 @@ export class VehicleSystem {
     if (vehicle.state === "appearing") {
       vehicle.opacity = Math.min(1, vehicle.opacity + dt);
       if (vehicle.opacity >= 1) vehicle.state = "driving";
+    } else if (vehicle.opacity < 1 && vehicle.state !== "vanishing" && vehicle.state !== "parking") {
+      vehicle.opacity = Math.min(1, vehicle.opacity + dt * LOT_ENTRY_FADE_PER_SECOND);
     }
     if (vehicle.state === "vanishing") {
       vehicle.opacity = Math.max(0, vehicle.opacity - dt * 1.2);
@@ -591,9 +634,12 @@ export class VehicleSystem {
       return;
     }
     vehicle.lateral = Math.min(bay.sideOffset, vehicle.lateral + PARKING_LATERAL_SPEED * dt);
-    vehicle.lateralVelocity = PARKING_LATERAL_SPEED;
+    vehicle.lateralVelocity = bay.lotBuildingId === undefined ? PARKING_LATERAL_SPEED : 0;
     vehicle.distance += (bay.alongLink - vehicle.distance) * Math.min(1, dt * 2);
-    if (vehicle.lateral >= bay.sideOffset - 0.001) {
+    if (bay.lotBuildingId !== undefined) vehicle.opacity = Math.max(0, vehicle.opacity - dt * LOT_ENTRY_FADE_PER_SECOND);
+    const enteredLot = bay.lotBuildingId === undefined || vehicle.opacity <= 0;
+    if (vehicle.lateral >= bay.sideOffset - 0.001 && enteredLot) {
+      if (bay.lotBuildingId !== undefined) vehicle.opacity = bay.hiddenInside ? 0 : 1;
       vehicle.state = "parked";
       vehicle.lateralVelocity = 0;
       vehicle.indicator = 0;
@@ -1453,6 +1499,7 @@ export class VehicleSystem {
         vehicle.state = "parked";
         vehicle.bayId = bay.id;
         vehicle.lateral = bay.sideOffset;
+        vehicle.opacity = bay.hiddenInside ? 0 : 1;
         vehicle.parkedUntil = time + 2 + this.random() * 60;
         this.bayOccupant.set(bay.id, vehicle.id);
         this.place(vehicle, graph);
@@ -1484,6 +1531,7 @@ export class VehicleSystem {
         vehicle.state = "parked";
         vehicle.bayId = bay.id;
         vehicle.lateral = bay.sideOffset;
+        vehicle.opacity = bay.hiddenInside ? 0 : 1;
         vehicle.parkedFor = home;
         vehicle.parkedUntil = time + 2 + this.random() * this.stayingSeconds(home);
         this.bayOccupant.set(bay.id, vehicle.id);
