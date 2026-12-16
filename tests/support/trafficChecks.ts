@@ -9,6 +9,13 @@ interface SolidBody {
   length: number;
   width: number;
   opacity: number;
+  elevation?: number;
+}
+
+const SEPARATE_LEVELS_METRES = 2;
+
+function onDifferentLevels(first: { elevation?: number }, second: { elevation?: number }): boolean {
+  return Math.abs((first.elevation ?? 0) - (second.elevation ?? 0)) > SEPARATE_LEVELS_METRES;
 }
 
 function corners(vehicle: SolidBody, shrink: number): Array<{ x: number; z: number }> {
@@ -47,7 +54,7 @@ export function overlappingVehiclePairs<Body extends SolidBody>(vehicles: Body[]
     for (let second = first + 1; second < solid.length; second++) {
       const a = solid[first];
       const b = solid[second];
-      if (Math.hypot(a.x - b.x, a.z - b.z) > 9) continue;
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 9 || onDifferentLevels(a, b)) continue;
       if (!separated(corners(a, shrink), corners(b, shrink))) pairs.push([a, b]);
     }
   }
@@ -59,7 +66,7 @@ export function pedestriansInsideVehicles(vehicles: Vehicle[], pedestrians: Pede
   for (const pedestrian of pedestrians) {
     if (pedestrian.opacity < 0.99) continue;
     for (const vehicle of vehicles) {
-      if (vehicle.opacity < 0.99) continue;
+      if (vehicle.opacity < 0.99 || Math.abs(vehicle.elevation) > SEPARATE_LEVELS_METRES) continue;
       const offsetX = pedestrian.x - vehicle.x;
       const offsetZ = pedestrian.z - vehicle.z;
       const along = Math.abs(offsetX * vehicle.headingX + offsetZ * vehicle.headingZ);

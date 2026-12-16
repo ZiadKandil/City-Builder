@@ -67,6 +67,33 @@ export class MeshAccumulator {
     this.vertex(first.x, top, first.z, nx, 0, nz, resolved);
   }
 
+  slopedWall(a: PlanarPoint, b: PlanarPoint, bottomA: number, bottomB: number, topA: number, topB: number, colour: number | Color, outward: PlanarPoint): void {
+    const resolved = colour instanceof Color ? colour : scratchColour.setHex(colour);
+    let nx = -(b.z - a.z);
+    let nz = b.x - a.x;
+    const length = Math.hypot(nx, nz) || 1;
+    nx /= length;
+    nz /= length;
+    const midX = (a.x + b.x) / 2;
+    const midZ = (a.z + b.z) / 2;
+    let first = { point: a, bottom: bottomA, top: topA };
+    let second = { point: b, bottom: bottomB, top: topB };
+    if ((outward.x - midX) * nx + (outward.z - midZ) * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+      [first, second] = [second, first];
+    }
+    const savedLift = this.lift;
+    this.lift = null;
+    this.vertex(first.point.x, first.bottom, first.point.z, nx, 0, nz, resolved);
+    this.vertex(second.point.x, second.bottom, second.point.z, nx, 0, nz, resolved);
+    this.vertex(second.point.x, second.top, second.point.z, nx, 0, nz, resolved);
+    this.vertex(first.point.x, first.bottom, first.point.z, nx, 0, nz, resolved);
+    this.vertex(second.point.x, second.top, second.point.z, nx, 0, nz, resolved);
+    this.vertex(first.point.x, first.top, first.point.z, nx, 0, nz, resolved);
+    this.lift = savedLift;
+  }
+
   slab(points: PlanarPoint[], bottom: number, top: number, topColour: number | Color, sideColour: number | Color): void {
     this.flatPolygon(points, top, topColour);
     let centreX = 0;

@@ -54,6 +54,8 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "roundabout", category: "traffic", unlocked: true, name: "Roundabout", costUsd: 9000, costUnit: "each", upkeepMonthlyUsd: 35 }),
   tool({ id: "traffic-light", category: "traffic", unlocked: true, name: "Traffic Light", costUsd: 4500, costUnit: "each", upkeepMonthlyUsd: 25 }),
   tool({ id: "crosswalk", category: "traffic", unlocked: true, name: "Crosswalk", costUsd: 400, costUnit: "each", upkeepMonthlyUsd: 2 }),
+  tool({ id: "flyover", category: "traffic", unlocked: true, name: "Flyover", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 900 }),
+  tool({ id: "underpass", category: "traffic", unlocked: true, name: "Underpass", costUsd: 3600000, costUnit: "each", upkeepMonthlyUsd: 1300 }),
   tool({ id: "u-turn", category: "traffic", unlocked: true, name: "U-Turn", costUsd: 2500, costUnit: "each", upkeepMonthlyUsd: 8 }),
   tool({ id: "one-way", category: "traffic", unlocked: true, name: "One-Way", costUsd: 150, costUnit: "each", upkeepMonthlyUsd: 1 }),
   tool({ id: "bus-bay", category: "traffic", unlocked: true, name: "Bus Bay", costUsd: 2200, costUnit: "each", upkeepMonthlyUsd: 6 }),

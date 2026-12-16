@@ -69,6 +69,7 @@ export function armSection(view: RoadView, tile: RoadTile, direction: Direction)
 }
 
 export function armTrim(view: RoadView, tile: RoadTile, direction: Direction): number {
+  if (tile.separation) return 0;
   const shape = shapeOf(tile);
   if (shape === "straight" || shape === "dead-end") return 0;
   if (shape === "arc-corner") return cornerCentrelineRadius(crossSectionOf(tile));
@@ -121,7 +122,7 @@ function hasParkingBeyond(view: RoadView, tile: RoadTile, direction: Direction):
 }
 
 export function parkingBaysOf(view: RoadView, tile: RoadTile): number {
-  if (!tile.parking || tile.crossing || tile.busBay || !isStraight(tile.connections)) return 0;
+  if (!tile.parking || tile.crossing || tile.busBay || tile.separation || !isStraight(tile.connections)) return 0;
   let bays = 0;
   for (const direction of armDirections(tile.connections)) if (hasParkingBeyond(view, tile, direction)) bays += PARKING_BAYS_PER_SIDE_PER_TILE;
   return bays;

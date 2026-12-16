@@ -11,6 +11,7 @@ import { findHighwayConnections, HIGHWAY_LANES } from "../highway/highwayLayout"
 import { carriagewayAlongOf } from "./vehicles";
 import { parkingLotBays } from "./parkingLotBays";
 import { indexUnderpasses, isUnderground } from "../roads/underpass";
+import { groundLevelTiles } from "../roads/gradeSeparation";
 import type { ParkingSite } from "../buildings/parkingStalls";
 
 const GRID_CELL_METRES = 8;
@@ -88,7 +89,7 @@ export class TrafficSystem {
     this.graph = buildLaneGraph(network, network.all());
     this.roadBayCount = this.graph.bays.length;
     this.graph.bays.push(...parkingLotBays(this.graph, this.parkingSites, this.roadBayCount));
-    this.walk = buildWalkGraph(network, [...network.all()].filter((tile) => !isUnderground(tile)), this.graph);
+    this.walk = buildWalkGraph(network, groundLevelTiles(network, [...network.all()].filter((tile) => !isUnderground(tile))), this.graph);
     this.vehicles.underpasses = indexUnderpasses(network.all());
     this.locator = new LinkLocator(this.graph);
     this.signalOffsets.clear();

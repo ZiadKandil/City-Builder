@@ -1,8 +1,9 @@
 import { PARKING_BAY_LENGTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import type { Direction } from "../roads/roadTypes";
 import { tunnelVisibilityAt, type UnderpassIndex } from "../roads/underpass";
+import { underpassVisibility } from "../roads/gradeSeparation";
 import type { RandomSource } from "../random";
-import { ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS, type CrossingZone, type LaneGraph, type LaneLink } from "./laneGraph";
+import { linkElevationAt, ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS, type CrossingZone, type LaneGraph, type LaneLink } from "./laneGraph";
 import type { LinkLocator } from "./linkLocator";
 import { rightOf, type PathSample } from "./pathGeometry";
 import { planRoute } from "./routing";
@@ -130,6 +131,8 @@ export interface Vehicle {
   previousZ: number;
   previousHeadingX: number;
   previousHeadingZ: number;
+  elevation: number;
+  previousElevation: number;
 }
 
 export interface CrossingState {
@@ -452,6 +455,7 @@ export class VehicleSystem {
       vehicle.previousZ = vehicle.z;
       vehicle.previousHeadingX = vehicle.headingX;
       vehicle.previousHeadingZ = vehicle.headingZ;
+      vehicle.previousElevation = vehicle.elevation;
     }
   }
 
@@ -478,6 +482,7 @@ export class VehicleSystem {
     for (const vehicle of this.vehicles) {
       this.place(vehicle, graph);
       if (this.underpasses.tunnelColumns.size > 0 && vehicle.state !== "vanishing" && vehicle.state !== "parked") vehicle.opacity = Math.min(vehicle.opacity, tunnelVisibilityAt(this.underpasses, vehicle.x, vehicle.z));
+      if (vehicle.elevation < 0 && vehicle.state !== "vanishing") vehicle.opacity = Math.min(vehicle.opacity, underpassVisibility(vehicle.elevation));
     }
   }
 
@@ -1383,10 +1388,12 @@ export class VehicleSystem {
         vehicle.headingX = bay.headingX;
         vehicle.headingZ = bay.headingZ;
       }
+      vehicle.elevation = 0;
       return;
     }
     const link = graph.links[vehicle.linkId];
     if (!link) return;
+    vehicle.elevation = linkElevationAt(link, vehicle.distance);
     const point = link.path.sample(vehicle.distance, this.sample);
     const right = rightOf({ x: point.headingX, z: point.headingZ });
     vehicle.x = point.x + right.x * vehicle.lateral;
@@ -1923,6 +1930,8 @@ export class VehicleSystem {
       previousZ: 0,
       previousHeadingX: 1,
       previousHeadingZ: 0,
+      elevation: 0,
+      previousElevation: 0,
     };
   }
 
@@ -1931,6 +1940,7 @@ export class VehicleSystem {
     vehicle.previousZ = vehicle.z;
     vehicle.previousHeadingX = vehicle.headingX;
     vehicle.previousHeadingZ = vehicle.headingZ;
+    vehicle.previousElevation = vehicle.elevation;
   }
 
   remapToGraph(graph: LaneGraph, locator: LinkLocator): void {
@@ -2002,6 +2012,7 @@ export class VehicleSystem {
     vehicle.previousZ = source.previousZ;
     vehicle.previousHeadingX = source.previousHeadingX;
     vehicle.previousHeadingZ = source.previousHeadingZ;
+    vehicle.previousElevation = vehicle.elevation;
     this.vehicles.push(vehicle);
     this.vehicleById.set(vehicle.id, vehicle);
     const bucket = this.occupancy.get(linkId);

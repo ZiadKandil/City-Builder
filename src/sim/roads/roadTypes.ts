@@ -1,3 +1,4 @@
+import type { GradeSeparation } from "./gradeSeparation";
 import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_LANE_WIDTH_METRES, PAVEMENT_WIDTH_METRES } from "../units";
 
 export type RoadKind = "small-street" | "street" | "avenue";
@@ -18,6 +19,7 @@ export interface RoadTile {
   roundabout?: boolean;
   uTurn?: boolean;
   busBay?: boolean;
+  separation?: GradeSeparation;
 }
 
 export type Direction = 1 | 2 | 4 | 8;

@@ -4,7 +4,8 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeGradeSeparation, proposeGradeSeparationRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
+import type { GradeSeparationKind } from "./sim/roads/gradeSeparation";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -226,7 +227,7 @@ export class Game {
     return {
       summary: traffic.summary(),
       time: traffic.time,
-      vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator })),
+      vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator, elevation: vehicle.elevation })),
       pedestrians: traffic.pedestrians.pedestrians.map((pedestrian) => ({ id: pedestrian.id, state: pedestrian.state, x: pedestrian.x, z: pedestrian.z })),
     };
   }
@@ -259,6 +260,16 @@ export class Game {
 
   debugSetTrafficControl(tileX: number, tileZ: number, control: TrafficControl): { valid: boolean; reason: string | null } {
     const proposal = proposeTrafficControl(this.simulation.roads, { x: tileX, z: tileZ }, control);
+    if (proposal.valid) {
+      this.simulation.applyRoadChanges(proposal.changes, proposal.title);
+      this.handleRoadsChanged(proposal.changes.keys());
+    }
+    return { valid: proposal.valid, reason: proposal.reason };
+  }
+
+  debugSetGradeSeparation(tileX: number, tileZ: number, kind: GradeSeparationKind | null): { valid: boolean; reason: string | null } {
+    const roads = this.simulation.roads;
+    const proposal = kind ? proposeGradeSeparation(roads, { x: tileX, z: tileZ }, kind) : proposeGradeSeparationRemoval(roads, { x: tileX, z: tileZ });
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
       this.handleRoadsChanged(proposal.changes.keys());

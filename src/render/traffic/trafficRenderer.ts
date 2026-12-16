@@ -135,7 +135,7 @@ export interface VisibleBounds {
   maxZ: number;
 }
 
-type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "braking" | "indicator" | "x" | "z" | "headingX" | "headingZ" | "previousX" | "previousZ" | "previousHeadingX" | "previousHeadingZ"> & { state: string };
+type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "braking" | "indicator" | "x" | "z" | "headingX" | "headingZ" | "previousX" | "previousZ" | "previousHeadingX" | "previousHeadingZ"> & { state: string; elevation?: number; previousElevation?: number };
 
 export class TrafficRenderer {
   private readonly bodies = new Map<VehicleKind, InstancedLayer>();
@@ -198,7 +198,8 @@ export class TrafficRenderer {
       if (index >= VEHICLE_CAPACITY_PER_KIND) continue;
       counts.set(vehicle.kind, index + 1);
       const pose = this.interpolatedPose(vehicle, interpolation);
-      this.position.set(pose.x, ASPHALT_SURFACE_HEIGHT + (lift ? lift(pose.x, pose.z) : 0), pose.z);
+      const elevation = vehicle.elevation === undefined ? 0 : Math.max(0, (vehicle.previousElevation ?? vehicle.elevation) + (vehicle.elevation - (vehicle.previousElevation ?? vehicle.elevation)) * interpolation);
+      this.position.set(pose.x, ASPHALT_SURFACE_HEIGHT + elevation + (lift ? lift(pose.x, pose.z) : 0), pose.z);
       this.rotation.setFromAxisAngle(this.upAxis, pose.yaw);
       this.matrix.compose(this.position, this.rotation, this.scale);
       body.mesh.setMatrixAt(index, this.matrix);

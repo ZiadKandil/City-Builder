@@ -14,7 +14,9 @@ import {
   type RoadTile,
 } from "../../sim/roads/roadTypes";
 import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES } from "../../sim/units";
+import { Color } from "three";
 import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
+import { axisDirections, crossAxis, FLYOVER_DECK_HEIGHT_METRES, isSeparationJunction, roadAlongAxis, separationHeightAt, UNDERPASS_DEPTH_METRES, type GradeSeparation } from "../../sim/roads/gradeSeparation";
 import { bridgeProfileAt, BRIDGE_DECK_HEIGHT_METRES, isUnderground } from "../../sim/roads/underpass";
 import { HIGHWAY_CENTRE_Z, HIGHWAY_FIRST_ROW, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "../../sim/highway/highwayLayout";
 import { CROSSING_HALF_WIDTH_METRES, junctionArmGeometry } from "../../sim/traffic/laneGraph";
@@ -58,6 +60,12 @@ const ONE_WAY_ARROW_HEAD_LENGTH = 1.5;
 const ROUNDABOUT_SEGMENTS = 40;
 const ROUNDABOUT_PLANTER_HEIGHT = 0.55;
 const ROUNDABOUT_PLANTER_COLOUR = 0x3f6b2a;
+const SEPARATION_WALL_STEP_METRES = 2;
+const UNDERPASS_LID_HEIGHT = 0.12;
+const UNDERPASS_PORTAL_HEIGHT = 1.6;
+const UNDERPASS_WALL_HEIGHT = 1.1;
+const scratchShade = new Color();
+const scratchDark = new Color();
 const BUS_SHELTER_HALF_LENGTH = 2.2;
 const BUS_SHELTER_DEPTH = 1.3;
 const BUS_SHELTER_HEIGHT = 2.4;
@@ -119,11 +127,97 @@ class RoadSurfaceWriter {
 
   writeTile(tile: RoadTile): void {
     if (isUnderground(tile)) return;
+    if (tile.separation) {
+      this.writeSeparatedTile(tile, tile.separation);
+      return;
+    }
     this.surface.lift = tile.underpass === "bridge" ? (_x: number, z: number) => bridgeProfileAt(z) : null;
     this.writeTileSurface(tile);
     this.surface.lift = null;
     if (tile.underpass === "bridge") this.writeBridgeStructure(tile);
     if (tile.underpass === "tunnel") this.writeTunnelPortal(tile);
+  }
+
+  private writeSeparatedTile(tile: RoadTile, separation: GradeSeparation): void {
+    const junction = isSeparationJunction(tile);
+    const height = (x: number, z: number) => separationHeightAt(separation, x, z);
+    const separatedRoad = junction ? roadAlongAxis(this.view, tile, separation.axis) : tile;
+    if (junction) this.writeTileSurface(roadAlongAxis(this.view, tile, crossAxis(separation.axis)), false);
+    const forward = axisDirections(separation.axis)[1];
+    const frame = frameFor({ x: tileCentre(tile.x), z: tileCentre(tile.z) }, forward);
+    const section = layoutTile(this.view, separatedRoad).section;
+    const corridor = section.corridorHalf;
+    const at = (along: number, lateral: number) => point(frame, along, lateral);
+    const heightAlong = (along: number) => {
+      const spot = at(along, 0);
+      return height(spot.x, spot.z);
+    };
+    if (separation.kind === "flyover") {
+      this.surface.lift = height;
+      this.writeTileSurface(separatedRoad, false);
+      for (const side of [-1, 1]) {
+        const inner = side * corridor;
+        const outer = side * (corridor + BRIDGE_PARAPET_THICKNESS);
+        this.surface.slab(frameRect(frame, -HALF_TILE, HALF_TILE, Math.min(inner, outer), Math.max(inner, outer)), -BRIDGE_DECK_THICKNESS, BRIDGE_PARAPET_HEIGHT, BRIDGE_COLOURS.parapet, BRIDGE_COLOURS.parapet);
+      }
+      this.surface.lift = null;
+      const deckHalf = corridor + BRIDGE_PARAPET_THICKNESS;
+      for (let along = -HALF_TILE; along < HALF_TILE - 0.01; along += SEPARATION_WALL_STEP_METRES) {
+        const next = Math.min(HALF_TILE, along + SEPARATION_WALL_STEP_METRES);
+        const topA = heightAlong(along);
+        const topB = heightAlong(next);
+        for (const side of [-1, 1]) {
+          const lateral = side * deckHalf;
+          const outward = at((along + next) / 2, side * (deckHalf + 1));
+          if (junction) this.surface.slopedWall(at(along, lateral), at(next, lateral), topA - BRIDGE_DECK_THICKNESS, topB - BRIDGE_DECK_THICKNESS, topA, topB, BRIDGE_COLOURS.deck, outward);
+          else this.surface.slopedWall(at(along, lateral), at(next, lateral), 0, 0, topA, topB, BRIDGE_COLOURS.parapet, outward);
+        }
+      }
+      if (junction) {
+        const crossSection = layoutTile(this.view, roadAlongAxis(this.view, tile, crossAxis(separation.axis))).section;
+        const deckUnderside = FLYOVER_DECK_HEIGHT_METRES - BRIDGE_DECK_THICKNESS;
+        this.surface.flatPolygon(frameRect(frame, -HALF_TILE, HALF_TILE, -deckHalf, deckHalf), deckUnderside, BRIDGE_COLOURS.deck);
+        for (const along of [-1, 1]) {
+          const pierAlong = along * Math.min(HALF_TILE - 0.6, crossSection.corridorHalf + 0.8);
+          for (const side of [-1, 1]) {
+            const pierLateral = side * corridor * 0.55;
+            this.surface.slab(frameRect(frame, pierAlong - 0.45, pierAlong + 0.45, pierLateral - 0.8, pierLateral + 0.8), 0, deckUnderside, BRIDGE_COLOURS.pier, BRIDGE_COLOURS.pier);
+          }
+        }
+      } else {
+        const outerEnd = Math.sign(heightAlong(-HALF_TILE) - heightAlong(HALF_TILE)) || 1;
+        const highEnd = outerEnd > 0 ? -HALF_TILE : HALF_TILE;
+        if (Math.abs(heightAlong(highEnd)) >= FLYOVER_DECK_HEIGHT_METRES - 0.01) {
+          const towardsJunction = outerEnd > 0 ? -1 : 1;
+          this.surface.slab(frameRect(frame, highEnd - towardsJunction * 0.9, highEnd, -deckHalf, deckHalf), 0, FLYOVER_DECK_HEIGHT_METRES - BRIDGE_DECK_THICKNESS, BRIDGE_COLOURS.pier, BRIDGE_COLOURS.pier);
+        }
+      }
+      return;
+    }
+    if (junction) {
+      const crossSection = layoutTile(this.view, roadAlongAxis(this.view, tile, crossAxis(separation.axis))).section;
+      for (const end of [-1, 1]) {
+        const portalAlong = end * (crossSection.corridorHalf + 0.6);
+        const edge = end * HALF_TILE;
+        const lidFrom = Math.min(portalAlong, edge);
+        const lidTo = Math.max(portalAlong, edge);
+        if (lidTo - lidFrom > 0.2) this.surface.flatPolygon(frameRect(frame, lidFrom, lidTo, -corridor - TUNNEL_WALL_THICKNESS, corridor + TUNNEL_WALL_THICKNESS), UNDERPASS_LID_HEIGHT, BRIDGE_COLOURS.parapet);
+        this.surface.wall(at(edge, -corridor), at(edge, corridor), -0.5, UNDERPASS_PORTAL_HEIGHT, BRIDGE_COLOURS.tunnelDark, at(edge + end, 0));
+        this.surface.slab(frameRect(frame, edge - end * 0.9, edge, -corridor - TUNNEL_WALL_THICKNESS, corridor + TUNNEL_WALL_THICKNESS), UNDERPASS_PORTAL_HEIGHT - 0.6, UNDERPASS_PORTAL_HEIGHT, BRIDGE_COLOURS.parapet, BRIDGE_COLOURS.parapet);
+      }
+      return;
+    }
+    this.writeTileSurface(tile, false);
+    for (let along = -HALF_TILE; along < HALF_TILE - 0.01; along += SEPARATION_WALL_STEP_METRES) {
+      const next = Math.min(HALF_TILE, along + SEPARATION_WALL_STEP_METRES);
+      const depth = -heightAlong((along + next) / 2);
+      const shade = scratchShade.setHex(ROAD_COLOURS.asphalt).lerp(scratchDark.setHex(BRIDGE_COLOURS.tunnelDark), Math.min(0.92, depth / UNDERPASS_DEPTH_METRES));
+      this.surface.flatPolygon(frameRect(frame, along, next, -section.carriagewayHalf, section.carriagewayHalf), (ROAD_HEIGHTS.asphalt + ROAD_HEIGHTS.marking) / 2, shade);
+      for (const side of [-1, 1]) {
+        const lateral = side * (corridor + TUNNEL_WALL_THICKNESS / 2);
+        this.surface.slab(frameRect(frame, along, next, lateral - TUNNEL_WALL_THICKNESS / 2, lateral + TUNNEL_WALL_THICKNESS / 2), 0, UNDERPASS_WALL_HEIGHT, BRIDGE_COLOURS.parapet, BRIDGE_COLOURS.parapet);
+      }
+    }
   }
 
   private writeBridgeStructure(tile: RoadTile): void {
@@ -177,7 +271,7 @@ class RoadSurfaceWriter {
     }
   }
 
-  private writeTileSurface(tile: RoadTile): void {
+  private writeTileSurface(tile: RoadTile, withFurniture = true): void {
     const layout = layoutTile(this.view, tile);
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
     if (layout.shape === "arc-corner") {
@@ -189,7 +283,7 @@ class RoadSurfaceWriter {
     if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(centre);
     if (layout.shape === "straight" && tile.busBay) this.writeBusShelters(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
-    if (layout.shape === "straight" && !tile.underpass) this.placeFurniture(layout, centre);
+    if (layout.shape === "straight" && !tile.underpass && withFurniture) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
   }
 

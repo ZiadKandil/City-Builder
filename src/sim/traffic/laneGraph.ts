@@ -21,6 +21,7 @@ import {
   type Direction,
   type RoadTile,
 } from "../roads/roadTypes";
+import { crossAxis, isAlongAxis, isSeparationJunction, roadAlongAxis, separationHeightAt } from "../roads/gradeSeparation";
 import { PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import { findHighwayConnections, rampSegments, type Carriageway, type RampRole } from "../highway/highwayLayout";
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
@@ -72,6 +73,14 @@ export interface LaneLink {
   laneGroupKey: string;
   highway: HighwayLinkInfo | null;
   siblingSharedAlong?: Map<number, number>;
+  grade?: { start: number; end: number };
+}
+
+export function linkElevationAt(link: LaneLink, along: number): number {
+  const grade = link.grade;
+  if (!grade) return 0;
+  const share = link.path.length > 0 ? Math.max(0, Math.min(1, along / link.path.length)) : 0;
+  return grade.start + (grade.end - grade.start) * share;
 }
 
 const THROUGH_ROAD_PRIORITY_BONUS = 0.5;
@@ -316,8 +325,25 @@ class LaneGraphBuilder {
   }
 
   private buildTile(tile: RoadTile): void {
-    const layout = layoutTile(this.view, tile);
+    const firstLink = this.links.length;
+    this.buildTileLinks(tile);
+    const separation = tile.separation;
+    if (!separation) return;
+    for (let index = firstLink; index < this.links.length; index++) {
+      const link = this.links[index];
+      const heading = link.path.startHeading();
+      if (!isAlongAxis(separation.axis, heading.x, heading.z)) continue;
+      link.grade = { start: separationHeightAt(separation, link.path.start.x, link.path.start.z), end: separationHeightAt(separation, link.path.end.x, link.path.end.z) };
+    }
+  }
+
+  private buildTileLinks(tile: RoadTile): void {
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    if (tile.separation && isSeparationJunction(tile)) {
+      for (const axis of [tile.separation.axis, crossAxis(tile.separation.axis)]) this.buildStraight(layoutTile(this.view, roadAlongAxis(this.view, tile, axis)), centre);
+      return;
+    }
+    const layout = layoutTile(this.view, tile);
     if (layout.shape === "straight" && tile.uTurn && layout.section.medianHalf > 0) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
     else if (layout.shape === "arc-corner") this.buildCorner(layout, centre);
