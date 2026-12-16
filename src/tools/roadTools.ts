@@ -1,8 +1,8 @@
 import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
-import { describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
+import { armDirections, describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
 import { isHighwayConnection } from "../sim/highway/highwayLayout";
 
@@ -34,7 +34,9 @@ const TRAFFIC_CONTROL_TOOLS: Record<string, TrafficControl> = {
 
 const EXTEND_TOOL_ID = "extend-road";
 
-const TAP_TOOLS = new Set(["slip-roads", "city-gate", ...Object.keys(TRAFFIC_CONTROL_TOOLS)]);
+const ONE_WAY_ACTION_DETAIL = { "two-way": "Make", forward: "Flip", backward: "Undo" } as const;
+
+const TAP_TOOLS = new Set(["slip-roads", "city-gate", "one-way", ...Object.keys(TRAFFIC_CONTROL_TOOLS)]);
 
 const FLOW_DESCRIPTIONS = {
   empty: "quiet, no cars right now",
@@ -193,6 +195,7 @@ export class RoadTools {
     const control = TRAFFIC_CONTROL_TOOLS[tool.id];
     if (control) return proposeTrafficControl(network, this.dragEnd, control);
     if (tool.id === "slip-roads") return proposeSlipRoads(network, this.dragEnd);
+    if (tool.id === "one-way") return proposeOneWayAt(network, this.dragEnd);
     if (tool.id === "city-gate") {
       let currentGate: RoadTile | null = null;
       for (const tile of network.all()) if (tile.cityGate) currentGate = tile;
@@ -354,6 +357,7 @@ export class RoadTools {
           { id: "pavement", label: "Pavement", detail: tile.pavement ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.pavement * tileCount), enabled: !tile.pavement },
           { id: "parking", label: "Parking", detail: tile.parking ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.parking * tileCount), enabled: !tile.parking },
           { id: "widen", label: "Widen", detail: formatUsd(UPGRADE_COST_PER_TILE_USD.widen * tileCount), enabled: true },
+          ...(tile.kind !== "avenue" && armDirections(tile.connections).length === 2 ? [{ id: "one-way", label: "One-way", detail: ONE_WAY_ACTION_DETAIL[oneWayStateOf(roads, tile)], enabled: true }] : []),
           { id: "extend", label: "Extend", detail: `${formatUsd(extensionSpec(tile).costPerTileUsd)}/tile`, enabled: true },
           ...controlActions,
           { id: "remove", label: "Remove", detail: "Free", enabled: true },
@@ -396,12 +400,14 @@ function inspectorProposal(actionId: string, roads: Simulation["roads"], segment
   if (actionId === "remove-traffic-light") return proposeTrafficControlRemoval(roads, tile, "traffic-light");
   if (actionId === "remove-crosswalk") return proposeTrafficControlRemoval(roads, tile, "crosswalk");
   if (actionId === "remove-city-gate") return proposeCityGateRemoval(roads, tile);
+  if (actionId === "one-way") return proposeOneWay(roads, tile);
   return proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
 }
 
 function firstUseHint(toolId: string): string {
   if (toolId === "traffic-light") return "Tap a junction where three or four roads meet.";
   if (toolId === "crosswalk") return "Tap a straight piece of road.";
+  if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";

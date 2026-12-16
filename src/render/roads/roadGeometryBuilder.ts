@@ -4,6 +4,7 @@ import {
   HALF_TILE,
   isStraight,
   KERB_RETURN_RADIUS_METRES,
+  oppositeDirection,
   tileCentre,
   type CrossSection,
   type Direction,
@@ -40,6 +41,8 @@ const CROSSING_EDGE_WIDTH = 0.22;
 const STOP_LINE_WIDTH = 0.35;
 const GIVE_WAY_DASH = 0.6;
 const GIVE_WAY_PERIOD = 1;
+const ONE_WAY_ARROW_LENGTH = 4.2;
+const ONE_WAY_ARROW_HEAD_LENGTH = 1.5;
 
 export interface StreetFurniturePlacement {
   x: number;
@@ -191,7 +194,10 @@ class RoadSurfaceWriter {
     const solid = (lateral: number) => {
       this.surface.flatPolygon(frameRect(frame, start, end, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
     };
-    if (section.medianHalf > 0) {
+    if (section.oneWay) {
+      for (let divider = 1; divider < lanes * 2; divider++) dashed((divider - lanes) * LANE_WIDTH_METRES);
+      if (layout.shape === "straight" && arm.direction === oneWayTravel(layout.tile)) this.writeOneWayArrows(frame, lanes, start, end);
+    } else if (section.medianHalf > 0) {
       for (const side of [1, -1]) solid(side * (section.medianHalf + 0.35));
     } else if (lanes >= 2) {
       solid(0.12);
@@ -199,7 +205,7 @@ class RoadSurfaceWriter {
     } else if (layout.tile.kind !== "small-street") {
       dashed(0);
     }
-    for (const side of [1, -1]) {
+    for (const side of section.oneWay ? [] : [1, -1]) {
       for (let lane = 1; lane < lanes; lane++) dashed(side * (section.medianHalf + lane * LANE_WIDTH_METRES));
     }
     if (section.parkingWidth > 0 && !arm.parkingBuildOut) {
@@ -386,6 +392,10 @@ class RoadSurfaceWriter {
     };
     const lanes = section.lanesPerDirection;
     const median = section.medianHalf;
+    if (section.oneWay) {
+      for (let divider = 1; divider < lanes * 2; divider++) markingArc(radius + (divider - lanes) * LANE_WIDTH_METRES, true);
+      return;
+    }
     if (median > 0) {
       surface.raisedRingSector(pivot, radius - median, radius + median, startAngle, endAngle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb, ARC_SEGMENTS);
       markingArc(radius - median - 0.35, false);
@@ -399,6 +409,18 @@ class RoadSurfaceWriter {
     for (let lane = 1; lane < lanes; lane++) {
       markingArc(radius - median - lane * LANE_WIDTH_METRES, true);
       markingArc(radius + median + lane * LANE_WIDTH_METRES, true);
+    }
+  }
+
+  private writeOneWayArrows(frame: ArmFrame, lanesPerSide: number, start: number, end: number): void {
+    const tail = Math.max(start, 1.2);
+    const tip = Math.min(end - 0.4, tail + ONE_WAY_ARROW_LENGTH);
+    if (tip - tail < ONE_WAY_ARROW_LENGTH * 0.8) return;
+    const headStart = tip - ONE_WAY_ARROW_HEAD_LENGTH;
+    for (let lane = 0; lane < lanesPerSide * 2; lane++) {
+      const lateral = (lane + 0.5 - lanesPerSide) * LANE_WIDTH_METRES;
+      this.surface.flatPolygon(frameRect(frame, tail, headStart, lateral - 0.13, lateral + 0.13), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+      this.surface.triangle(point(frame, headStart, lateral - 0.5), point(frame, headStart, lateral + 0.5), point(frame, tip, lateral), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
     }
   }
 
@@ -428,6 +450,10 @@ class RoadSurfaceWriter {
       this.parkingSigns.push({ x: spot.x, z: spot.z, rotationY: facing(-lampSide), variant: "single" });
     }
   }
+}
+
+function oneWayTravel(tile: RoadTile): Direction | null {
+  return tile.oneWayFrom === undefined ? null : oppositeDirection(tile.oneWayFrom);
 }
 
 export function buildRoadSurface(view: RoadView, tiles: Iterable<RoadTile>): RoadBuildOutput {

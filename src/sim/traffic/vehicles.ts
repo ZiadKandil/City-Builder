@@ -584,14 +584,15 @@ export class VehicleSystem {
     }
     if (!vehicle.destination || vehicle.route.length === 0 && vehicle.linkId !== vehicle.destination.linkId) this.chooseDestination(vehicle, graph);
     if (vehicle.state === "leaving") {
-      vehicle.lateral = Math.max(0, vehicle.lateral - PARKING_LATERAL_SPEED * dt);
-      vehicle.lateralVelocity = -PARKING_LATERAL_SPEED;
-      vehicle.indicator = -1;
-      if (vehicle.lateral <= 0) {
+      const outward = Math.sign(vehicle.lateral) || 1;
+      vehicle.lateral = Math.abs(vehicle.lateral) <= PARKING_LATERAL_SPEED * dt ? 0 : vehicle.lateral - outward * PARKING_LATERAL_SPEED * dt;
+      vehicle.lateralVelocity = -outward * PARKING_LATERAL_SPEED;
+      vehicle.indicator = outward > 0 ? -1 : 1;
+      if (vehicle.lateral === 0) {
         vehicle.state = "driving";
         vehicle.lateralVelocity = 0;
       }
-      if (vehicle.lateral > 1.2) {
+      if (Math.abs(vehicle.lateral) > 1.2) {
         vehicle.speed = 0;
         vehicle.braking = false;
         return;
@@ -633,12 +634,14 @@ export class VehicleSystem {
       vehicle.state = "driving";
       return;
     }
-    vehicle.lateral = Math.min(bay.sideOffset, vehicle.lateral + PARKING_LATERAL_SPEED * dt);
-    vehicle.lateralVelocity = bay.lotBuildingId === undefined ? PARKING_LATERAL_SPEED : 0;
+    const kerbward = Math.sign(bay.sideOffset) || 1;
+    vehicle.lateral = kerbward > 0 ? Math.min(bay.sideOffset, vehicle.lateral + PARKING_LATERAL_SPEED * dt) : Math.max(bay.sideOffset, vehicle.lateral - PARKING_LATERAL_SPEED * dt);
+    vehicle.lateralVelocity = bay.lotBuildingId === undefined ? kerbward * PARKING_LATERAL_SPEED : 0;
+    vehicle.indicator = kerbward > 0 ? 1 : -1;
     vehicle.distance += (bay.alongLink - vehicle.distance) * Math.min(1, dt * 2);
     if (bay.lotBuildingId !== undefined) vehicle.opacity = Math.max(0, vehicle.opacity - dt * LOT_ENTRY_FADE_PER_SECOND);
     const enteredLot = bay.lotBuildingId === undefined || vehicle.opacity <= 0;
-    if (vehicle.lateral >= bay.sideOffset - 0.001 && enteredLot) {
+    if (Math.abs(vehicle.lateral - bay.sideOffset) <= 0.001 && enteredLot) {
       if (bay.lotBuildingId !== undefined) vehicle.opacity = bay.hiddenInside ? 0 : 1;
       vehicle.state = "parked";
       vehicle.lateralVelocity = 0;
@@ -898,7 +901,7 @@ export class VehicleSystem {
     });
     const free = idmAcceleration(profile, vehicle.speed, desiredSpeed, Infinity, 0);
     acceleration = Math.min(acceleration, free);
-    if (vehicle.state === "leaving") vehicle.indicator = -1;
+    if (vehicle.state === "leaving") vehicle.indicator = vehicle.lateral < 0 ? 1 : -1;
     return Math.max(-EMERGENCY_DECELERATION, acceleration);
   }
 

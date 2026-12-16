@@ -6,6 +6,7 @@ import { findTool } from "../catalog";
 import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
 import {
   armDirections,
+  armFlowOf,
   crossSectionOf,
   DIRECTION_STEP,
   DIRECTIONS,
@@ -229,7 +230,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -328,6 +329,7 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
 
 function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, tileCount: number, title: string, summary: string, emptyReason: string): RoadProposal {
   dropStaleTrafficControls(changes);
+  dropBrokenOneWays(view, changes);
   pruneUnchanged(view, changes);
   const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [], blockingBuildingIds: [] } : validateChanges(view, changes);
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };
@@ -517,6 +519,139 @@ export function proposeDemolish(view: RoadView, tiles: TileCoordinate[]): RoadPr
   proposal.blockers = [];
   proposal.blockingBuildingIds = [];
   return proposal;
+}
+
+export interface OrderedStretch {
+  tiles: RoadTile[];
+  entryArms: Direction[];
+  lastExit: Direction;
+}
+
+export function orderedStretch(view: RoadView, tile: RoadTile): OrderedStretch | null {
+  const members = connectedRoadTiles(view, tile).map((coordinate) => view.get(coordinate.x, coordinate.z)!).filter(Boolean);
+  const inside = new Set(members.map((member) => tileKey(member.x, member.z)));
+  const pointsInside = (member: RoadTile, direction: Direction) => {
+    const step = DIRECTION_STEP[direction];
+    return inside.has(tileKey(member.x + step.dx, member.z + step.dz));
+  };
+  const first = members.find((member) => armDirections(member.connections).filter((direction) => pointsInside(member, direction)).length <= 1);
+  if (!first || armDirections(first.connections).length !== 2) return null;
+  const outward = armDirections(first.connections).find((direction) => !pointsInside(first, direction))!;
+  const tiles: RoadTile[] = [];
+  const entryArms: Direction[] = [];
+  let current: RoadTile | undefined = first;
+  let entry = outward;
+  while (current && tiles.length <= members.length) {
+    tiles.push(current);
+    entryArms.push(entry);
+    const exit: Direction = armDirections(current.connections).find((direction) => direction !== entry)!;
+    const step = DIRECTION_STEP[exit];
+    const next = view.get(current.x + step.dx, current.z + step.dz);
+    if (!next || !inside.has(tileKey(next.x, next.z)) || tiles.includes(next)) return { tiles, entryArms, lastExit: exit };
+    current = next;
+    entry = oppositeDirection(exit);
+  }
+  return null;
+}
+
+export function oneWayProblem(view: RoadView, stretch: OrderedStretch): string | null {
+  const firstTile = stretch.tiles[0];
+  if (firstTile.kind === "avenue") return "Avenues keep their central median. Make a street or small street one-way instead.";
+  if (stretch.tiles.some((tile) => tile.cityGate || isHighwayConnection(tile) || armDirections(tile.connections).length !== 2)) return "One-way works on a plain stretch of road between two junctions.";
+  const lastTile = stretch.tiles[stretch.tiles.length - 1];
+  for (const [endTile, outward] of [[firstTile, stretch.entryArms[0]], [lastTile, stretch.lastExit]] as const) {
+    const step = DIRECTION_STEP[outward];
+    const beyond = view.get(endTile.x + step.dx, endTile.z + step.dz);
+    if (!beyond || armDirections(beyond.connections).length < 3) return "A one-way street has to join a junction at both ends.";
+  }
+  return null;
+}
+
+function junctionStrandsTraffic(view: RoadView, junction: RoadTile): boolean {
+  const arms = armDirections(junction.connections);
+  if (arms.length < 3) return false;
+  const flows = arms.map((direction) => {
+    const step = DIRECTION_STEP[direction];
+    return armFlowOf(junction, direction, view.get(junction.x + step.dx, junction.z + step.dz));
+  });
+  return !flows.some((flow) => flow !== "out") || !flows.some((flow) => flow !== "in");
+}
+
+function oneWayDirectionsConsistent(stretch: OrderedStretch): boolean {
+  const forward = stretch.tiles.every((tile, index) => tile.oneWayFrom === stretch.entryArms[index]);
+  const backward = stretch.tiles.every((tile, index) => tile.oneWayFrom === (index === stretch.tiles.length - 1 ? stretch.lastExit : armDirections(tile.connections).find((direction) => direction !== stretch.entryArms[index])));
+  return forward || backward;
+}
+
+function dropBrokenOneWays(view: RoadView, changes: RoadChanges): void {
+  const overlay = new OverlayRoadView(view, changes);
+  const candidates = new Map<string, RoadTile>();
+  for (const [key, tile] of changes) {
+    const [x, z] = key.split(",").map(Number);
+    for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const near = overlay.get(x + dx, z + dz);
+      if (near && near.oneWayFrom !== undefined) candidates.set(tileKey(near.x, near.z), near);
+    }
+    if (tile && tile.oneWayFrom !== undefined) candidates.set(key, tile);
+  }
+  const checked = new Set<string>();
+  for (const candidate of candidates.values()) {
+    if (checked.has(tileKey(candidate.x, candidate.z))) continue;
+    const stretch = armDirections(candidate.connections).length === 2 ? orderedStretch(overlay, candidate) : null;
+    const members = stretch ? stretch.tiles : [candidate];
+    for (const member of members) checked.add(tileKey(member.x, member.z));
+    const healthy = stretch !== null && oneWayProblem(overlay, stretch) === null && oneWayDirectionsConsistent(stretch);
+    if (healthy) continue;
+    for (const member of members) {
+      if (member.oneWayFrom === undefined) continue;
+      const cleared = { ...member };
+      delete cleared.oneWayFrom;
+      changes.set(tileKey(member.x, member.z), cleared);
+    }
+  }
+}
+
+export type OneWayState = "two-way" | "forward" | "backward";
+
+export function oneWayStateOf(view: RoadView, tile: RoadTile): OneWayState {
+  if (tile.oneWayFrom === undefined) return "two-way";
+  const stretch = orderedStretch(view, tile);
+  if (!stretch) return "two-way";
+  const index = stretch.tiles.findIndex((member) => member.x === tile.x && member.z === tile.z);
+  return tile.oneWayFrom === stretch.entryArms[index] ? "forward" : "backward";
+}
+
+export function proposeOneWayAt(view: RoadView, coordinate: TileCoordinate): RoadProposal {
+  const tile = view.get(coordinate.x, coordinate.z);
+  return tile ? proposeOneWay(view, tile) : refusedProposal("One-Way", 1, "Tap a street between two junctions.");
+}
+
+export function proposeOneWay(view: RoadView, tile: RoadTile): RoadProposal {
+  const title = "One-Way";
+  const stretch = armDirections(tile.connections).length === 2 ? orderedStretch(view, tile) : null;
+  if (!stretch) return refusedProposal(title, 1, "One-way works on a plain stretch of road between two junctions.");
+  const problem = oneWayProblem(view, stretch);
+  if (problem) return refusedProposal(title, stretch.tiles.length, problem);
+  const current = oneWayStateOf(view, tile);
+  const nextState: OneWayState = current === "two-way" ? "forward" : current === "forward" ? "backward" : "two-way";
+  const changes: RoadChanges = new Map();
+  stretch.tiles.forEach((member, index) => {
+    const updated: RoadTile = { ...member };
+    const exit = index === stretch.tiles.length - 1 ? stretch.lastExit : armDirections(member.connections).find((direction) => direction !== stretch.entryArms[index])!;
+    if (nextState === "two-way") delete updated.oneWayFrom;
+    else updated.oneWayFrom = nextState === "forward" ? stretch.entryArms[index] : exit;
+    changes.set(tileKey(member.x, member.z), updated);
+  });
+  const overlay = new OverlayRoadView(view, changes);
+  const lastTile = stretch.tiles[stretch.tiles.length - 1];
+  for (const [endTile, outward] of [[stretch.tiles[0], stretch.entryArms[0]], [lastTile, stretch.lastExit]] as const) {
+    const step = DIRECTION_STEP[outward];
+    const junction = overlay.get(endTile.x + step.dx, endTile.z + step.dz);
+    if (junction && junctionStrandsTraffic(overlay, junction)) return refusedProposal(title, stretch.tiles.length, "That would leave a junction with no way in or no way out.", [junction]);
+  }
+  const price = catalogPrice("one-way").costUsd;
+  const summaries: Record<OneWayState, string> = { "two-way": "back to two-way", forward: "one-way", backward: "one-way, reversed" };
+  return finishProposal(view, changes, nextState === "two-way" ? 0 : price * 2, stretch.tiles.length, title, summaries[nextState], "Nothing to change here.");
 }
 
 export function connectedRoadTiles(view: RoadView, tile: RoadTile): TileCoordinate[] {

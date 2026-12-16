@@ -55,7 +55,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "traffic-light", category: "traffic", unlocked: true, name: "Traffic Light", costUsd: 4500, costUnit: "each", upkeepMonthlyUsd: 25 }),
   tool({ id: "crosswalk", category: "traffic", unlocked: true, name: "Crosswalk", costUsd: 400, costUnit: "each", upkeepMonthlyUsd: 2 }),
   tool({ id: "u-turn", category: "traffic", name: "U-Turn", costUsd: 2500, costUnit: "each", upkeepMonthlyUsd: 8 }),
-  tool({ id: "one-way", category: "traffic", name: "One-Way", costUsd: 150, costUnit: "each", upkeepMonthlyUsd: 1 }),
+  tool({ id: "one-way", category: "traffic", unlocked: true, name: "One-Way", costUsd: 150, costUnit: "each", upkeepMonthlyUsd: 1 }),
   tool({ id: "bus-bay", category: "traffic", name: "Bus Bay", costUsd: 2200, costUnit: "each", upkeepMonthlyUsd: 6 }),
   tool({ id: "parking-lot", category: "traffic", unlocked: true, name: "Parking Lot", costUsd: 60000, costUnit: "each", upkeepMonthlyUsd: 400, parkingBays: 48, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 6 }),
   tool({ id: "parking-garage", category: "traffic", unlocked: true, name: "Parking Garage", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 3800, parkingBays: 220, footprintTiles: { width: 2, depth: 3 }, influenceRadiusTiles: 6 }),

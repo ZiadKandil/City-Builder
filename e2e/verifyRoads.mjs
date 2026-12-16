@@ -163,6 +163,27 @@ await page.waitForTimeout(300);
 check((await roadAt(avenueEndX + 1, -10))?.lanesPerDirection === widenedLanes, "drawing the same road type straight on from its end continues the widening");
 await shot("r07d-extended");
 
+await page.mouse.click(5, 300);
+for (const [from, to] of [[[3, -22], [3, -17]], [[9, -22], [9, -17]], [[3, -20], [9, -20]]]) await page.evaluate(([from, to]) => window.cityGame.debugBuildRoad("street", from, to), [from, to]);
+await lookAt(6.5 * 16, -19.5 * 16, 160, 0);
+await page.waitForTimeout(700);
+const oneWayPoint = await screenOf(6, -20);
+await page.mouse.click(oneWayPoint.x, oneWayPoint.y + 4);
+await page.waitForTimeout(300);
+check(await visible("road-action-one-way"), "a street between two junctions offers One-way");
+const streetCardBox = await page.locator('[data-testid="road-card"]').boundingBox();
+check(streetCardBox.height <= 844 * 0.24, `road card with One-way stays compact (${Math.round(streetCardBox.height)}px)`);
+check((await clippedCardText()).length === 0, `no clipped text in the road card with One-way ${JSON.stringify(await clippedCardText())}`);
+await shot("r08-one-way-card");
+await tap("road-action-one-way");
+await page.waitForTimeout(300);
+const oneWayTile = await roadAt(6, -20);
+check(oneWayTile?.oneWayFrom === 2 || oneWayTile?.oneWayFrom === 8, `the street becomes one-way (${JSON.stringify(oneWayTile?.oneWayFrom)})`);
+check((await roadAt(4, -20))?.oneWayFrom === oneWayTile?.oneWayFrom, "the whole stretch between the junctions turns one-way together");
+await page.mouse.click(5, 300);
+await page.waitForTimeout(300);
+await shot("r09-one-way-arrows");
+
 await lookAt(344, -64, 220, 1);
 await page.waitForTimeout(700);
 await tap("dock-roads");

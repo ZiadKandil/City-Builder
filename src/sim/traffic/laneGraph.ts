@@ -1,6 +1,10 @@
 import { armTrim, cornerCentrelineRadius, layoutTile, neighbourOf, shapeOf, type RoadView, type TileLayout } from "../roads/roadLayout";
 import {
   armDirections,
+  armFlowOf,
+  travelLaneCount,
+  travelLaneOffset,
+  type ArmFlow,
   crossSectionAsStraight,
   crossSectionOf,
   DIRECTION_STEP,
@@ -16,7 +20,7 @@ import {
   type Direction,
   type RoadTile,
 } from "../roads/roadTypes";
-import { LANE_WIDTH_METRES, PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
+import { PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import { findHighwayConnections, rampSegments, type Carriageway, type RampRole } from "../highway/highwayLayout";
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
 
@@ -139,7 +143,7 @@ const ARC_SEGMENTS = 10;
 const TURN_SEGMENTS = 12;
 
 function laneOffset(section: CrossSection, laneIndex: number): number {
-  return section.medianHalf + (laneIndex + 0.5) * LANE_WIDTH_METRES;
+  return travelLaneOffset(section, laneIndex);
 }
 
 function kerbRelative(laneIndex: number, fromCount: number, toCount: number): number {
@@ -285,6 +289,10 @@ class LaneGraphBuilder {
     }
   }
 
+  private flow(tile: RoadTile, direction: Direction): ArmFlow {
+    return armFlowOf(tile, direction, neighbourOf(this.view, tile, direction));
+  }
+
   private buildTile(tile: RoadTile): void {
     const layout = layoutTile(this.view, tile);
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
@@ -307,6 +315,7 @@ class LaneGraphBuilder {
     const tile = layout.tile;
     const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
     for (const travel of armDirections(tile.connections)) {
+      if (this.flow(tile, travel) === "in" || this.flow(tile, oppositeDirection(travel)) === "out") continue;
       const forwardArm = layout.arms.find((arm) => arm.direction === travel)!;
       const backArm = layout.arms.find((arm) => arm.direction === oppositeDirection(travel))!;
       const forwardOpen = forwardArm.end - forwardArm.start > 0.01;
@@ -318,8 +327,8 @@ class LaneGraphBuilder {
       const right = rightOf(along);
       const own = crossSectionAsStraight(tile, travel);
       const upstream = this.upstreamSection(tile, travel);
-      const ownCount = own.lanesPerDirection;
-      const upstreamCount = upstream.lanesPerDirection;
+      const ownCount = travelLaneCount(own);
+      const upstreamCount = travelLaneCount(upstream);
       const groupKey = `${tileKey(tile.x, tile.z)}:${travel}`;
       const created: LaneLink[] = [];
       const pairs: Array<{ entry: number; lane: number }> = [];
@@ -340,11 +349,17 @@ class LaneGraphBuilder {
   }
 
   private addParkingBays(layout: TileLayout, centre: PathPoint, travel: Direction, created: LaneLink[], section: CrossSection): void {
-    const kerbLink = created.find((link) => link.laneIndex === section.lanesPerDirection - 1);
+    this.addParkingBaysOnSide(layout, centre, travel, created, section, 1);
+    if (section.oneWay) this.addParkingBaysOnSide(layout, centre, travel, created, section, -1);
+  }
+
+  private addParkingBaysOnSide(layout: TileLayout, centre: PathPoint, travel: Direction, created: LaneLink[], section: CrossSection, side: 1 | -1): void {
+    const kerbLane = side === 1 ? travelLaneCount(section) - 1 : 0;
+    const kerbLink = created.find((link) => link.laneIndex === kerbLane);
     if (!kerbLink) return;
     const along = stepVector(travel);
     const right = rightOf(along);
-    const bayLateral = section.carriagewayHalf - PARKING_LANE_WIDTH_METRES / 2;
+    const bayLateral = side * (section.carriagewayHalf - PARKING_LANE_WIDTH_METRES / 2);
     for (const arm of layout.arms) {
       if (arm.parkingBuildOut || arm.end - arm.start < PARKING_BAY_LENGTH_METRES - 0.1) continue;
       const sign = arm.direction === travel ? 1 : -1;
@@ -359,7 +374,7 @@ class LaneGraphBuilder {
         headingZ: along.z,
         linkId: kerbLink.id,
         alongLink: projection.along,
-        sideOffset: bayLateral - laneOffset(section, section.lanesPerDirection - 1),
+        sideOffset: bayLateral - laneOffset(section, kerbLane),
       });
     }
   }
@@ -371,17 +386,18 @@ class LaneGraphBuilder {
     const radius = cornerCentrelineRadius(section);
     const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
     for (const [entryArm, exitArm] of [[first.direction, second.direction], [second.direction, first.direction]] as const) {
+      if (this.flow(tile, entryArm) === "out" || this.flow(tile, exitArm) === "in") continue;
       const entryVector = stepVector(entryArm);
       const exitVector = stepVector(exitArm);
       const pivot = { x: centre.x + (entryVector.x + exitVector.x) * radius, z: centre.z + (entryVector.z + exitVector.z) * radius };
       const travelIn = { x: -entryVector.x, z: -entryVector.z };
       const groupKey = `${tileKey(tile.x, tile.z)}:${entryArm}`;
       const created: LaneLink[] = [];
-      for (let lane = 0; lane < section.lanesPerDirection; lane++) {
+      for (let lane = 0; lane < travelLaneCount(section); lane++) {
         const offset = laneOffset(section, lane);
         const start = offsetPoint(centre, entryVector, radius, rightOf(travelIn), offset);
         const end = offsetPoint(centre, exitVector, radius, rightOf(exitVector), offset);
-        const link = this.addLink(tile, arcPoints(pivot, start, end, ARC_SEGMENTS), speed, lane, section.lanesPerDirection, turnBetween(entryArm, exitArm), groupKey, null);
+        const link = this.addLink(tile, arcPoints(pivot, start, end, ARC_SEGMENTS), speed, lane, travelLaneCount(section), turnBetween(entryArm, exitArm), groupKey, null);
         if (link) created.push(link);
       }
       for (const link of created) {
@@ -393,7 +409,7 @@ class LaneGraphBuilder {
   private buildDeadEnd(layout: TileLayout, centre: PathPoint): void {
     const tile = layout.tile;
     const arm = layout.arms[0];
-    if (!arm) return;
+    if (!arm || this.flow(tile, arm.direction) !== "both") return;
     const section = arm.section;
     const outward = stepVector(arm.direction);
     const inward = { x: -outward.x, z: -outward.z };
@@ -435,12 +451,13 @@ class LaneGraphBuilder {
       const approach = arm.direction;
       const incoming = armInfo.get(approach)!;
       const travel = { x: -stepVector(approach).x, z: -stepVector(approach).z };
-      const inCount = incoming.section.lanesPerDirection;
+      const inCount = travelLaneCount(incoming.section);
+      const canEnter = this.flow(tile, approach) !== "out";
       for (const exitArm of layout.arms) {
         const exit = exitArm.direction;
-        if (exit === approach) continue;
+        if (exit === approach || !canEnter || this.flow(tile, exit) === "in") continue;
         const outgoing = armInfo.get(exit)!;
-        const outCount = outgoing.section.lanesPerDirection;
+        const outCount = travelLaneCount(outgoing.section);
         const turn = turnBetween(approach, exit);
         const exitVector = stepVector(exit);
         for (let lane = 0; lane < inCount; lane++) {

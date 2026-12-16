@@ -13,6 +13,7 @@ export interface RoadTile {
   trafficLights?: boolean;
   crossing?: boolean;
   cityGate?: boolean;
+  oneWayFrom?: Direction;
 }
 
 export type Direction = 1 | 2 | 4 | 8;
@@ -89,9 +90,10 @@ export interface CrossSection {
   pavementWidth: number;
   carriagewayHalf: number;
   corridorHalf: number;
+  oneWay: boolean;
 }
 
-export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections">): CrossSection {
+export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections" | "oneWayFrom">): CrossSection {
   const medianHalf = tile.kind === "avenue" ? MEDIAN_WIDTH_METRES / 2 : 0;
   const parkingAllowedHere = tile.parking && isStraight(tile.connections);
   const parkingWidth = parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;
@@ -105,6 +107,7 @@ export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection"
     pavementWidth,
     carriagewayHalf,
     corridorHalf: carriagewayHalf + pavementWidth,
+    oneWay: tile.oneWayFrom !== undefined && medianHalf === 0,
   };
 }
 
@@ -115,7 +118,24 @@ export function crossSectionAsStraight(tile: RoadTile, direction: Direction): Cr
 
 export function describeLanes(tile: RoadTile): string {
   const total = tile.lanesPerDirection * 2;
-  return `${total} lane${total === 1 ? "" : "s"}`;
+  return `${total} lane${total === 1 ? "" : "s"}${tile.oneWayFrom !== undefined ? " one-way" : ""}`;
+}
+
+export function travelLaneCount(section: CrossSection): number {
+  return section.oneWay ? section.lanesPerDirection * 2 : section.lanesPerDirection;
+}
+
+export function travelLaneOffset(section: CrossSection, laneIndex: number): number {
+  if (section.oneWay) return (laneIndex + 0.5 - section.lanesPerDirection) * LANE_WIDTH_METRES;
+  return section.medianHalf + (laneIndex + 0.5) * LANE_WIDTH_METRES;
+}
+
+export type ArmFlow = "both" | "in" | "out";
+
+export function armFlowOf(tile: RoadTile, direction: Direction, neighbour: RoadTile | undefined): ArmFlow {
+  if (tile.oneWayFrom !== undefined && connectionCount(tile.connections) === 2) return direction === tile.oneWayFrom ? "in" : "out";
+  if (!neighbour || neighbour.oneWayFrom === undefined || connectionCount(neighbour.connections) !== 2) return "both";
+  return neighbour.oneWayFrom === oppositeDirection(direction) ? "out" : "in";
 }
 
 export function sameProfile(first: RoadTile, second: RoadTile): boolean {
