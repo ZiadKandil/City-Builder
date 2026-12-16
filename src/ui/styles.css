@@ -827,6 +827,11 @@ body.report-open .rotate-button {
 
 .road-actions {
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.road-actions .card-button {
+  flex: 1 1 62px;
 }
 
 .card-button.compact {

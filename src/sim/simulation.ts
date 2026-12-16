@@ -38,6 +38,9 @@ export interface UndoResult {
   buildingsChanged: boolean;
 }
 
+const MOST_POLLUTION_ABSORBED = 0.6;
+const GREENERY_HALF_ABSORPTION = 6;
+
 export class Simulation {
   private accumulatedSeconds = 0;
   private rankingCache: { month: number; statisticsKey: string; name: string; table: RankingTable } | null = null;
@@ -185,7 +188,9 @@ export class Simulation {
   private refreshPollution(): void {
     const statistics = this.world.statistics;
     const industryShare = this.life && statistics.population > 0 ? this.life.industrialPollutionWorkers / statistics.population : 0;
-    statistics.pollutionPercent = Math.round(Math.min(100, industryShare * 60 + statistics.trafficCongestionPercent * 0.3));
+    const greenery = this.life?.greenery ?? 0;
+    const absorbedShare = Math.min(MOST_POLLUTION_ABSORBED, greenery / (greenery + GREENERY_HALF_ABSORPTION + statistics.population / 1500));
+    statistics.pollutionPercent = Math.round(Math.min(100, (industryShare * 60 + statistics.trafficCongestionPercent * 0.3) * (1 - absorbedShare)));
   }
 
   private tripPlan(life: CityLifeAssessment): TripPlan {

@@ -1,5 +1,5 @@
 import { formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, UPGRADE_COST_PER_TILE_USD, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
 import { describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
@@ -32,6 +32,8 @@ const TRAFFIC_CONTROL_TOOLS: Record<string, TrafficControl> = {
   crosswalk: "crosswalk",
 };
 
+const EXTEND_TOOL_ID = "extend-road";
+
 const TAP_TOOLS = new Set(["slip-roads", "city-gate", ...Object.keys(TRAFFIC_CONTROL_TOOLS)]);
 
 const FLOW_DESCRIPTIONS = {
@@ -62,7 +64,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
+  return tool.id in ROAD_TOOL_SPECS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
 }
 
 export class RoadTools {
@@ -74,6 +76,7 @@ export class RoadTools {
   private proposal: RoadProposal | null = null;
   private inspectedTile: RoadTile | null = null;
   private hintShown = new Set<string>();
+  private extendProfile: RoadBuildSpec | null = null;
 
   constructor(private readonly context: RoadToolContext) {}
 
@@ -92,6 +95,7 @@ export class RoadTools {
     }
     this.closeInspector();
     this.clearPreview();
+    if (tool.id !== EXTEND_TOOL_ID) this.extendProfile = null;
     this.activeTool = tool;
     this.context.activeToolBar.show(tool.name);
     this.context.onToolChanged(tool);
@@ -176,8 +180,13 @@ export class RoadTools {
     if (!tool || !this.dragStart || !this.dragEnd) return null;
     const network = this.context.simulation().roads;
     const path = planPath(this.dragStart, this.dragEnd);
+    if (tool.id === EXTEND_TOOL_ID && this.extendProfile) return proposeRoad(network, path, this.extendProfile);
     const roadSpec = ROAD_TOOL_SPECS[tool.id];
-    if (roadSpec) return proposeRoad(network, path, { ...roadSpec, costPerTileUsd: tool.costUsd });
+    if (roadSpec) {
+      const continued = continuesStraightFrom(network, path);
+      const sameProfile = continued && continued.kind === roadSpec.kind && continued.parking === roadSpec.parking;
+      return proposeRoad(network, path, sameProfile ? extensionSpec(continued) : { ...roadSpec, costPerTileUsd: tool.costUsd });
+    }
     const upgrade = UPGRADE_TOOLS[tool.id];
     if (upgrade) return proposeUpgrade(network, path, upgrade);
     if (tool.id === "remove-road") return proposeDemolish(network, path);
@@ -223,7 +232,7 @@ export class RoadTools {
     if (baysAdded > 0) detailLines.push(`+${baysAdded} parking bays`);
     if (baysAdded < 0) detailLines.push(`${baysAdded} parking bays`);
     const newTiles = [...proposal.changes.values()].filter((tile): tile is RoadTile => tile !== null);
-    if (this.activeTool && this.activeTool.id in ROAD_TOOL_SPECS && newTiles.some((tile) => !tile.pavement)) {
+    if (this.activeTool && (this.activeTool.id in ROAD_TOOL_SPECS || this.activeTool.id === EXTEND_TOOL_ID) && newTiles.some((tile) => !tile.pavement)) {
       warning = "No pavement: people will walk on the road and slow traffic.";
     }
     const isRemoval = this.activeTool?.id === "remove-road";
@@ -291,6 +300,14 @@ export class RoadTools {
     return true;
   }
 
+  private startExtending(tile: RoadTile): void {
+    const profile = extensionSpec(tile);
+    const tool = extendToolFor(tile, profile.costPerTileUsd);
+    this.activeTool = null;
+    this.select(tool);
+    this.extendProfile = profile;
+  }
+
   closeInspector(): void {
     if (!this.inspectedTile) return;
     this.inspectedTile = null;
@@ -337,6 +354,7 @@ export class RoadTools {
           { id: "pavement", label: "Pavement", detail: tile.pavement ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.pavement * tileCount), enabled: !tile.pavement },
           { id: "parking", label: "Parking", detail: tile.parking ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.parking * tileCount), enabled: !tile.parking },
           { id: "widen", label: "Widen", detail: formatUsd(UPGRADE_COST_PER_TILE_USD.widen * tileCount), enabled: true },
+          { id: "extend", label: "Extend", detail: `${formatUsd(extensionSpec(tile).costPerTileUsd)}/tile`, enabled: true },
           ...controlActions,
           { id: "remove", label: "Remove", detail: "Free", enabled: true },
         ],
@@ -347,6 +365,10 @@ export class RoadTools {
   }
 
   private applyInspectorAction(actionId: string, segment: TileCoordinate[], tile: RoadTile): void {
+    if (actionId === "extend") {
+      this.startExtending(tile);
+      return;
+    }
     const simulation = this.context.simulation();
     const roads = simulation.roads;
     const proposal = inspectorProposal(actionId, roads, segment, tile);
@@ -364,6 +386,11 @@ export class RoadTools {
   }
 }
 
+function extendToolFor(tile: RoadTile, costPerTileUsd: number): ToolDefinition {
+  const kindLabel = tile.parking ? `${ROAD_KIND_LABELS[tile.kind]} + Parking` : ROAD_KIND_LABELS[tile.kind];
+  return { id: EXTEND_TOOL_ID, category: "roads", name: `Extend ${kindLabel}`, costUsd: costPerTileUsd, costUnit: "tile", upkeepMonthlyUsd: 0, unlocked: true };
+}
+
 function inspectorProposal(actionId: string, roads: Simulation["roads"], segment: TileCoordinate[], tile: RoadTile): RoadProposal {
   if (actionId === "remove") return proposeDemolish(roads, segment);
   if (actionId === "remove-traffic-light") return proposeTrafficControlRemoval(roads, tile, "traffic-light");
@@ -377,6 +404,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "crosswalk") return "Tap a straight piece of road.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
+  if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";
 }

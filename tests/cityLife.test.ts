@@ -5,6 +5,7 @@ import { overlappingVehiclePairs, pedestriansInsideVehicles } from "./support/tr
 import { gridCity } from "./support/testCity";
 import { addUtilities, livedInCity, placeFinished, simulationWithRoads } from "./support/livedInCity";
 import type { Simulation } from "../src/sim/simulation";
+import { localLivingFactor } from "../src/sim/life/cityLife";
 
 const STEPS_PER_GAME_HOUR = 100;
 
@@ -131,6 +132,22 @@ describe("city life", () => {
     expect(roles("ambulance")).toEqual(new Set(["home", "hospital"]));
     expect(serviceStopsFarFromEntrance).toBe(0);
   }, 180000);
+
+  it("makes homes beside heavy industry less wanted and homes beside green space more wanted", () => {
+    expect(localLivingFactor(0, 0)).toBe(1);
+    expect(localLivingFactor(1, 0)).toBeLessThan(0.8);
+    expect(localLivingFactor(0, 1)).toBeGreaterThan(1);
+    expect(localLivingFactor(10, 0)).toBeGreaterThanOrEqual(0.4);
+    const { simulation } = livedInCity();
+    runHours(simulation, 2);
+    const homes = [...simulation.life.byBuilding.values()].filter((life) => life.role === "home");
+    const nearFactory = homes.reduce((best, life) => (life.nearbyNuisance > best.nearbyNuisance ? life : best));
+    expect(nearFactory.nearbyNuisance).toBeGreaterThan(0);
+    const parkId = [[8, 14], [2, 11], [5, 11], [8, 11], [9, 14], [2, 17], [5, 17]].map((anchor) => placeFinished(simulation, "playground", anchor as [number, number])).find((id) => id !== null) ?? null;
+    expect(parkId).not.toBeNull();
+    runHours(simulation, 1);
+    expect(Math.max(...[...simulation.life.byBuilding.values()].filter((life) => life.role === "home").map((life) => life.nearbyGreenery))).toBeGreaterThan(0);
+  }, 60000);
 
   it("upgrades a version-6 save with empty city-life figures and empty buildings", () => {
     const upgraded = migrateSave({ version: 6, world: { statistics: { population: 0 }, buildings: [{ id: 1, typeId: "cafe", x: 0, z: 0, facing: 4, constructionStartMinutes: 0, variant: 1 }] } }) as unknown as { version: number; world: { statistics: Record<string, number>; buildings: Array<{ occupants: number }> } };

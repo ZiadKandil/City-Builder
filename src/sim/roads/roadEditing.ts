@@ -46,6 +46,33 @@ export interface RoadBuildSpec {
   kind: RoadKind;
   parking: boolean;
   costPerTileUsd: number;
+  lanesPerDirection?: number;
+  pavement?: boolean;
+}
+
+const ROAD_TOOL_FOR_PROFILE: Record<RoadKind, string> = { "small-street": "small-street", street: "street", avenue: "avenue" };
+
+export function extensionSpec(tile: RoadTile): RoadBuildSpec {
+  const baseToolId = tile.kind === "street" && tile.parking ? "street-parking" : ROAD_TOOL_FOR_PROFILE[tile.kind];
+  const extraLanes = tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind];
+  const extraParking = tile.parking && baseToolId !== "street-parking" ? UPGRADE_COST_PER_TILE_USD.parking : 0;
+  const extraPavement = tile.pavement && !defaultPavementFor(tile.kind) ? UPGRADE_COST_PER_TILE_USD.pavement : 0;
+  return {
+    kind: tile.kind,
+    parking: tile.parking,
+    lanesPerDirection: tile.lanesPerDirection,
+    pavement: tile.pavement,
+    costPerTileUsd: catalogPrice(baseToolId).costUsd + extraLanes * UPGRADE_COST_PER_TILE_USD.widen + extraParking + extraPavement,
+  };
+}
+
+export function continuesStraightFrom(view: RoadView, path: TileCoordinate[]): RoadTile | null {
+  if (path.length < 2) return null;
+  const start = view.get(path[0].x, path[0].z);
+  if (!start) return null;
+  const outgoing = directionBetween(path[0], path[1]);
+  const axis = outgoing | oppositeDirection(outgoing);
+  return (start.connections & ~axis) === 0 ? start : null;
 }
 
 export const UPGRADE_COST_PER_TILE_USD: Record<RoadUpgrade, number> = { pavement: 300, parking: 650, widen: 1000 };
@@ -347,24 +374,26 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
     const incoming = previous ? directionBetween(coordinate, previous) : null;
     const outgoing = next ? directionBetween(coordinate, next) : null;
     const pathMask = (incoming ?? 0) | (outgoing ?? 0);
+    const wantedLanes = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], spec.lanesPerDirection ?? 0);
+    const wantedPavement = spec.pavement ?? defaultPavementFor(spec.kind);
     const tile: RoadTile = existing ?? {
       x: coordinate.x,
       z: coordinate.z,
       kind: spec.kind,
       connections: 0,
-      pavement: defaultPavementFor(spec.kind),
+      pavement: wantedPavement,
       parking: spec.parking,
-      lanesPerDirection: MIN_LANES_PER_DIRECTION[spec.kind],
+      lanesPerDirection: wantedLanes,
     };
     let paid = !existing;
     if (existing) {
       const alongSameAxis = isStraight(existing.connections | pathMask) || existing.connections === 0;
-      const differs = existing.kind !== spec.kind || existing.parking !== spec.parking;
+      const differs = existing.kind !== spec.kind || existing.parking !== spec.parking || existing.lanesPerDirection < wantedLanes || (wantedPavement && !existing.pavement);
       if (alongSameAxis && differs) {
         tile.kind = spec.kind;
         tile.parking = spec.parking;
-        tile.pavement = tile.pavement || defaultPavementFor(spec.kind);
-        tile.lanesPerDirection = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], tile.lanesPerDirection);
+        tile.pavement = tile.pavement || wantedPavement;
+        tile.lanesPerDirection = Math.max(wantedLanes, tile.lanesPerDirection);
         paid = true;
       } else if (!alongSameAxis && ROAD_KIND_RANK[spec.kind] > ROAD_KIND_RANK[existing.kind]) {
         tile.kind = spec.kind;

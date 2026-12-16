@@ -4,6 +4,7 @@ import { cityHall, communityCentre, fireStation, hospital, park, policeStation, 
 import { carPlant, chemicalPlant, foodProcessing, logisticsDepot, recyclingCentre, steelMill, warehouse, workshop } from "./industryModels";
 import { gatedCompound, officeSkyscraper, residentialSkyscraper, techPark, villa } from "./towerAndLuxuryModels";
 import { gasPowerPlant, pumpingStation, solarFarm, waterTower, waterTreatment, windTurbine } from "./utilityModels";
+import { botanicalGarden, communityGarden, dogPark, playground, pond, skatePark, sportsField, urbanForest } from "./natureModels";
 import { bakery, bowlingArcade, cafe, cinema, clockTower, fountainPlaza, gymSports, museum, observationTower, restaurant, shoppingMall, theatre } from "./leisureModels";
 
 export const MODEL_VARIANTS = 4;
@@ -54,6 +55,14 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "wind-turbine": () => windTurbine(),
   "solar-farm": () => solarFarm(),
   "gas-power-plant": () => gasPowerPlant(),
+  playground: () => playground(),
+  "community-garden": () => communityGarden(),
+  "dog-park": () => dogPark(),
+  "skate-park": () => skatePark(),
+  "sports-field": () => sportsField(),
+  pond: () => pond(),
+  "urban-forest": () => urbanForest(),
+  "botanical-garden": () => botanicalGarden(),
 };
 
 const VARIED_TYPES = new Set(["apartment-building", "apartment-tower", "corner-shops", "supermarket", "office-block", "park", "cafe", "restaurant", "residential-skyscraper", "office-skyscraper", "villa", "warehouse"]);

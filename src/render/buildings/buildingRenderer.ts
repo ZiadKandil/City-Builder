@@ -64,6 +64,10 @@ export class BuildingRenderer {
   private readonly instanced = new Map<string, InstancedGroup>();
   private readonly sites = new Map<number, { site: ConstructionSite; signature: string }>();
   private completedSignature = "";
+  private forecourtSignature = "";
+  private forecourts: InstancedMesh | null = null;
+  private readonly forecourtGeometry = new BoxGeometry(1, 0.08, 1);
+  private readonly forecourtMaterial = new MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.95 });
   private ghost: Group | null = null;
   private selection: Group | null = null;
   private blockers: Group | null = null;
@@ -93,6 +97,34 @@ export class BuildingRenderer {
       this.rebuildInstances(complete);
     }
     this.updateSites(building, elapsedMinutes, timeSeconds);
+    this.updateForecourts([...complete, ...building]);
+  }
+
+  private updateForecourts(buildings: Building[]): void {
+    const paved = buildings.filter((entry) => entry.forecourt);
+    const signature = paved.map((entry) => `${entry.id}:${JSON.stringify(entry.forecourt)}`).join("|");
+    if (signature === this.forecourtSignature) return;
+    this.forecourtSignature = signature;
+    if (this.forecourts) {
+      this.root.remove(this.forecourts);
+      this.forecourts.dispose();
+      this.forecourts = null;
+    }
+    if (paved.length === 0) return;
+    const mesh = new InstancedMesh(this.forecourtGeometry, this.forecourtMaterial, paved.length);
+    const holder = new Object3D();
+    paved.forEach((entry, index) => {
+      const area = entry.forecourt!;
+      holder.position.set((area.minX + area.maxX) / 2, 0.04, (area.minZ + area.maxZ) / 2);
+      holder.scale.set(area.maxX - area.minX, 1, area.maxZ - area.minZ);
+      holder.updateMatrix();
+      mesh.setMatrixAt(index, holder.matrix);
+    });
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.name = "forecourts";
+    this.forecourts = mesh;
+    this.root.add(mesh);
   }
 
   private signMaterial(sign: BuildingModel["signs"][number]): MeshStandardMaterial {

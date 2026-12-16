@@ -1,4 +1,4 @@
-import { buildingCentre, definitionOf, isComplete, lotRectangle, specOf, type Building } from "../buildings/buildingTypes";
+import { buildingCentre, definitionOf, footprintTiles, isComplete, lotRectangle, nuisanceOf, specOf, type Building } from "../buildings/buildingTypes";
 import { staffedShare } from "../buildings/serviceCoverage";
 import { EAST, NORTH, SOUTH, WEST } from "../roads/roadTypes";
 import type { ServiceCoverage, ServiceKind } from "../worldState";
@@ -35,6 +35,8 @@ export interface BuildingLife {
   parkingSatisfaction: number;
   visitorsPerDay: number;
   privateParking: boolean;
+  nearbyNuisance: number;
+  nearbyGreenery: number;
   blocker: LifeBlocker | null;
 }
 
@@ -61,6 +63,7 @@ export interface CityLifeAssessment {
   commute: { walkPercent: number; carPercent: number; busPercent: number };
   monthlyIncomeUsd: number;
   industrialPollutionWorkers: number;
+  greenery: number;
   water: UtilityBalance;
   power: UtilityBalance;
 }
@@ -82,6 +85,12 @@ const POLLUTION_WEIGHT = { office: 0, light: 0.4, heavy: 1.2 } as const;
 const WORKER_TAX_PER_MONTH_USD = 20;
 const ESSENTIAL_SERVICES: ServiceKind[] = ["police", "fire", "health", "education"];
 const LEISURE_SERVICES: ServiceKind[] = ["entertainment", "parks", "civic"];
+const NUISANCE_REACH_METRES = 220;
+const GREENERY_REACH_METRES = 160;
+const NUISANCE_PENALTY = 0.3;
+const GREENERY_BONUS = 0.08;
+const LOWEST_LOCAL_FACTOR = 0.4;
+const HIGHEST_LOCAL_FACTOR = 1.15;
 const MOVE_IN_SHARE_PER_HOUR = 0.1;
 const MOVE_OUT_SHARE_PER_HOUR = 0.04;
 const STAFF_CHANGE_SHARE_PER_HOUR = 0.15;
@@ -133,10 +142,36 @@ function nearbyBays(entrance: { x: number; z: number }, bays: BayPosition[]): nu
     .map((entry) => entry.id);
 }
 
+export function localLivingFactor(nuisance: number, greenery: number): number {
+  return Math.min(HIGHEST_LOCAL_FACTOR, Math.max(LOWEST_LOCAL_FACTOR, 1 - NUISANCE_PENALTY * nuisance + GREENERY_BONUS * greenery));
+}
+
 function homeDesirability(life: BuildingLife, services: Record<ServiceKind, ServiceCoverage>): number {
   const essentials = ESSENTIAL_SERVICES.reduce((total, kind) => total + serviceShare(services, kind), 0) / ESSENTIAL_SERVICES.length;
   const leisure = Math.max(...LEISURE_SERVICES.map((kind) => serviceShare(services, kind)));
-  return 0.4 + 0.25 * life.parkingSatisfaction + 0.25 * essentials + 0.1 * leisure;
+  return (0.4 + 0.25 * life.parkingSatisfaction + 0.25 * essentials + 0.1 * leisure) * localLivingFactor(life.nearbyNuisance, life.nearbyGreenery);
+}
+
+function falloff(distance: number, reach: number): number {
+  return Math.max(0, 1 - distance / reach);
+}
+
+function measureSurroundings(inputs: LifeInputs, byBuilding: Map<number, BuildingLife>): number {
+  const sources = inputs.buildings
+    .filter((building) => isComplete(building, inputs.elapsedMinutes))
+    .map((building) => ({ centre: buildingCentre(building), nuisance: nuisanceOf(building.typeId), greenery: specOf(building.typeId).greenery * footprintTiles(building).length }))
+    .filter((source) => source.nuisance > 0 || source.greenery > 0);
+  for (const building of inputs.buildings) {
+    const life = byBuilding.get(building.id)!;
+    if (life.role !== "home") continue;
+    const centre = buildingCentre(building);
+    for (const source of sources) {
+      const distance = Math.hypot(source.centre.x - centre.x, source.centre.z - centre.z);
+      life.nearbyNuisance += source.nuisance * falloff(distance, NUISANCE_REACH_METRES);
+      life.nearbyGreenery += (source.greenery / 4) * falloff(distance, GREENERY_REACH_METRES);
+    }
+  }
+  return sources.reduce((total, source) => total + source.greenery, 0);
 }
 
 function workplaceStaffingShare(life: BuildingLife): number {
@@ -166,10 +201,13 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
       parkingSatisfaction: 0,
       visitorsPerDay: isDone ? definitionOf(building.typeId).visitors ?? 0 : 0,
       privateParking: specOf(building.typeId).privateParking,
+      nearbyNuisance: 0,
+      nearbyGreenery: 0,
       blocker: null,
     });
   }
   shareBaysByDemand(byBuilding);
+  const greenery = measureSurroundings(inputs, byBuilding);
 
   const homes = [...byBuilding.values()].filter((life) => life.role === "home");
   const workplaces = [...byBuilding.values()].filter((life) => life.role === "work");
@@ -253,6 +291,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     commute: commuteShares(homes, workplaces, busServiceRunning),
     monthlyIncomeUsd: (population - luxuryResidents) * RESIDENT_TAX_PER_MONTH_USD + luxuryResidents * LUXURY_RESIDENT_TAX_PER_MONTH_USD + employed * WORKER_TAX_PER_MONTH_USD,
     industrialPollutionWorkers,
+    greenery,
     water: { supply: Math.round(water.supply), demand: Math.round(water.demand) },
     power: { supply: Math.round(power.supply * 10) / 10, demand: Math.round(power.demand * 10) / 10 },
   };

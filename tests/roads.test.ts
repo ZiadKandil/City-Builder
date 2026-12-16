@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
-import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
+import { computeRoadTotals, planPath, proposeDemolish, proposeRoad, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, extensionSpec, type RoadBuildSpec } from "../src/sim/roads/roadEditing";
 import { EAST, NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { layoutTile } from "../src/sim/roads/roadLayout";
 import { pointInsideRoad } from "../src/sim/roads/roadFootprint";
@@ -24,6 +24,39 @@ describe("road paths", () => {
   it("shortens when the drag comes back", () => {
     expect(planPath({ x: 0, z: 0 }, { x: 2, z: 0 })).toHaveLength(3);
     expect(planPath({ x: 0, z: 0 }, { x: 1, z: 0 })).toHaveLength(2);
+  });
+});
+
+describe("extending roads", () => {
+  function widenedStreet(): RoadNetwork {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [4, 0], STREET_PARKING);
+    for (let times = 0; times < 2; times++) network.apply(proposeUpgrade(network, connectedRoadTiles(network, network.get(2, 0)!), "widen").changes);
+    return network;
+  }
+
+  it("continues a widened street with the same lanes, parking and pavement", () => {
+    const network = widenedStreet();
+    const original = network.get(4, 0)!;
+    const spec = extensionSpec(original);
+    expect(spec.costPerTileUsd).toBe(1400 + 2 * 1000);
+    const proposal = build(network, [4, 0], [8, 0], spec);
+    expect(proposal.valid).toBe(true);
+    expect(proposal.costUsd).toBe(4 * spec.costPerTileUsd);
+    for (let x = 5; x <= 8; x++) {
+      const tile = network.get(x, 0)!;
+      expect(tile.lanesPerDirection).toBe(original.lanesPerDirection);
+      expect(tile.parking).toBe(true);
+      expect(tile.pavement).toBe(original.pavement);
+    }
+    expect(network.get(4, 0)!.connections).toBe(EAST | WEST);
+  });
+
+  it("recognises a drag that carries straight on from a road but not a branch off its side", () => {
+    const network = widenedStreet();
+    expect(continuesStraightFrom(network, planPath({ x: 4, z: 0 }, { x: 7, z: 0 }))).toBe(network.get(4, 0));
+    expect(continuesStraightFrom(network, planPath({ x: 2, z: 0 }, { x: 2, z: 4 }))).toBeNull();
+    expect(continuesStraightFrom(network, planPath({ x: 4, z: 3 }, { x: 7, z: 3 }))).toBeNull();
   });
 });
 

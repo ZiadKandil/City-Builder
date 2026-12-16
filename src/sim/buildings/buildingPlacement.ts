@@ -2,7 +2,7 @@ import { isHighwayRow } from "../highway/highwayLayout";
 import { cityGatePillarRectangles } from "../roads/cityGateLayout";
 import { rectanglesOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
 import type { RoadView } from "../roads/roadLayout";
-import { DIRECTIONS, EAST, NORTH, reachInTiles, ROAD_KIND_RANK, SOUTH, tileKey, type Direction, type RoadTile } from "../roads/roadTypes";
+import { DIRECTION_STEP, DIRECTIONS, EAST, NORTH, reachInTiles, ROAD_KIND_RANK, SOUTH, tileKey, WEST, type Direction, type RoadTile } from "../roads/roadTypes";
 import { METRES_PER_TILE } from "../units";
 import type { BuildingView } from "./buildingSet";
 import { defaultSolidRectangle, definitionOf, footprintTiles, frontTiles, lotRectangle, originForAnchor, solidRectangle, type Building } from "./buildingTypes";
@@ -30,7 +30,9 @@ interface PlacementProblem {
   blockingRoads: RoadTile[];
 }
 
-const FRONT_REACH_METRES = 2;
+const FRONT_REACH_METRES = 12;
+const SMALLEST_FORECOURT_METRES = 0.5;
+const FURTHEST_SHIFT_TILES = 2;
 
 function frontStrip(building: Pick<Building, "typeId" | "facing" | "x" | "z">): Rectangle {
   const lot = lotRectangle(building);
@@ -40,9 +42,75 @@ function frontStrip(building: Pick<Building, "typeId" | "facing" | "x" | "z">): 
   return { ...lot, minX: lot.minX - FRONT_REACH_METRES, maxX: lot.minX };
 }
 
-function widenedRoadAtFront(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): RoadTile | null {
+const FRONT_TOLERANCE_METRES = 4.5;
+const SMALLEST_FRONT_SHARE = 0.45;
+
+function lateralSpan(rectangle: Rectangle, building: Pick<Building, "typeId" | "facing" | "x" | "z">): [number, number] {
+  const lot = lotRectangle(building);
+  const alongX = building.facing === NORTH || building.facing === SOUTH;
+  return alongX ? [Math.max(rectangle.minX, lot.minX), Math.min(rectangle.maxX, lot.maxX)] : [Math.max(rectangle.minZ, lot.minZ), Math.min(rectangle.maxZ, lot.maxZ)];
+}
+
+function lateralOverlap(rectangle: Rectangle, building: Pick<Building, "typeId" | "facing" | "x" | "z">): number {
+  const [start, end] = lateralSpan(rectangle, building);
+  return Math.max(0, end - start);
+}
+
+function coveredLateralLength(rectangles: Rectangle[], building: Pick<Building, "typeId" | "facing" | "x" | "z">): number {
+  const spans = rectangles.map((rectangle) => lateralSpan(rectangle, building)).filter(([start, end]) => end > start).sort((first, second) => first[0] - second[0]);
+  let total = 0;
+  let reached = -Infinity;
+  for (const [start, end] of spans) {
+    if (end <= reached) continue;
+    total += end - Math.max(start, reached);
+    reached = end;
+  }
+  return total;
+}
+
+function frontWidth(building: Pick<Building, "typeId" | "facing" | "x" | "z">): number {
+  const lot = lotRectangle(building);
+  return building.facing === NORTH || building.facing === SOUTH ? lot.maxX - lot.minX : lot.maxZ - lot.minZ;
+}
+
+function liesInFront(rectangle: Rectangle, building: Pick<Building, "typeId" | "facing" | "x" | "z">): boolean {
+  const lot = lotRectangle(building);
+  if (lateralOverlap(rectangle, building) <= 0) return false;
+  if (building.facing === NORTH) return rectangle.maxZ <= lot.minZ + FRONT_TOLERANCE_METRES;
+  if (building.facing === SOUTH) return rectangle.minZ >= lot.maxZ - FRONT_TOLERANCE_METRES;
+  if (building.facing === EAST) return rectangle.minX >= lot.maxX - FRONT_TOLERANCE_METRES;
+  return rectangle.maxX <= lot.minX + FRONT_TOLERANCE_METRES;
+}
+
+function roadRectanglesAtFront(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): Array<{ road: RoadTile; rectangle: Rectangle }> {
   const strip = frontStrip(building);
-  return roadTilesNear(roads, strip).find((road) => roadFootprint(roads, road).some((rectangle) => rectanglesOverlap(rectangle, strip))) ?? null;
+  const found = roadTilesNear(roads, strip).flatMap((road) => roadFootprint(roads, road).filter((rectangle) => rectanglesOverlap(rectangle, strip) && liesInFront(rectangle, building)).map((rectangle) => ({ road, rectangle })));
+  const covered = coveredLateralLength(found.map((entry) => entry.rectangle), building);
+  return covered >= frontWidth(building) * SMALLEST_FRONT_SHARE ? found : [];
+}
+
+function widenedRoadAtFront(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): RoadTile | null {
+  return roadRectanglesAtFront(roads, building)[0]?.road ?? null;
+}
+
+export function forecourtRectangle(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): Rectangle | null {
+  if (frontTiles(building).some((tile) => !!roads.get(tile.x, tile.z))) return null;
+  const lot = lotRectangle(building);
+  let nearestEdge: number | null = null;
+  for (const { rectangle } of roadRectanglesAtFront(roads, building)) {
+    {
+      const edge = building.facing === NORTH ? rectangle.maxZ : building.facing === SOUTH ? rectangle.minZ : building.facing === EAST ? rectangle.minX : rectangle.maxX;
+      const closer = nearestEdge === null || (building.facing === NORTH || building.facing === WEST ? edge > nearestEdge : edge < nearestEdge);
+      if (closer) nearestEdge = edge;
+    }
+  }
+  if (nearestEdge === null) return null;
+  const forecourt: Rectangle = building.facing === NORTH ? { ...lot, minZ: nearestEdge, maxZ: lot.minZ }
+    : building.facing === SOUTH ? { ...lot, minZ: lot.maxZ, maxZ: nearestEdge }
+    : building.facing === EAST ? { ...lot, minX: lot.maxX, maxX: nearestEdge }
+    : { ...lot, minX: nearestEdge, maxX: lot.minX };
+  const depth = building.facing === EAST || building.facing === WEST ? forecourt.maxX - forecourt.minX : forecourt.maxZ - forecourt.minZ;
+  return depth >= SMALLEST_FORECOURT_METRES ? forecourt : null;
 }
 
 export function reachesRoad(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): boolean {
@@ -115,6 +183,8 @@ function fitBesideRoads(world: PlacementWorld, candidate: Building, nearbyRoads:
   return { fit: solid, tooClose: [] };
 }
 
+const TOO_CLOSE_TO_ROAD = "Too close to the road. Turn it or leave more space.";
+
 export const NO_ROAD_WARNING = "No road at the entrance yet. Nobody can use it until a road reaches its front.";
 
 export function placementProblem(world: PlacementWorld, candidate: Building, ignoreId: number | null): PlacementProblem | null {
@@ -144,7 +214,7 @@ function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: n
   const lot = lotRectangle(candidate);
   const nearbyRoads = roadTilesNear(world.roads, lot);
   const fitted = fitBesideRoads(world, candidate, nearbyRoads);
-  if (fitted.tooClose.length > 0) return refused({ reason: "Too close to the road. Turn it or leave more space.", blockingBuildings: [], blockingRoads: fitted.tooClose });
+  if (fitted.tooClose.length > 0) return refused({ reason: TOO_CLOSE_TO_ROAD, blockingBuildings: [], blockingRoads: fitted.tooClose });
   const gateBlockers = nearbyRoads.filter((road) => road.cityGate && cityGatePillarRectangles(road).some((pillar) => rectanglesOverlap(pillar, lot)));
   if (gateBlockers.length > 0) return refused({ reason: "The City Gate stands here.", blockingBuildings: [], blockingRoads: gateBlockers });
   return { problem: null, fit: fitted.fit };
@@ -155,15 +225,32 @@ function candidateFor(typeId: string, anchor: { x: number; z: number }, facing: 
   return { ...template, typeId, facing, x: origin.x, z: origin.z };
 }
 
-export function bestFacing(world: PlacementWorld, typeId: string, anchor: { x: number; z: number }, template: Omit<Building, "x" | "z" | "facing">, ignoreId: number | null): Direction {
-  let best: { facing: Direction; score: number } = { facing: SOUTH, score: -Infinity };
-  for (const facing of DIRECTIONS) {
-    const candidate = candidateFor(typeId, anchor, facing, template);
-    const access = roadAccessScore(world, candidate);
-    const score = (placementProblem(world, candidate, ignoreId) ? 0 : 1000) + access * 10 + (facing === SOUTH ? 1 : 0);
-    if (score > best.score) best = { facing, score };
+function placementScore(world: PlacementWorld, candidate: Building, ignoreId: number | null, shift: number): number {
+  const valid = !placementProblem(world, candidate, ignoreId);
+  return (valid ? 1000 : 0) + roadAccessScore(world, candidate) * 10 - shift * 4 + (candidate.facing === SOUTH ? 1 : 0);
+}
+
+function shiftedAway(anchor: { x: number; z: number }, facing: Direction, shift: number): { x: number; z: number } {
+  const step = DIRECTION_STEP[facing];
+  return { x: anchor.x - step.dx * shift, z: anchor.z - step.dz * shift };
+}
+
+function bestSpot(world: PlacementWorld, typeId: string, anchor: { x: number; z: number }, facings: readonly Direction[], template: Omit<Building, "x" | "z" | "facing">, ignoreId: number | null): Building {
+  let best: { candidate: Building; score: number } | null = null;
+  for (const facing of facings) {
+    const unshifted = candidateFor(typeId, anchor, facing, template);
+    const furthestShift = placementProblem(world, unshifted, ignoreId)?.reason === TOO_CLOSE_TO_ROAD ? FURTHEST_SHIFT_TILES : 0;
+    for (let shift = 0; shift <= furthestShift; shift++) {
+      const candidate = shift === 0 ? unshifted : candidateFor(typeId, shiftedAway(anchor, facing, shift), facing, template);
+      const score = placementScore(world, candidate, ignoreId, shift);
+      if (!best || score > best.score) best = { candidate, score };
+    }
   }
-  return best.facing;
+  return best!.candidate;
+}
+
+export function bestFacing(world: PlacementWorld, typeId: string, anchor: { x: number; z: number }, template: Omit<Building, "x" | "z" | "facing">, ignoreId: number | null): Direction {
+  return bestSpot(world, typeId, anchor, DIRECTIONS, template, ignoreId).facing;
 }
 
 export interface ProposalRequest {
@@ -182,11 +269,12 @@ export function proposeBuilding(world: PlacementWorld, request: ProposalRequest)
     ? { id: existing.id, typeId: existing.typeId, constructionStartMinutes: existing.constructionStartMinutes, variant: existing.variant, occupants: existing.occupants ?? 0 }
     : { id: request.newId, typeId: request.typeId, constructionStartMinutes: request.elapsedMinutes, variant: request.variant };
   const ignoreId = existing?.id ?? null;
-  const facing = request.facing ?? bestFacing(world, request.typeId, request.anchor, template, ignoreId);
-  const building = candidateFor(request.typeId, request.anchor, facing, template);
+  const building = bestSpot(world, request.typeId, request.anchor, request.facing === null ? DIRECTIONS : [request.facing], template, ignoreId);
   const assessment = assessPlacement(world, building, ignoreId);
   const problem = assessment.problem;
   if (assessment.fit) building.fit = assessment.fit;
+  const forecourt = problem ? null : forecourtRectangle(world.roads, building);
+  if (forecourt) building.forecourt = forecourt;
   const definition = definitionOf(request.typeId);
   return {
     building,

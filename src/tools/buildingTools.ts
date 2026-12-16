@@ -1,12 +1,12 @@
 import { describePeople, formatUsd, type ToolDefinition } from "../sim/catalog";
 import { proposeBuilding, type BuildingProposal } from "../sim/buildings/buildingPlacement";
-import { anchorOf, constructionProgress, definitionOf, rotateClockwise, type Building } from "../sim/buildings/buildingTypes";
+import { anchorOf, constructionProgress, definitionOf, rotateClockwise, specOf, type Building } from "../sim/buildings/buildingTypes";
 import { capacitySummary, residentsOf, staffedShare, type CapacitySummary } from "../sim/buildings/serviceCoverage";
 import { METRES_PER_TILE } from "../sim/units";
 import type { Direction } from "../sim/roads/roadTypes";
 import type { TileCoordinate } from "../sim/roads/roadEditing";
 import type { Simulation } from "../sim/simulation";
-import type { LifeBlocker } from "../sim/life/cityLife";
+import { localLivingFactor, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
 import type { CameraRig } from "../render/cameraRig";
 import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
@@ -14,6 +14,15 @@ import type { PlacementCard } from "../ui/placementCard";
 import type { RoadCard } from "../ui/roadCard";
 import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
+
+function surroundingsLine(life: BuildingLife, typeId: string): string | null {
+  if (life.role === "work") return specOf(typeId).influence !== null ? null : "Staff commute here from anywhere in the city";
+  if (life.role !== "home") return null;
+  const factor = localLivingFactor(life.nearbyNuisance, life.nearbyGreenery);
+  if (factor < 0.9) return `Next to industry: ${Math.round((1 - factor) * 100)}% fewer people want to live here`;
+  if (factor > 1.02) return `Green space nearby: ${Math.round((factor - 1) * 100)}% more people want to live here`;
+  return null;
+}
 
 const BLOCKER_WARNINGS: Record<LifeBlocker, string | null> = {
   construction: null,
@@ -326,6 +335,8 @@ export class BuildingTools {
     const occupants = life?.occupants ?? 0;
     if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `${occupants} of ${residents} residents${occupants < (life?.target ?? 0) ? " · moving in" : occupants >= residents ? " · full" : ""}`);
     else if (definition.jobs) lines.push(progress < 1 ? `${definition.jobs} jobs when finished` : `${occupants} of ${definition.jobs} jobs filled${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
+    const surroundings = life ? surroundingsLine(life, building.typeId) : null;
+    if (surroundings) lines.push(surroundings);
     if (life && progress >= 1 && life.parkingDemand > 0) lines.push(life.nearbyBayIds.length === 0 ? "No parking nearby" : `Parking: ${life.nearbyBayIds.length} bays within a short walk`);
     lines.push(...capacityLines(summary));
     const utility = utilityLine(building, progress >= 1);

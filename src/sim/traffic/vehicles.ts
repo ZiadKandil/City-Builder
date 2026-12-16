@@ -256,6 +256,7 @@ const FREE_FLOWING_EXIT_SPEED = 5;
 const PEDESTRIAN_PASS_CLEARANCE = 1.25;
 const PEDESTRIAN_PASSING_SPEED = 3;
 const REPLAN_AFTER_STOPPED_SECONDS = 40;
+const CREEPING_SPEED = 2;
 const GIVE_UP_AFTER_STOPPED_SECONDS = 150;
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.55], ["suv", 0.25], ["van", 0.12], ["truck", 0.08]];
 const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
@@ -963,7 +964,8 @@ export class VehicleSystem {
     const junctionClear = this.conflictingOccupantsCleared(vehicle, link, environment.graph);
     const roomToEnter = junctionClear && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
     const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
-    const courteous = vehicle.committedLinkId !== link.id && centreToWaitingSpot > brakingDistance + 1 && this.someoneWaitedTooLong(vehicle, link);
+    const stoppingMargin = vehicle.speed < CREEPING_SPEED ? 0 : 1;
+    const courteous = vehicle.committedLinkId !== link.id && centreToWaitingSpot > brakingDistance + stoppingMargin && this.someoneWaitedTooLong(vehicle, link);
     record.ready = roomToEnter && !courteous;
     record.heldOnlyByJunction = !junctionClear && !courteous && vehicle.stoppedSeconds > COURTESY_AFTER_WAITING_SECONDS && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
     const permitted = record.ready && this.noPriorityTraffic(vehicle, link, environment);

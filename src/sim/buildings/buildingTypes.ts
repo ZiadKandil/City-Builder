@@ -14,6 +14,7 @@ export interface Building {
   variant: number;
   occupants?: number;
   fit?: Rectangle;
+  forecourt?: Rectangle;
 }
 
 export type BuildingChanges = Map<number, Building | null>;
@@ -31,10 +32,15 @@ export interface BuildingSpec {
   industry: "light" | "heavy" | null;
   luxury: boolean;
   privateParking: boolean;
+  greenery: number;
 }
 
 function spec(floors: number, constructionHours: number, influence: InfluenceKind | null = null, servesResidents = 0, extra: Partial<BuildingSpec> = {}): BuildingSpec {
-  return { floors, heightMetres: floors * FLOOR_HEIGHT_METRES, constructionHours, influence, servesResidents, usesCrane: floors >= 2, entertainmentVenue: false, industry: null, luxury: false, privateParking: false, ...extra };
+  return { floors, heightMetres: floors * FLOOR_HEIGHT_METRES, constructionHours, influence, servesResidents, usesCrane: floors >= 2, entertainmentVenue: false, industry: null, luxury: false, privateParking: false, greenery: 0, ...extra };
+}
+
+function green(servesResidents: number, greenery: number, extra: Partial<BuildingSpec> = {}): BuildingSpec {
+  return spec(0, 3, "parks", servesResidents, { usesCrane: false, greenery, ...extra });
 }
 
 function venue(floors: number, constructionHours: number, servesResidents: number, extra: Partial<BuildingSpec> = {}): BuildingSpec {
@@ -74,7 +80,7 @@ export const BUILDING_SPECS: Record<string, BuildingSpec> = {
   hospital: spec(6, 20, "health", 10000),
   school: spec(3, 12, "education", 4000),
   "community-centre": spec(2, 6, "civic", 3000),
-  park: spec(0, 3, "parks", 2000, { usesCrane: false }),
+  park: green(2000, 1),
   "train-station": spec(2, 18, "transport", 20000),
   cafe: venue(2, 4, 600),
   bakery: venue(2, 4, 700),
@@ -85,7 +91,15 @@ export const BUILDING_SPECS: Record<string, BuildingSpec> = {
   "gym-sports": venue(2, 9, 3000, { heightMetres: 11 }),
   "bowling-arcade": venue(2, 8, 2500, { heightMetres: 8 }),
   museum: venue(3, 14, 5000, { heightMetres: 14 }),
-  "fountain-plaza": spec(0, 3, "parks", 1200, { usesCrane: false }),
+  "fountain-plaza": green(1200, 0.3),
+  playground: green(800, 0.4),
+  "community-garden": green(900, 0.8),
+  "dog-park": green(1000, 0.8),
+  "skate-park": green(1200, 0.2),
+  "sports-field": green(2500, 0.7),
+  pond: green(1800, 1.2),
+  "urban-forest": green(2500, 2.5),
+  "botanical-garden": green(4000, 1.8, { heightMetres: 9, constructionHours: 10 }),
   "clock-tower": spec(1, 6, "civic", 1500, { heightMetres: 26, usesCrane: true }),
   "observation-tower": spec(1, 16, "entertainment", 3000, { heightMetres: 64, usesCrane: true }),
 };
@@ -194,6 +208,13 @@ export function constructionProgress(building: Building, elapsedMinutes: number)
 
 export function isComplete(building: Building, elapsedMinutes: number): boolean {
   return constructionProgress(building, elapsedMinutes) >= 1;
+}
+
+const NUISANCE_BY_INDUSTRY = { light: 0.35, heavy: 1 } as const;
+
+export function nuisanceOf(typeId: string): number {
+  const industry = specOf(typeId).industry;
+  return industry ? NUISANCE_BY_INDUSTRY[industry] : 0;
 }
 
 export function influenceRadiusMetres(typeId: string): number {

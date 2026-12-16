@@ -132,6 +132,23 @@ describe("roads next to buildings", () => {
     expect(reachesRoad(simulation.roads, proposal.building)).toBe(true);
   });
 
+  it("keeps shops facing a road however far it is widened, paving the gap", () => {
+    const simulation = newSimulation(AVENUE);
+    let paved = 0;
+    for (let widening = 0; widening <= 6; widening++) {
+      if (widening > 0) simulation.applyRoadChanges(proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, simulation.roads.get(0, 0)!), "widen").changes, "widen");
+      for (const [anchor, facing] of [[[1, 1], NORTH], [[1, -1], SOUTH]] as Array<[[number, number], Building["facing"]]>) {
+        const proposal = propose(simulation, "restaurant", anchor);
+        expect(proposal.valid, `widening ${widening} at ${anchor}`).toBe(true);
+        expect(proposal.building.facing, `widening ${widening} at ${anchor}`).toBe(facing);
+        expect(proposal.warning).toBeNull();
+        expect(reachesRoad(simulation.roads, proposal.building)).toBe(true);
+        if (proposal.building.forecourt) paved++;
+      }
+    }
+    expect(paved).toBeGreaterThan(0);
+  });
+
   it("refuses roads through buildings and widening into them", () => {
     const simulation = newSimulation();
     const home = place(simulation, "apartment-building", [0, 1]);

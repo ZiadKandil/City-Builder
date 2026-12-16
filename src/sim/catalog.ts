@@ -28,7 +28,7 @@ export const CATEGORY_LABELS: Record<ToolCategory, string> = {
   services: "Services",
   utilities: "Utility",
   fun: "Fun",
-  places: "Places",
+  places: "Parks",
 };
 
 export const CATEGORY_ORDER: ToolCategory[] = ["roads", "traffic", "homes", "work", "services", "utilities", "fun", "places"];
@@ -88,7 +88,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "hospital", category: "services", unlocked: true, name: "Hospital", costUsd: 420000, costUnit: "each", upkeepMonthlyUsd: 3500, jobs: 300, visitors: 250, footprintTiles: { width: 4, depth: 3 }, influenceRadiusTiles: 16 }),
   tool({ id: "school", category: "services", unlocked: true, name: "School", costUsd: 150000, costUnit: "each", upkeepMonthlyUsd: 1300, jobs: 60, visitors: 600, footprintTiles: { width: 3, depth: 3 }, influenceRadiusTiles: 9 }),
   tool({ id: "community-centre", category: "services", unlocked: true, name: "Community Centre", costUsd: 65000, costUnit: "each", upkeepMonthlyUsd: 400, jobs: 15, visitors: 200, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 8 }),
-  tool({ id: "park", category: "services", unlocked: true, name: "Park", costUsd: 18000, costUnit: "each", upkeepMonthlyUsd: 90, jobs: 4, visitors: 150, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 6 }),
+  tool({ id: "park", category: "places", unlocked: true, name: "Park", costUsd: 18000, costUnit: "each", upkeepMonthlyUsd: 90, jobs: 4, visitors: 150, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 6 }),
   tool({ id: "train-station", category: "services", name: "Train Station", costUsd: 380000, costUnit: "each", upkeepMonthlyUsd: 2200, jobs: 70, visitors: 900, footprintTiles: { width: 4, depth: 2 }, influenceRadiusTiles: 12 }),
   tool({ id: "airport", category: "services", name: "Airport", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 14000, jobs: 900, visitors: 3000, footprintTiles: { width: 12, depth: 8 } }),
   tool({ id: "port", category: "services", name: "Port", costUsd: 1600000, costUnit: "each", upkeepMonthlyUsd: 9000, jobs: 600, footprintTiles: { width: 8, depth: 6 } }),
@@ -111,6 +111,14 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "museum", category: "fun", unlocked: true, name: "Museum", costUsd: 260000, costUnit: "each", upkeepMonthlyUsd: 1100, jobs: 40, visitors: 500, footprintTiles: { width: 3, depth: 3 }, influenceRadiusTiles: 11 }),
 
   tool({ id: "city-gate", category: "places", unlocked: true, name: "City Gate", costUsd: 75000, costUnit: "each", upkeepMonthlyUsd: 150 }),
+  tool({ id: "playground", category: "places", unlocked: true, name: "Playground", costUsd: 9000, costUnit: "each", upkeepMonthlyUsd: 40, visitors: 80, footprintTiles: { width: 1, depth: 1 }, influenceRadiusTiles: 4 }),
+  tool({ id: "community-garden", category: "places", unlocked: true, name: "Community Garden", costUsd: 12000, costUnit: "each", upkeepMonthlyUsd: 50, jobs: 2, visitors: 60, footprintTiles: { width: 2, depth: 1 }, influenceRadiusTiles: 4 }),
+  tool({ id: "dog-park", category: "places", unlocked: true, name: "Dog Park", costUsd: 14000, costUnit: "each", upkeepMonthlyUsd: 60, visitors: 90, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 5 }),
+  tool({ id: "skate-park", category: "places", unlocked: true, name: "Skate Park", costUsd: 26000, costUnit: "each", upkeepMonthlyUsd: 70, visitors: 110, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 5 }),
+  tool({ id: "sports-field", category: "places", unlocked: true, name: "Sports Field", costUsd: 45000, costUnit: "each", upkeepMonthlyUsd: 200, jobs: 4, visitors: 300, footprintTiles: { width: 3, depth: 2 }, influenceRadiusTiles: 7 }),
+  tool({ id: "pond", category: "places", unlocked: true, name: "Pond", costUsd: 32000, costUnit: "each", upkeepMonthlyUsd: 90, visitors: 120, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 6 }),
+  tool({ id: "urban-forest", category: "places", unlocked: true, name: "Urban Forest", costUsd: 40000, costUnit: "each", upkeepMonthlyUsd: 120, jobs: 3, visitors: 100, footprintTiles: { width: 3, depth: 3 }, influenceRadiusTiles: 8 }),
+  tool({ id: "botanical-garden", category: "places", unlocked: true, name: "Botanical Garden", costUsd: 160000, costUnit: "each", upkeepMonthlyUsd: 700, jobs: 25, visitors: 500, footprintTiles: { width: 3, depth: 3 }, influenceRadiusTiles: 10 }),
   tool({ id: "fountain-plaza", category: "places", unlocked: true, name: "Fountain Plaza", costUsd: 30000, costUnit: "each", upkeepMonthlyUsd: 80, visitors: 120, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 5 }),
   tool({ id: "clock-tower", category: "places", unlocked: true, name: "Clock Tower", costUsd: 95000, costUnit: "each", upkeepMonthlyUsd: 120, visitors: 80, footprintTiles: { width: 1, depth: 1 }, influenceRadiusTiles: 6 }),
   tool({ id: "observation-tower", category: "places", unlocked: true, name: "Observation Tower", costUsd: 340000, costUnit: "each", upkeepMonthlyUsd: 600, jobs: 18, visitors: 400, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 10 }),
