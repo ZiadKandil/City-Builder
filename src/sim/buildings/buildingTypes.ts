@@ -12,6 +12,7 @@ export interface Building {
   facing: Direction;
   constructionStartMinutes: number;
   variant: number;
+  occupants?: number;
 }
 
 export type BuildingChanges = Map<number, Building | null>;

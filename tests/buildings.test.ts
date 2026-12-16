@@ -8,6 +8,7 @@ import { NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { Simulation } from "../src/sim/simulation";
 import { createNewWorld } from "../src/sim/worldState";
 import { migrateSave } from "../src/save/migrations";
+import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
 import { AVENUE, STREET } from "./support/testCity";
 
 function newSimulation(): Simulation {
@@ -170,7 +171,7 @@ describe("influence zones", () => {
 describe("building saves", () => {
   it("adds an empty building list to older saves", () => {
     const upgraded = migrateSave({ version: 5, world: { roads: [] } }) as unknown as { version: number; world: { buildings: unknown[] } };
-    expect(upgraded.version).toBe(6);
+    expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.buildings).toEqual([]);
   });
 });

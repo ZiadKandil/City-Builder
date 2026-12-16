@@ -6,6 +6,7 @@ import { METRES_PER_TILE } from "../sim/units";
 import type { Direction } from "../sim/roads/roadTypes";
 import type { TileCoordinate } from "../sim/roads/roadEditing";
 import type { Simulation } from "../sim/simulation";
+import type { LifeBlocker } from "../sim/life/cityLife";
 import type { CameraRig } from "../render/cameraRig";
 import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
@@ -13,6 +14,15 @@ import type { PlacementCard } from "../ui/placementCard";
 import type { RoadCard } from "../ui/roadCard";
 import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
+
+const BLOCKER_WARNINGS: Record<LifeBlocker, string | null> = {
+  construction: null,
+  "no-road": "No road at the front door. Build a road along its front.",
+  "no-jobs": "Waiting for jobs: nobody moves in until there are shops, offices or factories.",
+  "no-workers": "Short of workers: build more homes nearby.",
+  "no-parking": "No parking nearby: people can't drive here. Add parking lanes within 6 tiles.",
+  "no-homes": "No workers yet: nobody lives in the city.",
+};
 
 export interface BuildingToolContext {
   simulation: () => Simulation;
@@ -309,8 +319,11 @@ export class BuildingTools {
     const status = progress < 1 ? `Under construction · ${Math.floor(progress * 100)}%` : "Open";
     const lines: string[] = [];
     const residents = residentsOf(building);
-    if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `Homes for ${residents} people · waiting for residents`);
-    else if (definition.jobs) lines.push(`${definition.jobs} jobs${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
+    const life = simulation.life.byBuilding.get(building.id);
+    const occupants = life?.occupants ?? 0;
+    if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `${occupants} of ${residents} residents${occupants < (life?.target ?? 0) ? " · moving in" : occupants >= residents ? " · full" : ""}`);
+    else if (definition.jobs) lines.push(progress < 1 ? `${definition.jobs} jobs when finished` : `${occupants} of ${definition.jobs} jobs filled${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
+    if (life && progress >= 1 && life.parkingDemand > 0) lines.push(life.nearbyBayIds.length === 0 ? "No parking nearby" : `Parking: ${life.nearbyBayIds.length} bays within a short walk`);
     lines.push(...influenceLines(summary).slice(0, specOf(building.typeId).influence ? 2 : 0));
     lines.push(`Upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`);
     this.context.buildingRenderer.showSelection(building);
@@ -319,7 +332,7 @@ export class BuildingTools {
       {
         title: `${definition.name} · ${status}`,
         lines: lines.slice(0, 3),
-        warning: null,
+        warning: life?.blocker ? BLOCKER_WARNINGS[life.blocker] : null,
         actions: [
           { id: "move", label: "Move", detail: "Free", enabled: true },
           { id: "rotate", label: "⟳ Rotate", detail: "Free", enabled: true },

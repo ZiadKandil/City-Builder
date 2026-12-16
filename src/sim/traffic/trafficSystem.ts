@@ -4,7 +4,7 @@ import { buildLaneGraph, type LaneGraph, type LaneLink } from "./laneGraph";
 import { LinkLocator } from "./linkLocator";
 import { PedestrianSystem, type Pedestrian } from "./pedestrians";
 import { junctionSignalOffset, pedestrianWalkAllowed, signalAspect, type SignalAspect } from "./signals";
-import { VehicleSystem, type CrossingState, type NearbyPedestrian, type TrafficEnvironment, type Vehicle } from "./vehicles";
+import { VehicleSystem, type BusStop, type CrossingState, type NearbyPedestrian, type TrafficEnvironment, type TripPlan, type Vehicle } from "./vehicles";
 import { buildWalkGraph, type WalkGraph } from "./walkGraph";
 import { HighwayTraffic, type HighwayObstacle, type HighwayVehicle } from "../highway/highwayTraffic";
 import { findHighwayConnections, HIGHWAY_LANES } from "../highway/highwayLayout";
@@ -17,6 +17,10 @@ const DIVERGE_OVERLAP_FRACTION = 0.55;
 const MERGE_OVERLAP_FRACTION = 0;
 const EXIT_SHARE_PER_DEFICIT = 0.6;
 const MINIMUM_EXIT_SHARE = 0.03;
+const MAXIMUM_BUS_STOPS = 8;
+const BUS_STOP_SEARCH_METRES = 60;
+const MINIMUM_BUS_STOP_SPACING_METRES = 120;
+const BUS_RIDERS_PER_STOP = 2;
 
 export interface TrafficSummary {
   movingVehicles: number;
@@ -82,12 +86,54 @@ export class TrafficSystem {
     this.vehicles.arrivalsByHighway = connections.length > 0;
     this.divergeLinkByConnection.clear();
     for (const link of this.graph.links) if (link.highway?.role === "diverge") this.divergeLinkByConnection.set(link.highway.connectionKey, link.id);
+    this.vehicles.busStops = [];
     this.vehicles.remapToGraph(this.graph, this.locator);
     this.pedestrians.remapToGraph(this.walk);
     this.environment.graph = this.graph;
     this.environment.locator = this.locator;
     this.environment.crossingStates = this.crossingStates;
     return true;
+  }
+
+  setTripPlan(plan: TripPlan | null, pedestrianTarget: number | null): void {
+    this.vehicles.setTripPlan(plan, this.graph);
+    this.vehicles.busStops = plan && plan.busCount > 0 ? this.chooseBusStops(plan) : [];
+    this.pedestrians.setTarget(this.walk, pedestrianTarget);
+  }
+
+  setMinuteOfDay(minuteOfDay: number): void {
+    this.vehicles.minuteOfDay = minuteOfDay;
+  }
+
+  private chooseBusStops(plan: TripPlan): BusStop[] {
+    const candidates = this.graph.links.filter((link) => !link.junction && link.highway === null && link.turn === "straight" && link.path.length >= 14 && link.crossings.length === 0 && link.laneIndex === link.laneCount - 1);
+    const stops: BusStop[] = [];
+    const places = [...plan.places].sort((first, second) => second.weight - first.weight);
+    const sample = { x: 0, z: 0, headingX: 1, headingZ: 0 };
+    for (const place of places) {
+      if (stops.length >= MAXIMUM_BUS_STOPS) break;
+      let best: { stop: BusStop; distance: number } | null = null;
+      for (const link of candidates) {
+        const point = link.path.sample(link.path.length / 2, sample);
+        const distance = Math.hypot(point.x - place.entranceX, point.z - place.entranceZ);
+        if (distance > BUS_STOP_SEARCH_METRES || (best && distance >= best.distance)) continue;
+        best = { stop: { linkId: link.id, along: link.path.length / 2, x: point.x, z: point.z }, distance };
+      }
+      if (!best) continue;
+      const chosen = best.stop;
+      if (stops.some((stop) => Math.hypot(stop.x - chosen.x, stop.z - chosen.z) < MINIMUM_BUS_STOP_SPACING_METRES)) continue;
+      stops.push(chosen);
+    }
+    const ordered: BusStop[] = [];
+    const remaining = [...stops];
+    let current = remaining.shift();
+    while (current) {
+      ordered.push(current);
+      const from: BusStop = current;
+      remaining.sort((first, second) => Math.hypot(first.x - from.x, first.z - from.z) - Math.hypot(second.x - from.x, second.z - from.z));
+      current = remaining.shift();
+    }
+    return ordered;
   }
 
   signalOffset(junctionKey: string): number {
@@ -135,6 +181,10 @@ export class TrafficSystem {
       this.highway.adoptMergedVehicle(merged, link.highway.carriageway, link.highway.alongEnd);
       this.departuresToHighway++;
     }
+    for (const request of this.vehicles.takeWalkRequests()) {
+      const riders = Number.isFinite(request.toX) ? 1 : BUS_RIDERS_PER_STOP;
+      for (let rider = 0; rider < riders; rider++) this.pedestrians.spawnErrand(this.walk, request.fromX, request.fromZ, request.toX, request.toZ);
+    }
     this.rebuildVehicleGrid();
     const reports = this.vehicles.crossingReports;
     const vehicleStates = this.graph.crossings.map((_, index) => {
@@ -180,7 +230,7 @@ export class TrafficSystem {
     }
     this.highway.setObstacles(obstacles);
     const target = this.vehicles.fleetTarget;
-    const deficit = target > 0 ? (target - this.vehicles.vehicles.length) / target : 0;
+    const deficit = target > 0 ? (target - this.vehicles.carCount()) / target : 0;
     this.highway.exitShare = this.divergeLinkByConnection.size > 0 && target > 0 ? Math.max(MINIMUM_EXIT_SHARE, deficit * EXIT_SHARE_PER_DEFICIT) : 0;
     this.highway.step(dt, (vehicle, connectionKey, overshoot) => this.acceptHighwayExit(vehicle, connectionKey, overshoot));
   }
@@ -188,7 +238,7 @@ export class TrafficSystem {
   private acceptHighwayExit(vehicle: HighwayVehicle, connectionKey: string, overshoot: number): boolean {
     const linkId = this.divergeLinkByConnection.get(connectionKey);
     if (linkId === undefined) return false;
-    if (this.vehicles.vehicles.length > this.vehicles.fleetTarget + 10) return false;
+    if (this.vehicles.carCount() > this.vehicles.fleetTarget + 10) return false;
     const link = this.graph.links[linkId];
     const distance = Math.min(overshoot, link.path.length - 1);
     if (!this.vehicles.hasRoomAtStart(linkId, distance, vehicle.length)) return false;

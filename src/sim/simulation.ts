@@ -7,13 +7,23 @@ import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
-import { constructionMinutes, isComplete, type Building, type BuildingChanges } from "./buildings/buildingTypes";
+import { constructionMinutes, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
 import { buildingsOverlappingRectangles } from "./buildings/buildingPlacement";
 import { computeBuildingTotals } from "./buildings/serviceCoverage";
+import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, type CityLifeAssessment } from "./life/cityLife";
+import type { TripPlace, TripPlan } from "./traffic/vehicles";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
 const TRAFFIC_STATISTICS_INTERVAL_SECONDS = 1;
+const MAXIMUM_CATCH_UP_HOURS = 24;
+const BACKGROUND_METRES_PER_VISITOR_CAR = 600;
+const MAXIMUM_BACKGROUND_CARS = 20;
+const VISITOR_CAR_SHARE_ON_STREETS = 0.5;
+const PEOPLE_PER_BUS = 900;
+const MAXIMUM_BUSES = 4;
+const WALKERS_PER_RESIDENT = 0.05;
+const METRES_OF_PAVEMENT_PER_BACKGROUND_WALKER = 150;
 
 export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
 
@@ -34,6 +44,8 @@ export class Simulation {
   readonly buildings: BuildingSet;
   readonly traffic: TrafficSystem;
   private nextCompletionMinutes = Infinity;
+  private lifeHour: number;
+  life!: CityLifeAssessment;
   readonly undoHistory = new UndoHistory();
 
   constructor(public world: WorldState) {
@@ -50,6 +62,7 @@ export class Simulation {
     };
     this.traffic = new TrafficSystem(world.seed);
     this.traffic.sync(this.roads);
+    this.lifeHour = Math.floor(world.elapsedGameMinutes / 60);
     this.refreshInfrastructureStatistics();
   }
 
@@ -117,6 +130,74 @@ export class Simulation {
     for (const building of this.buildings.all()) {
       if (!isComplete(building, elapsed)) this.nextCompletionMinutes = Math.min(this.nextCompletionMinutes, building.constructionStartMinutes + constructionMinutes(building.typeId));
     }
+    this.refreshLife(0);
+  }
+
+  refreshLife(hours: number): void {
+    const buildings = [...this.buildings.all()];
+    const inputs = {
+      buildings,
+      elapsedMinutes: this.world.elapsedGameMinutes,
+      hasRoadAt: (x: number, z: number) => !!this.roads.get(x, z),
+      bays: this.traffic.graph.bays,
+    };
+    let life = assessCityLife(inputs);
+    if (hours > 0 && advanceOccupancy(buildings, life, hours)) {
+      life = assessCityLife(inputs);
+      this.world.buildings = this.buildings.serialise();
+    }
+    this.life = life;
+    this.applyLifeStatistics(life);
+    this.traffic.setTripPlan(buildings.length > 0 ? this.tripPlan(life) : null, buildings.length > 0 ? this.pedestrianTarget(life) : null);
+  }
+
+  private applyLifeStatistics(life: CityLifeAssessment): void {
+    const statistics = this.world.statistics;
+    statistics.population = life.population;
+    statistics.workforce = life.workforce;
+    statistics.jobsFilled = life.employed;
+    statistics.parkingDemand = life.parkingDemand;
+    statistics.homesWithoutParking = life.homesWithoutParking;
+    statistics.commuteWalkPercent = life.commute.walkPercent;
+    statistics.commuteCarPercent = life.commute.carPercent;
+    statistics.commuteBusPercent = life.commute.busPercent;
+    statistics.monthlyIncomeUsd = life.monthlyIncomeUsd;
+    statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
+    const unemploymentPercent = life.workforce > 0 ? Math.max(0, ((life.workforce - life.employed) / life.workforce) * 100) : 0;
+    const schoolGapPercent = 100 - Math.min(statistics.services.education.coveredHomesPercent, statistics.services.education.capacityPercent);
+    statistics.povertyPercent = life.population > 0 ? Math.round(Math.min(100, unemploymentPercent * 0.9 + schoolGapPercent * 0.12)) : 0;
+    this.refreshPollution();
+    this.refreshHappiness();
+  }
+
+  private refreshPollution(): void {
+    const statistics = this.world.statistics;
+    const industryShare = this.life && statistics.population > 0 ? this.life.factoryWorkers / statistics.population : 0;
+    statistics.pollutionPercent = Math.round(Math.min(100, industryShare * 60 + statistics.trafficCongestionPercent * 0.3));
+  }
+
+  private tripPlan(life: CityLifeAssessment): TripPlan {
+    const places: TripPlace[] = [];
+    const visitorShare = Math.min(1, life.population / 400);
+    let visitorCars = 0;
+    for (const building of this.buildings.all()) {
+      const entry = life.byBuilding.get(building.id);
+      if (!entry || !entry.complete || !entry.roadAccess || entry.nearbyBayIds.length === 0) continue;
+      const base = { buildingId: building.id, bayIds: entry.nearbyBayIds, entranceX: entry.entranceX, entranceZ: entry.entranceZ, eveningVenue: specOf(building.typeId).entertainmentVenue };
+      if (entry.role === "home" && entry.occupants > 0) places.push({ ...base, role: "home", weight: entry.occupants });
+      if (entry.role === "work" && entry.occupants > 0) places.push({ ...base, role: "work", weight: entry.occupants });
+      if (entry.visitorsPerDay > 0 && visitorShare > 0) {
+        places.push({ ...base, role: "visit", weight: entry.visitorsPerDay });
+        visitorCars += Math.min(entry.parkingSupply, entry.visitorsPerDay * CARS_PER_DAILY_VISITOR) * visitorShare;
+      }
+    }
+    const background = life.population > 0 ? Math.min(MAXIMUM_BACKGROUND_CARS, Math.round(this.traffic.graph.totalLaneLength / BACKGROUND_METRES_PER_VISITOR_CAR)) : 0;
+    const busCount = life.busServiceRunning ? Math.min(MAXIMUM_BUSES, Math.ceil(life.population / PEOPLE_PER_BUS)) : 0;
+    return { places, fleetTarget: Math.round(life.residentCarsWithParking + visitorCars * VISITOR_CAR_SHARE_ON_STREETS + background), busCount };
+  }
+
+  private pedestrianTarget(life: CityLifeAssessment): number {
+    return Math.round(this.traffic.walk.totalLength / METRES_OF_PAVEMENT_PER_BACKGROUND_WALKER + life.population * WALKERS_PER_RESIDENT);
   }
 
   private announceCompletions(previousMinutes: number): void {
@@ -159,11 +240,22 @@ export class Simulation {
     const after = dateFromElapsedMinutes(this.world.elapsedGameMinutes);
     if (after.absoluteDay !== before.absoluteDay) this.emit({ type: "new-day", date: after });
     if (after.absoluteMonth !== before.absoluteMonth) this.emit({ type: "new-month", date: after });
+    const hour = Math.floor(this.world.elapsedGameMinutes / 60);
+    if (hour !== this.lifeHour) {
+      const hours = Math.min(MAXIMUM_CATCH_UP_HOURS, hour - this.lifeHour);
+      this.lifeHour = hour;
+      this.refreshLife(hours);
+    }
+    this.traffic.setMinuteOfDay(after.hour * 60 + after.minute);
     this.traffic.tick(stepSeconds, this.world.speed);
     this.secondsSinceTrafficStatistics += stepSeconds;
     if (this.secondsSinceTrafficStatistics >= TRAFFIC_STATISTICS_INTERVAL_SECONDS) {
       this.secondsSinceTrafficStatistics = 0;
-      this.world.statistics.trafficCongestionPercent = this.traffic.summary().congestionPercent;
+      const summary = this.traffic.summary();
+      this.world.statistics.trafficCongestionPercent = summary.congestionPercent;
+      this.world.statistics.parkingUsed = summary.parkedVehicles;
+      this.world.statistics.circlingDrivers = this.traffic.vehicles.circlingVehicles;
+      this.refreshPollution();
     }
   }
 

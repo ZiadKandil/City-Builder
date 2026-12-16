@@ -1,5 +1,5 @@
 import { CURRENT_SAVE_VERSION, type SaveFile } from "./saveSchema";
-import { createEmptyServiceCoverage } from "../sim/worldState";
+import { createEmptyCityLifeStatistics, createEmptyServiceCoverage } from "../sim/worldState";
 import { isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../sim/highway/highwayLayout";
 import { NORTH, SOUTH } from "../sim/roads/roadTypes";
 
@@ -51,12 +51,20 @@ function addBuildings(save: Record<string, unknown>): Record<string, unknown> {
   return save;
 }
 
+function addCityLife(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { statistics: Record<string, unknown>; buildings?: Array<Record<string, unknown>> };
+  world.statistics = { ...createEmptyCityLifeStatistics(), ...world.statistics };
+  for (const building of world.buildings ?? []) building.occupants = typeof building.occupants === "number" ? building.occupants : 0;
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
   3: addTrafficControls,
   4: clearHighwayCorridor,
   5: addBuildings,
+  6: addCityLife,
 };
 
 export class SaveTooNewError extends Error {

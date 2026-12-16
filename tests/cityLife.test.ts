@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import { migrateSave } from "../src/save/migrations";
+import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
+import { overlappingVehiclePairs, pedestriansInsideVehicles } from "./support/trafficChecks";
+import { gridCity } from "./support/testCity";
+import { livedInCity, placeFinished, simulationWithRoads } from "./support/livedInCity";
+import type { Simulation } from "../src/sim/simulation";
+
+const STEPS_PER_GAME_HOUR = 100;
+
+function runHours(simulation: Simulation, hours: number, eachStep: (simulation: Simulation, step: number) => void = () => {}): void {
+  for (let step = 0; step < hours * STEPS_PER_GAME_HOUR; step++) {
+    simulation.step(0.1);
+    eachStep(simulation, step);
+  }
+}
+
+describe("city life", () => {
+  it("starts with nobody living in the city", () => {
+    const simulation = simulationWithRoads(gridCity(3, 8));
+    runHours(simulation, 6);
+    expect(simulation.world.statistics.population).toBe(0);
+    expect(simulation.world.statistics.jobsFilled).toBe(0);
+  });
+
+  it("keeps homes empty until there are jobs to go to", () => {
+    const simulation = simulationWithRoads(gridCity(3, 8));
+    const homeId = placeFinished(simulation, "apartment-building", [2, 1])!;
+    runHours(simulation, 12);
+    expect(simulation.world.statistics.population).toBe(0);
+    expect(simulation.life.byBuilding.get(homeId)?.blocker).toBe("no-jobs");
+    placeFinished(simulation, "office-block", [10, 1]);
+    runHours(simulation, 12);
+    expect(simulation.world.statistics.population).toBeGreaterThan(40);
+    expect(simulation.world.statistics.jobsFilled).toBeGreaterThan(0);
+  });
+
+  it("fills homes and jobs over time without exceeding capacity", () => {
+    const { simulation, placed } = livedInCity();
+    expect(placed).toBeGreaterThanOrEqual(10);
+    runHours(simulation, 24);
+    const statistics = simulation.world.statistics;
+    expect(statistics.population).toBeGreaterThan(300);
+    expect(statistics.population).toBeLessThanOrEqual(statistics.housingCapacity);
+    expect(statistics.jobsFilled).toBeLessThanOrEqual(Math.min(statistics.jobsTotal, statistics.workforce));
+    expect(statistics.jobsFilled).toBeGreaterThan(statistics.workforce * 0.8);
+    expect(statistics.parkingDemand).toBeGreaterThan(0);
+    expect(statistics.happinessPercent).not.toBeNull();
+    expect(statistics.monthlyIncomeUsd).toBeGreaterThan(0);
+    expect(statistics.commuteWalkPercent + statistics.commuteCarPercent + statistics.commuteBusPercent).toBe(100);
+    for (const building of simulation.buildings.all()) {
+      const life = simulation.life.byBuilding.get(building.id)!;
+      expect(building.occupants ?? 0).toBeLessThanOrEqual(life.capacity);
+    }
+  }, 60000);
+
+  it("gives a home without nearby parking a no-parking status and no car trips", () => {
+    const { simulation } = livedInCity();
+    runHours(simulation, 30);
+    const withoutParking = [...simulation.life.byBuilding.values()].filter((life) => life.role === "home" && life.complete && life.nearbyBayIds.length === 0);
+    expect(withoutParking.length).toBeGreaterThan(0);
+    for (const life of withoutParking) {
+      expect(life.blocker).toBe("no-parking");
+      expect(life.occupants).toBeLessThan(life.capacity * 0.8);
+    }
+    const tripPlaces = simulation.traffic.vehicles.tripPlan!.places;
+    expect(tripPlaces.some((place) => withoutParking.some((life) => life.buildingId === place.buildingId))).toBe(false);
+    expect(simulation.world.statistics.homesWithoutParking).toBe(withoutParking.length);
+  }, 60000);
+
+  it.each([42, 7, 5])("parks cars in real bays near their destination and keeps everyone apart (seed %i)", (seed) => {
+    const { simulation } = livedInCity(seed);
+    let overlapSamples = 0;
+    let pedestrianHits = 0;
+    let longestStop = 0;
+    let parkedFarFromDestination = 0;
+    let busDwellSamples = 0;
+    let walkersToEntrances = 0;
+    runHours(simulation, 48, (current, step) => {
+      const vehicles = current.traffic.vehicles.vehicles;
+      for (const vehicle of vehicles) {
+        longestStop = Math.max(longestStop, vehicle.stoppedSeconds);
+        if (vehicle.dwellUntil > 0) busDwellSamples++;
+        if (vehicle.state === "parked" && vehicle.parkedFor) {
+          const bay = current.traffic.graph.bays[vehicle.bayId!];
+          if (Math.hypot(bay.x - vehicle.parkedFor.entranceX, bay.z - vehicle.parkedFor.entranceZ) > 100) parkedFarFromDestination++;
+        }
+      }
+      for (const pedestrian of current.traffic.pedestrians.pedestrians) if (pedestrian.errand) walkersToEntrances++;
+      if (step % 5 === 0) {
+        overlapSamples += overlappingVehiclePairs(vehicles).length;
+        pedestrianHits += pedestriansInsideVehicles(vehicles, current.traffic.pedestrians.pedestrians).length;
+      }
+    });
+    expect(overlapSamples).toBe(0);
+    expect(pedestrianHits).toBe(0);
+    expect(longestStop).toBeLessThan(150);
+    expect(parkedFarFromDestination).toBe(0);
+    expect(simulation.world.statistics.parkingUsed).toBeGreaterThan(0);
+    expect(simulation.world.statistics.parkingUsed).toBeLessThanOrEqual(simulation.world.statistics.parkingTotal);
+    expect(simulation.traffic.vehicles.busStops.length).toBeGreaterThanOrEqual(2);
+    expect(busDwellSamples).toBeGreaterThan(0);
+    expect(walkersToEntrances).toBeGreaterThan(0);
+  }, 120000);
+
+  it("upgrades a version-6 save with empty city-life figures and empty buildings", () => {
+    const upgraded = migrateSave({ version: 6, world: { statistics: { population: 0 }, buildings: [{ id: 1, typeId: "cafe", x: 0, z: 0, facing: 4, constructionStartMinutes: 0, variant: 1 }] } }) as unknown as { version: number; world: { statistics: Record<string, number>; buildings: Array<{ occupants: number }> } };
+    expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
+    expect(upgraded.world.statistics.parkingDemand).toBe(0);
+    expect(upgraded.world.statistics.commuteBusPercent).toBe(0);
+    expect(upgraded.world.buildings[0].occupants).toBe(0);
+  });
+});

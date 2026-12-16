@@ -21,7 +21,7 @@ import type { Pedestrian } from "../../sim/traffic/pedestrians";
 import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
 import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry } from "./trafficModels";
 
-const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck"];
+const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus"];
 const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;

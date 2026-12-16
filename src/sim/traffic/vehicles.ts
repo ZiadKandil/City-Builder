@@ -6,9 +6,46 @@ import { rightOf, type PathSample } from "./pathGeometry";
 import { planRoute } from "./routing";
 import type { SignalAspect } from "./signals";
 
-export type VehicleKind = "sedan" | "suv" | "van" | "truck";
+export type VehicleKind = "sedan" | "suv" | "van" | "truck" | "bus";
 export type VehicleState = "driving" | "appearing" | "vanishing" | "parking" | "parked" | "leaving" | "merged";
-type DestinationMode = "wander" | "park" | "leave";
+type DestinationMode = "wander" | "park" | "leave" | "bus-stop";
+
+export type TripRole = "home" | "work" | "visit";
+
+export interface TripPlace {
+  buildingId: number;
+  role: TripRole;
+  weight: number;
+  eveningVenue: boolean;
+  bayIds: number[];
+  entranceX: number;
+  entranceZ: number;
+}
+
+export interface TripPlan {
+  places: TripPlace[];
+  fleetTarget: number;
+  busCount: number;
+}
+
+export interface BusStop {
+  linkId: number;
+  along: number;
+  x: number;
+  z: number;
+}
+
+export interface WalkRequest {
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+}
+
+interface Trip {
+  place: TripPlace;
+  circlingAttempts: number;
+}
 
 interface Destination {
   mode: DestinationMode;
@@ -37,6 +74,11 @@ export interface Vehicle {
   bayId: number | null;
   parkedUntil: number;
   stoppedSeconds: number;
+  trip: Trip | null;
+  parkedFor: TripPlace | null;
+  previousRole: TripRole | null;
+  busStopIndex: number;
+  dwellUntil: number;
   opacity: number;
   braking: boolean;
   indicator: -1 | 0 | 1;
@@ -122,6 +164,7 @@ const PROFILES: Record<VehicleKind, Profile> = {
   suv: { maxAcceleration: 1.6, comfortableBraking: 2.3, speedFactor: 1 },
   van: { maxAcceleration: 1.3, comfortableBraking: 2.1, speedFactor: 0.95 },
   truck: { maxAcceleration: 0.9, comfortableBraking: 1.9, speedFactor: 0.85 },
+  bus: { maxAcceleration: 0.9, comfortableBraking: 1.8, speedFactor: 0.85 },
 };
 
 const MINIMUM_GAP_METRES = 2;
@@ -145,6 +188,12 @@ const KEEP_CLEAR_QUEUE_SPEED = 4;
 const SPAWN_CROSSING_CLEARANCE_METRES = 4;
 const STOPPED_FOR_PEDESTRIANS_SPEED = 0.8;
 const LARGE_VEHICLE_LENGTH_METRES = 6;
+const BEND_SWEEPING_LENGTH_METRES = 9;
+const BEND_APPROACH_METRES = 25;
+const BEND_LOOKAHEAD_METRES = 30;
+const BEND_WAIT_SETBACK_METRES = 5;
+const BEND_ENTRY_CLEARANCE_METRES = 4;
+const BEND_STANDING_CLEARANCE_METRES = 2;
 const PEDESTRIAN_PREDICTION_SECONDS = 2.5;
 const ASSERTIVE_AFTER_WAITING_SECONDS = 20;
 const ASSERTIVE_IGNORES_SLOWER_THAN = 3.5;
@@ -160,10 +209,38 @@ const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
 const PARKABLE_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van"];
 const HIGHWAY_LEAVING_SHARE = 0.12;
 const FADE_IN_DEFICIT_WITH_HIGHWAY = 0.25;
+const GAME_MINUTES_PER_TRAFFIC_SECOND = 6;
+const CIRCLING_ATTEMPTS_BEFORE_GIVING_UP = 3;
+const BUS_DWELL_SECONDS = 12;
+const BAYS_CONSIDERED_PER_PLACE = 40;
+const ROLE_WEIGHTS_BY_PERIOD: Record<"night" | "morning" | "day" | "evening", Record<TripRole, number>> = {
+  night: { home: 0.85, work: 0.05, visit: 0.1 },
+  morning: { home: 0.2, work: 0.65, visit: 0.15 },
+  day: { home: 0.3, work: 0.2, visit: 0.5 },
+  evening: { home: 0.5, work: 0.05, visit: 0.45 },
+};
+
+export function periodOfDay(minuteOfDay: number): "night" | "morning" | "day" | "evening" {
+  const hour = minuteOfDay / 60;
+  if (hour >= 6 && hour < 10) return "morning";
+  if (hour >= 10 && hour < 17) return "day";
+  if (hour >= 17 && hour < 22) return "evening";
+  return "night";
+}
 
 export function carriagewayAlongOf(link: LaneLink, distance: number): number {
   const info = link.highway!;
   return info.alongStart + (distance / Math.max(link.path.length, 0.1)) * (info.alongEnd - info.alongStart);
+}
+
+function isBend(link: LaneLink): boolean {
+  return link.junction === null && link.highway === null && link.turn !== "straight";
+}
+
+interface BendUse {
+  sweepersOn: Set<number>;
+  sweepersApproaching: Set<number>;
+  othersOn: Set<number>;
 }
 
 function sharesStartWithSiblings(link: LaneLink): boolean {
@@ -181,6 +258,12 @@ export class VehicleSystem {
   vehicles: Vehicle[] = [];
   fleetTarget = 0;
   arrivalsByHighway = false;
+  tripPlan: TripPlan | null = null;
+  busStops: BusStop[] = [];
+  minuteOfDay = 8 * 60;
+  circlingVehicles = 0;
+  private walkRequests: WalkRequest[] = [];
+  private now = 0;
   private mergedOut: Vehicle[] = [];
   private nextId = 1;
   private occupancy = new Map<number, OccupancyEntry[]>();
@@ -201,7 +284,28 @@ export class VehicleSystem {
     return this.bayOccupant.has(bayId);
   }
 
+  setTripPlan(plan: TripPlan | null, graph: LaneGraph): void {
+    this.tripPlan = plan;
+    this.setFleetTarget(graph);
+  }
+
+  takeWalkRequests(): WalkRequest[] {
+    const requests = this.walkRequests;
+    this.walkRequests = [];
+    return requests;
+  }
+
+  carCount(): number {
+    let count = 0;
+    for (const vehicle of this.vehicles) if (vehicle.kind !== "bus") count++;
+    return count;
+  }
+
   setFleetTarget(graph: LaneGraph): void {
+    if (this.tripPlan) {
+      this.fleetTarget = Math.min(320, this.tripPlan.fleetTarget);
+      return;
+    }
     const driving = Math.round(graph.totalLaneLength / DRIVING_METRES_PER_VEHICLE);
     const parked = Math.round(graph.bays.length * 0.55);
     this.fleetTarget = Math.min(320, driving + parked);
@@ -218,7 +322,9 @@ export class VehicleSystem {
 
   step(environment: TrafficEnvironment, dt: number): void {
     const graph = environment.graph;
+    this.now = environment.time;
     this.rebuildOccupancy();
+    this.rebuildBendUse(graph);
     this.approaches = this.nextApproaches;
     this.nextApproaches = new Map();
     this.nextCrossingReports = graph.crossings.map(() => ({ pedestriansOn: 0, pedestriansWaiting: 0, vehicleCommitted: false, vehicleInside: false, soonestVehicleSeconds: Infinity, longestVehicleWaitSeconds: 0 }));
@@ -226,12 +332,54 @@ export class VehicleSystem {
       if (vehicle.state === "parked") this.updateParked(vehicle, environment);
       else this.updateMoving(vehicle, environment, dt);
     }
-    for (const vehicle of this.vehicles) if (vehicle.state === "merged") this.mergedOut.push(vehicle);
+    this.circlingVehicles = 0;
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "merged") this.mergedOut.push(vehicle);
+      if (vehicle.trip && vehicle.trip.circlingAttempts > 0 && vehicle.state !== "parked") this.circlingVehicles++;
+    }
     this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0) && vehicle.state !== "merged");
     for (const vehicle of this.vehicles) this.place(vehicle, graph);
   }
 
   private readonly vehicleById = new Map<number, Vehicle>();
+  private bendUse = new Map<string, BendUse>();
+
+  private rebuildBendUse(graph: LaneGraph): void {
+    this.bendUse.clear();
+    const use = (tileKey: string) => {
+      let entry = this.bendUse.get(tileKey);
+      if (!entry) {
+        entry = { sweepersOn: new Set(), sweepersApproaching: new Set(), othersOn: new Set() };
+        this.bendUse.set(tileKey, entry);
+      }
+      return entry;
+    };
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state === "parked") continue;
+      const link = graph.links[vehicle.linkId];
+      if (!link) continue;
+      const sweeping = vehicle.length > BEND_SWEEPING_LENGTH_METRES;
+      const onTiles = new Set<string>();
+      if (isBend(link)) onTiles.add(link.tileKey);
+      if (vehicle.distance < vehicle.length / 2) for (const previousId of link.previous) if (isBend(graph.links[previousId])) onTiles.add(graph.links[previousId].tileKey);
+      const nextId = vehicle.route[0] ?? link.next[0];
+      const next = nextId !== undefined ? graph.links[nextId] : undefined;
+      const frontToNext = link.path.length - vehicle.distance - vehicle.length / 2;
+      const committedReach = vehicle.speed < STOPPED_FOR_PEDESTRIANS_SPEED ? BEND_STANDING_CLEARANCE_METRES : BEND_ENTRY_CLEARANCE_METRES + (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING);
+      if (!sweeping && next && isBend(next) && frontToNext < committedReach) onTiles.add(next.tileKey);
+      for (const tileKey of onTiles) (sweeping ? use(tileKey).sweepersOn : use(tileKey).othersOn).add(vehicle.id);
+      if (!sweeping || vehicle.dwellUntil > 0) continue;
+      if (next && isBend(next) && link.path.length - vehicle.distance < BEND_APPROACH_METRES + vehicle.length / 2) use(next.tileKey).sweepersApproaching.add(vehicle.id);
+    }
+  }
+
+  private bendOccupiedFor(vehicle: Vehicle, link: LaneLink): boolean {
+    const entry = this.bendUse.get(link.tileKey);
+    if (!entry) return false;
+    const anyoneElse = (ids: Set<number>) => ids.size > (ids.has(vehicle.id) ? 1 : 0);
+    if (vehicle.length > BEND_SWEEPING_LENGTH_METRES) return anyoneElse(entry.othersOn) || anyoneElse(entry.sweepersOn);
+    return anyoneElse(entry.sweepersOn) || anyoneElse(entry.sweepersApproaching);
+  }
 
   private rebuildOccupancy(): void {
     this.occupancy.clear();
@@ -258,7 +406,7 @@ export class VehicleSystem {
     if (environment.time < vehicle.parkedUntil || vehicle.bayId === null) return;
     const bay = environment.graph.bays[vehicle.bayId];
     if (!bay) return;
-    if (this.fleetTarget < this.vehicles.length - 3) {
+    if (this.fleetTarget < this.carCount() - 3) {
       vehicle.state = "vanishing";
       this.bayOccupant.delete(vehicle.bayId);
       vehicle.bayId = null;
@@ -288,6 +436,9 @@ export class VehicleSystem {
     vehicle.lateral = bay.sideOffset;
     vehicle.speed = 0;
     vehicle.destination = null;
+    vehicle.previousRole = vehicle.parkedFor?.role ?? null;
+    vehicle.parkedFor = null;
+    vehicle.trip = null;
     this.chooseDestination(vehicle, environment.graph);
   }
 
@@ -307,6 +458,22 @@ export class VehicleSystem {
     if (vehicle.state === "parking") {
       this.updateParkingManoeuvre(vehicle, graph, dt);
       return;
+    }
+    if (vehicle.dwellUntil > 0) {
+      vehicle.speed = 0;
+      vehicle.acceleration = 0;
+      vehicle.braking = true;
+      vehicle.indicator = 1;
+      vehicle.stoppedSeconds = 0;
+      if (environment.time < vehicle.dwellUntil) return;
+      vehicle.dwellUntil = 0;
+      vehicle.indicator = -1;
+      vehicle.busStopIndex = (vehicle.busStopIndex + 1) % Math.max(1, this.busStops.length);
+      if (this.buses().length > (this.tripPlan?.busCount ?? 0) || this.busStops.length < 2) {
+        vehicle.state = "vanishing";
+        return;
+      }
+      this.chooseDestination(vehicle, graph);
     }
     if (!vehicle.destination || vehicle.route.length === 0 && vehicle.linkId !== vehicle.destination.linkId) this.chooseDestination(vehicle, graph);
     if (vehicle.state === "leaving") {
@@ -367,7 +534,10 @@ export class VehicleSystem {
       vehicle.lateralVelocity = 0;
       vehicle.indicator = 0;
       vehicle.braking = false;
-      vehicle.parkedUntil = this.randomParkingDuration();
+      vehicle.parkedFor = vehicle.trip?.place ?? null;
+      vehicle.parkedUntil = vehicle.parkedFor ? this.now + this.stayingSeconds(vehicle.parkedFor) : this.randomParkingDuration();
+      if (vehicle.parkedFor) this.walkRequests.push({ fromX: bay.x, fromZ: bay.z, toX: vehicle.parkedFor.entranceX, toZ: vehicle.parkedFor.entranceZ });
+      vehicle.trip = null;
       this.releaseCommitment(vehicle);
     }
   }
@@ -376,6 +546,24 @@ export class VehicleSystem {
 
   private randomParkingDuration(): number {
     return this.parkedUntilBase + 25 + this.random() * 140;
+  }
+
+  private minutesUntil(targetMinuteOfDay: number, minuteOfDay: number): number {
+    const difference = targetMinuteOfDay - minuteOfDay;
+    return difference > 0 ? difference : difference + 24 * 60;
+  }
+
+  stayingSeconds(place: TripPlace, minuteOfDay = this.minuteOfDay): number {
+    const period = periodOfDay(minuteOfDay);
+    let minutes: number;
+    if (place.role === "home") minutes = period === "evening" || period === "night" ? this.minutesUntil(7 * 60 + this.random() * 90, minuteOfDay) : 360 + this.random() * 300;
+    else if (place.role === "work") minutes = period === "morning" ? this.minutesUntil(16 * 60 + 30 + this.random() * 90, minuteOfDay) : 240 + this.random() * 240;
+    else minutes = place.eveningVenue && period === "evening" ? 210 + this.random() * 150 : 180 + this.random() * 200;
+    return Math.min(minutes, 16 * 60) / GAME_MINUTES_PER_TRAFFIC_SECOND;
+  }
+
+  buses(): Vehicle[] {
+    return this.vehicles.filter((vehicle) => vehicle.kind === "bus" && vehicle.state !== "vanishing");
   }
 
   private checkArrival(vehicle: Vehicle, graph: LaneGraph): void {
@@ -389,6 +577,18 @@ export class VehicleSystem {
         vehicle.route = [];
       } else if (vehicle.distance > destination.along + 1.5) {
         if (destination.bayId !== null) this.bayOccupant.delete(destination.bayId);
+        vehicle.destination = null;
+        this.chooseDestination(vehicle, graph);
+      }
+      return;
+    }
+    if (destination.mode === "bus-stop") {
+      if (Math.abs(vehicle.distance - destination.along) < 1.2 && vehicle.speed < 0.6) {
+        vehicle.dwellUntil = this.now + BUS_DWELL_SECONDS;
+        vehicle.destination = null;
+        vehicle.route = [];
+        this.walkRequests.push({ fromX: vehicle.x, fromZ: vehicle.z, toX: NaN, toZ: NaN });
+      } else if (vehicle.distance > destination.along + 1.5) {
         vehicle.destination = null;
         this.chooseDestination(vehicle, graph);
       }
@@ -537,9 +737,13 @@ export class VehicleSystem {
         junctionHandled = true;
       }
       this.considerCrossings(vehicle, link, offset, fromAlong, environment, stopAt);
+      if (link !== currentLink && isBend(link) && offset < BEND_LOOKAHEAD_METRES) {
+        const setback = vehicle.length > BEND_SWEEPING_LENGTH_METRES ? 0 : BEND_WAIT_SETBACK_METRES;
+        if (offset - setback - halfLength > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) && this.bendOccupiedFor(vehicle, link)) stopAt(offset - setback);
+      }
       if (link.highway?.role === "merge") this.handleMerge(vehicle, link, currentLink, offset, environment, profile, obstacle, stopAt);
       const destination = vehicle.destination;
-      if (destination && destination.mode === "park" && destination.linkId === link.id && offset + destination.along > -1) {
+      if (destination && (destination.mode === "park" || destination.mode === "bus-stop") && destination.linkId === link.id && offset + destination.along > -1) {
         obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, 0);
         if (offset + destination.along < 25) vehicle.indicator = 1;
       }
@@ -949,6 +1153,7 @@ export class VehicleSystem {
         vehicle.route = route;
         return;
       }
+      if (vehicle.kind === "bus") vehicle.busStopIndex = (vehicle.busStopIndex + 1) % Math.max(1, this.busStops.length);
     }
   }
 
@@ -978,7 +1183,12 @@ export class VehicleSystem {
   private pickDestination(vehicle: Vehicle, graph: LaneGraph): Destination | null {
     const links = graph.links;
     if (links.length === 0) return null;
-    const excess = this.vehicles.length > this.fleetTarget + 3;
+    if (vehicle.kind === "bus") return this.nextBusStop(vehicle);
+    const excess = this.carCount() > this.fleetTarget + 3;
+    if (this.tripPlan && this.tripPlan.places.length > 0 && !excess && vehicle.length <= PARKING_BAY_LENGTH_METRES - 1) {
+      const destination = this.tripDestination(vehicle, graph);
+      if (destination) return destination;
+    }
     const highwayExits = links.filter((link) => link.highway?.role === "merge");
     if (highwayExits.length > 0 && (excess || this.random() < HIGHWAY_LEAVING_SHARE)) {
       const exit = highwayExits[Math.floor(this.random() * highwayExits.length)];
@@ -1008,6 +1218,83 @@ export class VehicleSystem {
     return { mode: "wander", linkId: candidate.id, along: candidate.path.length / 2, bayId: null };
   }
 
+  private nextBusStop(vehicle: Vehicle): Destination | null {
+    if (this.busStops.length === 0) return null;
+    const stop = this.busStops[vehicle.busStopIndex % this.busStops.length];
+    return { mode: "bus-stop", linkId: stop.linkId, along: stop.along, bayId: null };
+  }
+
+  private pickPlace(role: TripRole | null): TripPlace | null {
+    const places = this.tripPlan?.places ?? [];
+    const evening = periodOfDay(this.minuteOfDay) === "evening";
+    const weightOf = (place: TripPlace) => (role === null || place.role === role ? place.weight * (evening && place.eveningVenue ? 3 : 1) : 0);
+    const total = places.reduce((sum, place) => sum + weightOf(place), 0);
+    if (total <= 0) return null;
+    let roll = this.random() * total;
+    for (const place of places) {
+      roll -= weightOf(place);
+      if (roll < 0) return place;
+    }
+    return places[places.length - 1];
+  }
+
+  private chooseTripRole(previousRole: TripRole | null): TripRole {
+    const weights = { ...ROLE_WEIGHTS_BY_PERIOD[periodOfDay(this.minuteOfDay)] };
+    if (previousRole === "home") weights.home = 0;
+    else if (previousRole !== null) weights.home += 0.4;
+    const roles: TripRole[] = ["home", "work", "visit"];
+    let roll = this.random() * roles.reduce((total, role) => total + weights[role], 0);
+    for (const role of roles) {
+      roll -= weights[role];
+      if (roll < 0) return role;
+    }
+    return "visit";
+  }
+
+  private freeBayNear(place: TripPlace, vehicle: Vehicle, graph: LaneGraph): number | null {
+    for (const bayId of place.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE)) {
+      const bay = graph.bays[bayId];
+      if (!bay || this.bayOccupant.has(bayId)) continue;
+      if (bay.linkId === vehicle.linkId && bay.alongLink < vehicle.distance + 12) continue;
+      return bayId;
+    }
+    return null;
+  }
+
+  private tripDestination(vehicle: Vehicle, graph: LaneGraph): Destination | null {
+    const circling = vehicle.trip && vehicle.trip.circlingAttempts > 0 ? vehicle.trip : null;
+    if (circling && circling.circlingAttempts > CIRCLING_ATTEMPTS_BEFORE_GIVING_UP) {
+      vehicle.trip = null;
+      return this.leaveTheCity(graph);
+    }
+    const place = circling?.place ?? this.pickPlace(this.chooseTripRole(vehicle.previousRole)) ?? this.pickPlace(null);
+    if (!place || place.bayIds.length === 0) return null;
+    const bayId = this.freeBayNear(place, vehicle, graph);
+    if (bayId !== null) {
+      const bay = graph.bays[bayId];
+      vehicle.trip = { place, circlingAttempts: circling?.circlingAttempts ?? 0 };
+      return { mode: "park", linkId: bay.linkId, along: bay.alongLink, bayId };
+    }
+    vehicle.trip = { place, circlingAttempts: (circling?.circlingAttempts ?? 0) + 1 };
+    const searchBay = graph.bays[place.bayIds[Math.floor(this.random() * Math.min(place.bayIds.length, BAYS_CONSIDERED_PER_PLACE))]];
+    if (!searchBay) return null;
+    const searchLink = graph.links[searchBay.linkId];
+    const next = searchLink.next.map((id) => graph.links[id]).find((link) => !link.junction && link.highway === null) ?? searchLink;
+    return { mode: "wander", linkId: next.id, along: next.path.length / 2, bayId: null };
+  }
+
+  private leaveTheCity(graph: LaneGraph): Destination | null {
+    const highwayExits = graph.links.filter((link) => link.highway?.role === "merge");
+    if (highwayExits.length > 0) {
+      const exit = highwayExits[Math.floor(this.random() * highwayExits.length)];
+      return { mode: "leave", linkId: exit.id, along: Infinity, bayId: null };
+    }
+    const turns = graph.links.filter((link) => link.turn === "u-turn");
+    if (turns.length === 0) return null;
+    const exit = turns[Math.floor(this.random() * turns.length)];
+    return { mode: "leave", linkId: exit.id, along: exit.path.length / 2, bayId: null };
+  }
+
   attachGraph(graph: LaneGraph): void {
     this.linkLengthLookup = (id: number) => graph.links[id]?.path.length ?? 0;
     this.siblingLinks.clear();
@@ -1031,6 +1318,11 @@ export class VehicleSystem {
 
   spawn(graph: LaneGraph, time: number): void {
     this.parkedUntilBase = time;
+    this.now = time;
+    if (this.tripPlan) {
+      this.spawnForPlan(graph, time);
+      return;
+    }
     let budget = 6;
     while (this.vehicles.length < this.fleetTarget && budget-- > 0) {
       const freeBays = graph.bays.filter((bay) => !this.bayOccupant.has(bay.id) && this.nobodyManoeuvringAt(bay));
@@ -1059,6 +1351,58 @@ export class VehicleSystem {
       this.vehicles.push(vehicle);
       this.chooseDestination(vehicle, graph);
     }
+  }
+
+  private spawnForPlan(graph: LaneGraph, time: number): void {
+    let budget = 6;
+    while (this.carCount() < this.fleetTarget && budget-- > 0) {
+      const home = this.pickPlace("home");
+      const bayId = home ? home.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id])) : undefined;
+      if (home && bayId !== undefined) {
+        const bay = graph.bays[bayId];
+        const vehicle = this.createVehicle(bay.linkId, bay.alongLink, PARKABLE_KINDS);
+        vehicle.state = "parked";
+        vehicle.bayId = bay.id;
+        vehicle.lateral = bay.sideOffset;
+        vehicle.parkedFor = home;
+        vehicle.parkedUntil = time + 2 + this.random() * this.stayingSeconds(home);
+        this.bayOccupant.set(bay.id, vehicle.id);
+        this.place(vehicle, graph);
+        this.settlePrevious(vehicle);
+        this.vehicles.push(vehicle);
+        continue;
+      }
+      if (this.arrivalsByHighway) break;
+      const spot = this.findFreeSpot(graph);
+      if (!spot) break;
+      const vehicle = this.createVehicle(spot.linkId, spot.along, PARKABLE_KINDS);
+      vehicle.state = "appearing";
+      vehicle.opacity = 0;
+      this.place(vehicle, graph);
+      this.settlePrevious(vehicle);
+      this.vehicles.push(vehicle);
+      this.chooseDestination(vehicle, graph);
+    }
+    this.spawnBuses(graph);
+  }
+
+  private spawnBuses(graph: LaneGraph): void {
+    const wanted = this.busStops.length >= 2 ? this.tripPlan?.busCount ?? 0 : 0;
+    if (this.buses().length >= wanted) return;
+    const stopIndex = Math.floor(this.random() * this.busStops.length);
+    const stop = this.busStops[stopIndex];
+    const link = graph.links[stop.linkId];
+    if (!link) return;
+    const along = Math.max(VEHICLE_DIMENSIONS.bus.length, stop.along - 14);
+    if (!this.spotIsFree(graph, link, along)) return;
+    const vehicle = this.createVehicle(link.id, along, ["bus"]);
+    vehicle.busStopIndex = stopIndex;
+    vehicle.state = "appearing";
+    vehicle.opacity = 0;
+    this.place(vehicle, graph);
+    this.settlePrevious(vehicle);
+    this.vehicles.push(vehicle);
+    this.chooseDestination(vehicle, graph);
   }
 
   private nobodyManoeuvringAt(bay: { linkId: number; alongLink: number }): boolean {
@@ -1091,7 +1435,7 @@ export class VehicleSystem {
   }
 
   private createVehicle(linkId: number, distance: number, allowedKinds: readonly VehicleKind[] = ALL_KINDS): Vehicle {
-    const weights = KIND_WEIGHTS.filter(([candidate]) => allowedKinds.includes(candidate));
+    const weights: Array<[VehicleKind, number]> = allowedKinds.length === 1 ? [[allowedKinds[0], 1]] : KIND_WEIGHTS.filter(([candidate]) => allowedKinds.includes(candidate));
     let roll = this.random() * weights.reduce((total, [, weight]) => total + weight, 0);
     let kind: VehicleKind = "sedan";
     for (const [candidate, weight] of weights) {
@@ -1122,6 +1466,11 @@ export class VehicleSystem {
       bayId: null,
       parkedUntil: 0,
       stoppedSeconds: 0,
+      trip: null,
+      parkedFor: null,
+      previousRole: null,
+      busStopIndex: 0,
+      dwellUntil: 0,
       opacity: 1,
       braking: false,
       indicator: 0,
@@ -1153,6 +1502,9 @@ export class VehicleSystem {
     for (const vehicle of this.vehicles) {
       vehicle.committedLinkId = null;
       vehicle.laneChangeFromLinkId = null;
+      vehicle.trip = null;
+      vehicle.parkedFor = null;
+      vehicle.dwellUntil = 0;
       if (vehicle.state === "parked") {
         const bay = graph.bays.find((candidate) => Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
         if (bay) {

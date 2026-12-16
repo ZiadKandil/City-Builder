@@ -14,7 +14,7 @@ export interface CityMetric {
 }
 
 export const ENTERTAINMENT_KIND_COUNT = 9;
-const WORKFORCE_SHARE_OF_POPULATION = 0.55;
+
 
 const METRIC_WEIGHTS: Record<MetricId, number> = {
   safety: 1.4,
@@ -80,7 +80,7 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
   const civicScore = serviceScore(services.civic);
   const parksScore = serviceScore(services.parks);
 
-  const workforce = statistics.population * WORKFORCE_SHARE_OF_POPULATION;
+  const workforce = statistics.workforce;
   const unemploymentPercent = workforce > 0 ? clampPercent(((workforce - statistics.jobsFilled) / workforce) * 100) : 0;
   const openJobs = Math.max(0, statistics.jobsTotal - statistics.jobsFilled);
   const jobsScore = 100 - Math.max(0, unemploymentPercent - 3) * 4;
@@ -92,7 +92,11 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
   const trafficScore = 100 - statistics.trafficCongestionPercent;
 
   const parkingOccupancy = statistics.parkingTotal > 0 ? (statistics.parkingUsed / statistics.parkingTotal) * 100 : 100;
-  const parkingScore = statistics.parkingTotal === 0 ? 0 : parkingOccupancy <= 85 ? 95 : Math.max(0, 95 - (parkingOccupancy - 85) * 6);
+  const supplyRatio = statistics.parkingDemand > 0 ? statistics.parkingTotal / statistics.parkingDemand : 1;
+  const occupancyScore = parkingOccupancy <= 85 ? 95 : Math.max(0, 95 - (parkingOccupancy - 85) * 6);
+  const supplyScore = Math.min(95, supplyRatio * 95);
+  const circlingPenalty = Math.min(40, statistics.circlingDrivers * 2);
+  const parkingScore = statistics.parkingTotal === 0 ? 0 : Math.min(occupancyScore, supplyScore) - circlingPenalty;
 
   const varietyPercent = (statistics.entertainmentVarietyCount / ENTERTAINMENT_KIND_COUNT) * 100;
   const funScore = serviceScore(services.entertainment) * 0.6 + varietyPercent * 0.4;
@@ -109,8 +113,12 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
     metric("education", "Education", hasResidents ? educationScore : null, hasResidents ? serviceSummary(educationScore, "Children have school places.", "Some children travel far to school.", "Children lack school places.") : noResidents, [coverageLine("schooling", services.education)]),
     metric("jobs", "Jobs", hasResidents ? jobsScore : null, hasResidents ? `${percentText(unemploymentPercent)} of workers are unemployed.` : noResidents, [`${statistics.jobsFilled.toLocaleString("en-US")} of ${statistics.jobsTotal.toLocaleString("en-US")} jobs filled · ${openJobs.toLocaleString("en-US")} open.`]),
     metric("housing", "Housing", hasResidents ? housingScore : null, hasResidents ? (vacancyPercent < 2 ? "Homes are full; newcomers can't move in." : "Homes are available for newcomers.") : "No homes yet.", [`${vacantHomes.toLocaleString("en-US")} of ${statistics.housingCapacity.toLocaleString("en-US")} homes vacant.`]),
-    metric("traffic", "Traffic", hasResidents ? trafficScore : null, hasResidents ? (trafficScore >= 75 ? "Traffic flows well." : "Roads are congested.") : noResidents, [`Congestion ${percentText(statistics.trafficCongestionPercent)}.`]),
-    metric("parking", "Parking", hasResidents ? parkingScore : null, hasResidents ? (statistics.parkingTotal === 0 ? "No parking: nobody can drive." : parkingScore >= 75 ? "Drivers find spaces easily." : "Drivers circle looking for spaces.") : noResidents, [`${statistics.parkingUsed.toLocaleString("en-US")} of ${statistics.parkingTotal.toLocaleString("en-US")} bays in use.`]),
+    metric("traffic", "Traffic", hasResidents ? trafficScore : null, hasResidents ? (trafficScore >= 75 ? "Traffic flows well." : "Roads are congested.") : noResidents, [`Congestion ${percentText(statistics.trafficCongestionPercent)}.`, `Commutes: ${statistics.commuteWalkPercent}% walk · ${statistics.commuteCarPercent}% car · ${statistics.commuteBusPercent}% bus.`]),
+    metric("parking", "Parking", hasResidents ? parkingScore : null, hasResidents ? (statistics.parkingTotal === 0 ? "No parking: nobody can drive." : parkingScore >= 75 ? "Drivers find spaces easily." : "Drivers circle looking for spaces.") : noResidents, [
+      `${statistics.parkingUsed.toLocaleString("en-US")} of ${statistics.parkingTotal.toLocaleString("en-US")} bays in use · about ${statistics.parkingDemand.toLocaleString("en-US")} needed.`,
+      statistics.circlingDrivers > 0 ? `${statistics.circlingDrivers} drivers circling for a space.` : "Nobody is circling for a space.",
+      ...(statistics.homesWithoutParking > 0 ? [`${statistics.homesWithoutParking} home buildings have no parking nearby.`] : []),
+    ]),
     metric("fun", "Fun", hasResidents ? funScore : null, hasResidents ? (funScore >= 75 ? "Plenty to do in the evenings." : "People are bored; add places to go out.") : noResidents, [
       coverageLine("entertainment", services.entertainment),
       `${statistics.entertainmentVarietyCount} of ${ENTERTAINMENT_KIND_COUNT} kinds of venue.`,

@@ -182,20 +182,35 @@ export class Hud {
         };
       case "population": {
         const vacant = Math.max(0, statistics.housingCapacity - statistics.population);
+        const commute = statistics.population > 0 ? [`Getting to work: ${statistics.commuteWalkPercent}% walk · ${statistics.commuteCarPercent}% car · ${statistics.commuteBusPercent}% bus.`] : [];
+        const waiting = statistics.housingCapacity > 0 && statistics.jobsTotal === 0 ? ["Nobody moves in until there are jobs to go to."] : [];
         return {
           title: `${statistics.population.toLocaleString("en-US")} residents`,
-          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`] : ["No homes yet. Build roads, then apartments."],
+          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`, ...waiting, ...commute] : ["No homes yet. Build roads, then apartments."],
         };
       }
       case "jobs":
         return {
           title: `${statistics.jobsFilled.toLocaleString("en-US")} of ${statistics.jobsTotal.toLocaleString("en-US")} jobs filled`,
-          lines: statistics.jobsTotal > 0 ? [`${(statistics.jobsTotal - statistics.jobsFilled).toLocaleString("en-US")} jobs still open.`] : ["No workplaces yet. Shops, offices and factories add jobs."],
+          lines:
+            statistics.jobsTotal > 0
+              ? [
+                  `${(statistics.jobsTotal - statistics.jobsFilled).toLocaleString("en-US")} jobs still open.`,
+                  statistics.workforce > 0 ? `${Math.round(Math.max(0, ((statistics.workforce - statistics.jobsFilled) / statistics.workforce) * 100))}% of ${statistics.workforce.toLocaleString("en-US")} workers are unemployed.` : "Workers come from the homes you build.",
+                ]
+              : ["No workplaces yet. Shops, offices and factories add jobs."],
         };
       case "parking":
         return {
           title: `${statistics.parkingUsed.toLocaleString("en-US")} of ${statistics.parkingTotal.toLocaleString("en-US")} parking bays in use`,
-          lines: statistics.parkingTotal > 0 ? ["Drivers park in bays near where they are going."] : ["No parking yet. Street parking and lots let people drive."],
+          lines:
+            statistics.parkingTotal > 0
+              ? [
+                  `People need about ${statistics.parkingDemand.toLocaleString("en-US")} bays at busy times.`,
+                  statistics.circlingDrivers > 0 ? `${statistics.circlingDrivers} drivers are circling, looking for a space.` : "Drivers park in bays near where they are going.",
+                  ...(statistics.homesWithoutParking > 0 ? [`${statistics.homesWithoutParking} home${statistics.homesWithoutParking === 1 ? " has" : "s have"} no parking nearby.`] : []),
+                ]
+              : ["No parking yet. Add parking lanes so people can drive."],
         };
       case "happiness":
         return {

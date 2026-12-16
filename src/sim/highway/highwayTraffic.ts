@@ -76,6 +76,7 @@ const PROFILES: Record<VehicleKind, Profile> = {
   suv: { maxAcceleration: 1.4, comfortableBraking: 2.2 },
   van: { maxAcceleration: 1.1, comfortableBraking: 2.0 },
   truck: { maxAcceleration: 0.7, comfortableBraking: 1.8 },
+  bus: { maxAcceleration: 0.8, comfortableBraking: 1.8 },
 };
 
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.5], ["suv", 0.24], ["van", 0.11], ["truck", 0.15]];

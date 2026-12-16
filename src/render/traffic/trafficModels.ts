@@ -26,7 +26,11 @@ const SHAPES: Record<VehicleKind, VehicleShape> = {
   suv: { bodyBottom: 0.38, bodyTop: 1.12, cabinTop: 1.78, cabinStart: -0.42, cabinEnd: 0.22, cabinInset: 0.08, wheelRadius: 0.38 },
   van: { bodyBottom: 0.34, bodyTop: 1.2, cabinTop: 2.15, cabinStart: -0.48, cabinEnd: 0.3, cabinInset: 0.04, wheelRadius: 0.36 },
   truck: { bodyBottom: 0.55, bodyTop: 1.5, cabinTop: 2.9, cabinStart: 0.22, cabinEnd: 0.5, cabinInset: 0.05, wheelRadius: 0.5 },
+  bus: { bodyBottom: 0.4, bodyTop: 1.25, cabinTop: 3.0, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.5 },
 };
+
+const BUS_LIVERY = 0xf2b134;
+const BUS_ROOF = 0xf4f4f2;
 
 function box(width: number, height: number, depth: number, x: number, y: number, z: number, colour: number): BufferGeometry {
   const geometry = new BoxGeometry(width, height, depth);
@@ -53,7 +57,13 @@ export function buildVehicleBodyGeometry(kind: VehicleKind): BufferGeometry {
   const shape = SHAPES[kind];
   const parts: BufferGeometry[] = [];
   const bodyHeight = shape.bodyTop - shape.bodyBottom;
-  if (kind === "truck") {
+  if (kind === "bus") {
+    parts.push(box(length, shape.cabinTop - shape.bodyBottom, width, 0, (shape.bodyBottom + shape.cabinTop) / 2, 0, BUS_LIVERY));
+    parts.push(box(length - 1.6, 0.95, width + 0.02, -0.4, shape.bodyTop + 0.75, 0, GLASS));
+    parts.push(box(0.06, 1.2, width - 0.3, length / 2 + 0.005, shape.bodyTop + 0.7, 0, GLASS));
+    parts.push(box(length - 0.6, 0.22, width - 0.5, 0, shape.cabinTop + 0.1, 0, BUS_ROOF));
+    parts.push(box(length - 0.2, 0.2, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
+  } else if (kind === "truck") {
     const cabLength = length * (shape.cabinEnd - shape.cabinStart) + 0.4;
     const cabCentre = length / 2 - cabLength / 2;
     parts.push(box(cabLength, shape.cabinTop - shape.bodyBottom, width, cabCentre, (shape.bodyBottom + shape.cabinTop) / 2, 0, PAINT));

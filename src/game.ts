@@ -231,6 +231,21 @@ export class Game {
     };
   }
 
+  debugLife() {
+    const simulation = this.simulation;
+    return {
+      statistics: { ...simulation.world.statistics },
+      buses: simulation.traffic.vehicles.buses().map((bus) => ({ id: bus.id, x: bus.x, z: bus.z, dwelling: bus.dwellUntil > 0 })),
+      busStops: simulation.traffic.vehicles.busStops.map((stop) => ({ x: stop.x, z: stop.z })),
+      walkersToDoors: simulation.traffic.pedestrians.pedestrians.filter((pedestrian) => pedestrian.errand).length,
+      buildings: [...simulation.life.byBuilding.values()].map((life) => ({ id: life.buildingId, role: life.role, occupants: life.occupants, capacity: life.capacity, bays: life.nearbyBayIds.length, blocker: life.blocker })),
+    };
+  }
+
+  debugFastForwardHours(hours: number): void {
+    for (let step = 0; step < hours * 100; step++) this.simulation.step(0.1);
+  }
+
   debugHighway() {
     const traffic = this.simulation.traffic;
     return {
@@ -311,7 +326,7 @@ export class Game {
     if (now - this.lastInspectorRefresh > 1000) {
       this.lastInspectorRefresh = now;
       const inspected = this.buildingTools.inspectedBuilding;
-      if (inspected && constructionProgress(inspected, this.simulation.world.elapsedGameMinutes) < 1) this.buildingTools.refreshInspector();
+      if (inspected) this.buildingTools.refreshInspector();
     }
     const world = this.simulation.world;
     const date = this.simulation.currentDate();

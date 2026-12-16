@@ -173,8 +173,9 @@ await page.waitForTimeout(300);
 check(await page.locator('[data-testid="city-report"]').isVisible(), "report button opens the City Report");
 check((await page.locator(".metric-row").count()) === 11, "City Report lists 11 aspects");
 await page.evaluate(() => {
+  window.cityGame.debugState.world.speed = 0;
   const statistics = window.cityGame.debugState.world.statistics;
-  Object.assign(statistics, { population: 8400, housingCapacity: 9600, jobsTotal: 5200, jobsFilled: 4300, parkingTotal: 2600, parkingUsed: 2450, entertainmentVarietyCount: 4, trafficCongestionPercent: 38, pollutionPercent: 22, povertyPercent: 14 });
+  Object.assign(statistics, { workforce: 4600, parkingDemand: 2300, population: 8400, housingCapacity: 9600, jobsTotal: 5200, jobsFilled: 4300, parkingTotal: 2600, parkingUsed: 2450, entertainmentVarietyCount: 4, trafficCongestionPercent: 38, pollutionPercent: 22, povertyPercent: 14 });
   statistics.services.police = { coveredHomesPercent: 82, capacityPercent: 105 };
   statistics.services.fire = { coveredHomesPercent: 46, capacityPercent: 100 };
   statistics.services.health = { coveredHomesPercent: 64, capacityPercent: 58 };

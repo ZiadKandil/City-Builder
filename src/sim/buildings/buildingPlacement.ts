@@ -105,7 +105,7 @@ export interface ProposalRequest {
 export function proposeBuilding(world: PlacementWorld, request: ProposalRequest): BuildingProposal {
   const existing = request.existing;
   const template = existing
-    ? { id: existing.id, typeId: existing.typeId, constructionStartMinutes: existing.constructionStartMinutes, variant: existing.variant }
+    ? { id: existing.id, typeId: existing.typeId, constructionStartMinutes: existing.constructionStartMinutes, variant: existing.variant, occupants: existing.occupants ?? 0 }
     : { id: request.newId, typeId: request.typeId, constructionStartMinutes: request.elapsedMinutes, variant: request.variant };
   const ignoreId = existing?.id ?? null;
   const facing = request.facing ?? bestFacing(world, request.typeId, request.anchor, template, ignoreId);
