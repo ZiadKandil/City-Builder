@@ -4,7 +4,7 @@ import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
 import { overlappingVehiclePairs, pedestriansInsideVehicles } from "./support/trafficChecks";
 import { gridCity } from "./support/testCity";
 import { addUtilities, livedInCity, placeFinished, simulationWithRoads } from "./support/livedInCity";
-import type { Simulation } from "../src/sim/simulation";
+import { Simulation } from "../src/sim/simulation";
 import { localLivingFactor } from "../src/sim/life/cityLife";
 
 const STEPS_PER_GAME_HOUR = 100;
@@ -155,5 +155,24 @@ describe("city life", () => {
     expect(upgraded.world.statistics.parkingDemand).toBe(0);
     expect(upgraded.world.statistics.commuteBusPercent).toBe(0);
     expect(upgraded.world.buildings[0].occupants).toBe(0);
+  });
+
+  it("is already busy the moment a saved city is reopened", () => {
+    const { simulation } = livedInCity();
+    runHours(simulation, 24);
+    const carsWhileRunning = simulation.traffic.vehicles.carCount();
+    const walkersWhileRunning = simulation.traffic.pedestrians.pedestrians.length;
+    const reopened = new Simulation(JSON.parse(JSON.stringify(simulation.world)));
+    const minutesBefore = reopened.world.elapsedGameMinutes;
+    reopened.warmUpTraffic();
+    const vehicles = reopened.traffic.vehicles.vehicles;
+    expect(reopened.world.elapsedGameMinutes).toBe(minutesBefore);
+    expect(reopened.traffic.vehicles.carCount()).toBeGreaterThanOrEqual(carsWhileRunning * 0.8);
+    expect(vehicles.some((vehicle) => vehicle.state === "parked")).toBe(true);
+    expect(vehicles.some((vehicle) => vehicle.state === "driving" && vehicle.speed > 1)).toBe(true);
+    expect(vehicles.every((vehicle) => vehicle.state !== "appearing")).toBe(true);
+    expect(reopened.traffic.pedestrians.pedestrians.length).toBeGreaterThanOrEqual(walkersWhileRunning * 0.8);
+    expect(overlappingVehiclePairs(vehicles)).toEqual([]);
+    expect(pedestriansInsideVehicles(vehicles, reopened.traffic.pedestrians.pedestrians)).toEqual([]);
   });
 });

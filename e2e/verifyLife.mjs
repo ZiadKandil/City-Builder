@@ -170,6 +170,25 @@ if (ambulanceAtHome) {
   await shot("l08-ambulance");
 }
 
+const liveBeforeClosing = await page.evaluate(() => window.cityGame.debugTraffic());
+const visibleCars = (traffic) => traffic.vehicles.filter((vehicle) => vehicle.state !== "merged").length;
+await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+await pause(1500);
+await page.reload();
+await page.waitForSelector('[data-testid="continue-button"]');
+const tappedContinueAt = Date.now();
+await page.locator('[data-testid="continue-button"]').click();
+await page.waitForFunction(() => window.cityGame.debugLife().statistics.population > 0, null, { timeout: 15000, polling: 50 });
+const openingMilliseconds = Date.now() - tappedContinueAt;
+check(openingMilliseconds < 4000, `the saved city opens quickly (${openingMilliseconds} ms)`);
+const liveAfterOpening = await page.evaluate(() => window.cityGame.debugTraffic());
+const fadingIn = liveAfterOpening.vehicles.filter((vehicle) => vehicle.state === "appearing").length;
+check(visibleCars(liveAfterOpening) >= visibleCars(liveBeforeClosing) * 0.7, `the city is already busy when reopened (${visibleCars(liveAfterOpening)} cars now, ${visibleCars(liveBeforeClosing)} before closing, ${fadingIn} still fading in)`);
+check(liveAfterOpening.pedestrians.length >= liveBeforeClosing.pedestrians.length * 0.7, `people are already walking when reopened (${liveAfterOpening.pedestrians.length} now, ${liveBeforeClosing.pedestrians.length} before)`);
+await lookAt(8 * 16, 6 * 16, 220, 0);
+await pause(500);
+await shot("l09-busy-on-reopen");
+
 check(consoleErrors.length === 0, `no console errors ${consoleErrors.join(" | ")}`);
 await browser.close();
 server.stop();

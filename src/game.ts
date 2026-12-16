@@ -387,6 +387,7 @@ export class Game {
 
   private activateWorld(world: WorldState): void {
     this.simulation = new Simulation(world);
+    this.simulation.warmUpTraffic();
     this.simulation.onEvent((event) => {
       if (event.type === "new-month") this.toaster.show(`${formatMonthYear(event.date)} begins.`);
       if (event.type === "building-complete") {

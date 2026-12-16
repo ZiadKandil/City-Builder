@@ -314,6 +314,7 @@ export class VehicleSystem {
   vehicles: Vehicle[] = [];
   fleetTarget = 0;
   arrivalsByHighway = false;
+  warmingUp = false;
   tripPlan: TripPlan | null = null;
   busStops: BusStop[] = [];
   minuteOfDay = 8 * 60;
@@ -399,6 +400,14 @@ export class VehicleSystem {
     const driving = Math.round(graph.totalLaneLength / DRIVING_METRES_PER_VEHICLE);
     const parked = Math.round(graph.bays.length * 0.55);
     this.fleetTarget = Math.min(320, driving + parked);
+  }
+
+  finishAppearing(): void {
+    for (const vehicle of this.vehicles) {
+      if (vehicle.state !== "appearing") continue;
+      vehicle.state = "driving";
+      vehicle.opacity = 1;
+    }
   }
 
   capturePreviousPoses(): void {
@@ -1490,14 +1499,13 @@ export class VehicleSystem {
     this.parkedUntilBase = time;
   }
 
-  spawn(graph: LaneGraph, time: number): void {
+  spawn(graph: LaneGraph, time: number, budget = 6): void {
     this.parkedUntilBase = time;
     this.now = time;
     if (this.tripPlan) {
-      this.spawnForPlan(graph, time);
+      this.spawnForPlan(graph, time, budget);
       return;
     }
-    let budget = 6;
     while (this.vehicles.length < this.fleetTarget && budget-- > 0) {
       const freeBays = graph.bays.filter((bay) => !this.bayOccupant.has(bay.id) && this.nobodyManoeuvringAt(bay));
       const parkedShare = graph.bays.length > 0 ? this.vehicles.filter((vehicle) => vehicle.state === "parked").length / graph.bays.length : 1;
@@ -1515,7 +1523,7 @@ export class VehicleSystem {
         this.vehicles.push(vehicle);
         continue;
       }
-      if (this.arrivalsByHighway && this.vehicles.length > this.fleetTarget * (1 - FADE_IN_DEFICIT_WITH_HIGHWAY)) return;
+      if (this.arrivalsByHighway && !this.warmingUp && this.vehicles.length > this.fleetTarget * (1 - FADE_IN_DEFICIT_WITH_HIGHWAY)) return;
       const spot = this.findFreeSpot(graph);
       if (!spot) return;
       const vehicle = this.createVehicle(spot.linkId, spot.along);
@@ -1528,8 +1536,7 @@ export class VehicleSystem {
     }
   }
 
-  private spawnForPlan(graph: LaneGraph, time: number): void {
-    let budget = 6;
+  private spawnForPlan(graph: LaneGraph, time: number, budget: number): void {
     while (this.carCount() < this.fleetTarget && budget-- > 0) {
       const home = this.pickPlace("home");
       const bayId = home ? home.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id])) : undefined;
@@ -1548,7 +1555,7 @@ export class VehicleSystem {
         this.vehicles.push(vehicle);
         continue;
       }
-      if (this.arrivalsByHighway) break;
+      if (this.arrivalsByHighway && !this.warmingUp) break;
       const spot = this.findFreeSpot(graph);
       if (!spot) break;
       const vehicle = this.createVehicle(spot.linkId, spot.along, PARKABLE_KINDS);

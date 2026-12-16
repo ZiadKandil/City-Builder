@@ -75,6 +75,12 @@ export class Simulation {
     this.refreshInfrastructureStatistics();
   }
 
+  warmUpTraffic(): void {
+    const hour = this.currentDate();
+    this.traffic.setMinuteOfDay(hour.hour * 60 + hour.minute);
+    this.traffic.warmUp();
+  }
+
   get stepFraction(): number {
     if (this.world.speed === 0) return 1;
     return Math.min(1, this.accumulatedSeconds / SIMULATION_STEP_SECONDS);

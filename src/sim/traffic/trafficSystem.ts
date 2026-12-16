@@ -15,6 +15,10 @@ import type { ParkingSite } from "../buildings/parkingStalls";
 
 const GRID_CELL_METRES = 8;
 const SPAWN_INTERVAL_SECONDS = 0.5;
+const WARM_UP_SECONDS = 30;
+const WARM_UP_STEP_SECONDS = 0.1;
+const WARM_UP_VEHICLE_BUDGET = 40;
+const WARM_UP_PEDESTRIAN_BUDGET = 30;
 const FREE_FLOW_SPEED_RATIO = 0.6;
 const DIVERGE_OVERLAP_FRACTION = 0.55;
 const MERGE_OVERLAP_FRACTION = 0;
@@ -196,6 +200,23 @@ export class TrafficSystem {
   tick(dt: number, substeps: number): void {
     this.capturePreviousPoses();
     for (let substep = 0; substep < substeps; substep++) this.advanceWithoutCapture(dt);
+  }
+
+  warmUp(): void {
+    if (this.graph.links.length === 0 && this.walk.edges.length === 0) return;
+    this.vehicles.warmingUp = true;
+    const steps = Math.round(WARM_UP_SECONDS / WARM_UP_STEP_SECONDS);
+    for (let step = 0; step < steps; step++) {
+      if (step % 10 === 0) {
+        if (this.graph.links.length > 0) this.vehicles.spawn(this.graph, this.time, WARM_UP_VEHICLE_BUDGET);
+        if (this.walk.edges.length > 0) this.pedestrians.spawn(this.walk, WARM_UP_PEDESTRIAN_BUDGET);
+      }
+      this.advanceWithoutCapture(WARM_UP_STEP_SECONDS);
+    }
+    this.vehicles.warmingUp = false;
+    this.vehicles.finishAppearing();
+    this.pedestrians.finishAppearing();
+    this.capturePreviousPoses();
   }
 
   capturePreviousPoses(): void {

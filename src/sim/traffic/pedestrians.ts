@@ -112,6 +112,14 @@ export class PedestrianSystem {
     this.pedestrians = this.pedestrians.filter((pedestrian) => !(pedestrian.state === "vanishing" && pedestrian.opacity <= 0));
   }
 
+  finishAppearing(): void {
+    for (const pedestrian of this.pedestrians) {
+      if (pedestrian.state !== "appearing") continue;
+      pedestrian.state = "walking";
+      pedestrian.opacity = 1;
+    }
+  }
+
   private update(pedestrian: Pedestrian, environment: PedestrianEnvironment, dt: number): void {
     const walk = environment.walk;
     if (pedestrian.state === "appearing") {
@@ -290,11 +298,10 @@ export class PedestrianSystem {
     return path.reverse();
   }
 
-  spawn(walk: WalkGraph): void {
+  spawn(walk: WalkGraph, budget = 3): void {
     const pavements = walk.edges.filter((edge) => edge.kind === "pavement" && edge.length > 2);
     const candidates = pavements.length > 0 ? pavements : walk.edges.filter((edge) => edge.kind !== "crossing" && edge.length > 2);
     if (candidates.length === 0) return;
-    let budget = 3;
     while (this.pedestrians.length < this.target && budget-- > 0) {
       const edge = candidates[Math.floor(this.random() * candidates.length)];
       const forward = this.random() < 0.5;
