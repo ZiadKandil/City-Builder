@@ -1,4 +1,4 @@
-import { armTrim, cornerCentrelineRadius, layoutTile, neighbourOf, shapeOf, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, shapeOf, type RoadView, type TileLayout } from "../roads/roadLayout";
 import {
   armDirections,
   armFlowOf,
@@ -13,7 +13,6 @@ import {
   isVertical,
   oppositeDirection,
   ROAD_KIND_RANK,
-  ROUNDABOUT_RING_RADIUS_METRES,
   SPEED_LIMIT_METRES_PER_SECOND,
   tileCentre,
   tileKey,
@@ -169,6 +168,7 @@ const ARC_SEGMENTS = 10;
 const TURN_SEGMENTS = 12;
 const SIBLINGS_APART_METRES = 1.2;
 const ROUNDABOUT_JOIN_ANGLE = 0.5;
+const U_TURN_MINIMUM_REACH_METRES = 4;
 const ROUNDABOUT_JOIN_SEGMENTS = 6;
 const U_TURN_SPEED_LIMIT = 3;
 const U_TURN_THROUGH_RANK = 1;
@@ -340,7 +340,7 @@ class LaneGraphBuilder {
   private buildTileLinks(tile: RoadTile): void {
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
     const layout = layoutTile(this.view, tile);
-    if (layout.shape === "straight" && tile.uTurn && layout.section.medianHalf > 0) this.buildUTurnGap(layout, centre);
+    if (layout.shape === "straight" && tile.uTurn && !layout.section.oneWay) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
     else if (layout.shape === "arc-corner") this.buildCorner(layout, centre);
     else if (layout.shape === "dead-end") this.buildDeadEnd(layout, centre);
@@ -436,11 +436,12 @@ class LaneGraphBuilder {
         const link = this.addLink(tile, points, speed, lane, count, "straight", `${key}:${approach}:${lane}`, movement(travel, 0, U_TURN_THROUGH_RANK));
         if (link) junction.links.push(link.id);
       }
-      const turnStart = -innerOffset;
+      const turnReach = Math.max(innerOffset, U_TURN_MINIMUM_REACH_METRES);
+      const turnStart = -turnReach;
       const points: PathPoint[] = [offsetPoint(centre, along, from, right, innerOffset), offsetPoint(centre, along, turnStart, right, innerOffset)];
       for (let segment = 1; segment <= TURN_SEGMENTS; segment++) {
         const angle = (Math.PI * segment) / TURN_SEGMENTS;
-        points.push(offsetPoint(centre, along, turnStart + innerOffset * Math.sin(angle), right, innerOffset * Math.cos(angle)));
+        points.push(offsetPoint(centre, along, turnStart + turnReach * Math.sin(angle), right, innerOffset * Math.cos(angle)));
       }
       points.push(offsetPoint(centre, along, from, right, -innerOffset));
       const returnCount = travelLaneCount(crossSectionAsStraight(tile, approach));
@@ -449,8 +450,7 @@ class LaneGraphBuilder {
     }
   }
 
-  private roundaboutPoints(centre: PathPoint, approach: Direction, exit: Direction, coreEntry: PathPoint, coreExit: PathPoint, inOffsetSide: PathPoint, exitSide: PathPoint): PathPoint[] {
-    const radius = ROUNDABOUT_RING_RADIUS_METRES;
+  private roundaboutPoints(centre: PathPoint, approach: Direction, exit: Direction, coreEntry: PathPoint, coreExit: PathPoint, inOffsetSide: PathPoint, exitSide: PathPoint, radius: number): PathPoint[] {
     const entryArm = stepVector(approach);
     const exitArm = stepVector(exit);
     const ringPoint = (arm: PathPoint, side: PathPoint) => ({
@@ -579,6 +579,7 @@ class LaneGraphBuilder {
       });
     }
     if (!junction.signalised && !tile.roundabout) giveThroughRoadPriority(armInfo);
+    const ring = tile.roundabout ? roundaboutGeometryOf(this.view, tile) : null;
     const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
     for (const arm of layout.arms) {
       const approach = arm.direction;
@@ -596,9 +597,10 @@ class LaneGraphBuilder {
         for (let lane = 0; lane < inCount; lane++) {
           const isInner = lane === 0;
           const isKerb = lane === inCount - 1;
-          if (!tile.roundabout && inCount > 1 && turn === "left" && !isInner) continue;
-          if (!tile.roundabout && inCount > 1 && turn === "right" && !isKerb) continue;
-          const outLane = tile.roundabout ? outCount - 1 : turn === "left" ? 0 : turn === "right" ? outCount - 1 : kerbRelative(lane, inCount, outCount);
+          if (inCount > 1 && turn === "left" && !isInner) continue;
+          if (inCount > 1 && turn === "right" && !isKerb) continue;
+          const outLane = tile.roundabout && ring ? (ring.ringLanes === 1 ? outCount - 1 : turn === "right" ? outCount - 1 : turn === "left" ? 0 : kerbRelative(lane, inCount, outCount)) : turn === "left" ? 0 : turn === "right" ? outCount - 1 : kerbRelative(lane, inCount, outCount);
+          const ringLane = ring ? Math.max(0, Math.min(ring.ringLanes - 1, ring.ringLanes - inCount + lane)) : 0;
           const inOffset = laneOffset(incoming.section, lane);
           const outOffset = laneOffset(outgoing.section, outLane);
           const start = offsetPoint(centre, stepVector(approach), incoming.outer, rightOf(travel), inOffset);
@@ -606,7 +608,7 @@ class LaneGraphBuilder {
           const coreExit = offsetPoint(centre, exitVector, outgoing.trim, rightOf(exitVector), outOffset);
           const end = offsetPoint(centre, exitVector, outgoing.outer, rightOf(exitVector), outOffset);
           const points: PathPoint[] = [start];
-          if (tile.roundabout) appendPoints(points, this.roundaboutPoints(centre, approach, exit, coreEntry, coreExit, rightOf(travel), rightOf(exitVector)));
+          if (tile.roundabout && ring) appendPoints(points, this.roundaboutPoints(centre, approach, exit, coreEntry, coreExit, rightOf(travel), rightOf(exitVector), ring.ringRadii[ringLane]));
           else if (turn === "straight") appendPoints(points, [coreEntry, coreExit]);
           else {
             const span = Math.hypot(coreExit.x - coreEntry.x, coreExit.z - coreEntry.z);

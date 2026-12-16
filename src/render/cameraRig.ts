@@ -2,10 +2,11 @@ import { MathUtils, OrthographicCamera, Plane, Raycaster, Vector2, Vector3 } fro
 import type { CameraState } from "../sim/worldState";
 
 export const MIN_VIEW_HEIGHT_METRES = 45;
-export const MAX_VIEW_HEIGHT_METRES = 1400;
+export const MAX_VIEW_HEIGHT_METRES = 20000;
 const ELEVATION_RADIANS = MathUtils.degToRad(35.264);
 const BASE_AZIMUTH_RADIANS = MathUtils.degToRad(45);
-const CAMERA_DISTANCE_METRES = 2500;
+const MINIMUM_CAMERA_DISTANCE_METRES = 2500;
+const CAMERA_DISTANCE_PER_VIEW_HEIGHT = 2;
 const ROTATION_DURATION_SECONDS = 0.55;
 
 const groundPlane = new Plane(new Vector3(0, 1, 0), 0);
@@ -26,7 +27,7 @@ export class CameraRig {
   private readonly scratchPoint = new Vector3();
 
   constructor() {
-    this.camera = new OrthographicCamera(-1, 1, 1, -1, 1, CAMERA_DISTANCE_METRES * 2.2);
+    this.camera = new OrthographicCamera(-1, 1, 1, -1, 1, MINIMUM_CAMERA_DISTANCE_METRES * 2.2);
     this.apply();
   }
 
@@ -148,10 +149,12 @@ export class CameraRig {
     this.camera.right = halfWidth;
     this.camera.top = halfHeight;
     this.camera.bottom = -halfHeight;
-    const horizontal = Math.cos(ELEVATION_RADIANS) * CAMERA_DISTANCE_METRES;
+    const cameraDistance = Math.max(MINIMUM_CAMERA_DISTANCE_METRES, this.viewHeightMetres * CAMERA_DISTANCE_PER_VIEW_HEIGHT);
+    this.camera.far = cameraDistance * 2.2;
+    const horizontal = Math.cos(ELEVATION_RADIANS) * cameraDistance;
     this.camera.position.set(
       this.target.x + Math.sin(this.azimuthRadians) * horizontal,
-      Math.sin(ELEVATION_RADIANS) * CAMERA_DISTANCE_METRES,
+      Math.sin(ELEVATION_RADIANS) * cameraDistance,
       this.target.z + Math.cos(this.azimuthRadians) * horizontal,
     );
     this.camera.lookAt(this.target);

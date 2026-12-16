@@ -1,4 +1,5 @@
 import { ModelKit, PALETTE, type BuildingModel } from "./modelKit";
+import { staffCarPark } from "./parkingModels";
 
 export function cityHall(): BuildingModel {
   const kit = new ModelKit(3, 2);
@@ -28,20 +29,21 @@ export function cityHall(): BuildingModel {
   kit.cylinder(0, -5.5, 0.9, 1.1, 21.6, 1.4, PALETTE.stone, 10);
   kit.cone(0, -5.5, 0.9, 23, 1.2, 0xd1a648, 10);
   const flagColours = [0x1f8a70, 0xf3f1ea, 0xd9a521];
-  [-12, 0, 12].forEach((x, index) => {
+  [-4.5, 0, 4.5].forEach((x, index) => {
     kit.cylinder(x, 12.5, 0.08, 0.1, 0, 9, 0xc9ccd0, 6);
     kit.box(x + 1.1, 12.5, 2.2, 0.06, 7.4, 1.4, flagColours[index]);
   });
-  kit.cylinder(-16, 9, 2.4, 2.6, 0, 0.6, PALETTE.stoneShade, 18);
-  kit.cylinder(-16, 9, 2.1, 2.1, 0.3, 0.32, PALETTE.water, 18);
-  kit.cylinder(-16, 9, 0.3, 0.4, 0.6, 1.6, PALETTE.stone, 8);
-  kit.cylinder(16, 9, 2.4, 2.6, 0, 0.6, PALETTE.stoneShade, 18);
-  kit.cylinder(16, 9, 2.1, 2.1, 0.3, 0.32, PALETTE.water, 18);
-  kit.cylinder(16, 9, 0.3, 0.4, 0.6, 1.6, PALETTE.stone, 8);
+  kit.cylinder(-16, 7.4, 2.4, 2.6, 0, 0.6, PALETTE.stoneShade, 18);
+  kit.cylinder(-16, 7.4, 2.1, 2.1, 0.3, 0.32, PALETTE.water, 18);
+  kit.cylinder(-16, 7.4, 0.3, 0.4, 0.6, 1.6, PALETTE.stone, 8);
+  kit.cylinder(16, 7.4, 2.4, 2.6, 0, 0.6, PALETTE.stoneShade, 18);
+  kit.cylinder(16, 7.4, 2.1, 2.1, 0.3, 0.32, PALETTE.water, 18);
+  kit.cylinder(16, 7.4, 0.3, 0.4, 0.6, 1.6, PALETTE.stone, 8);
   kit.hedge(-23.5, -20.5, -14, 2);
   kit.hedge(20.5, 23.5, -14, 2);
   kit.tree(-21.5, 6, 1);
   kit.tree(21.5, 6, 1);
+  staffCarPark(kit, "city-hall");
   kit.sign({ text: "CITY HALL", x: 0, y: 10.15, z: 4.75, width: 9, height: 0.9, background: "#d9d0bd", foreground: "#3d3220", style: "serif" });
   return kit.finish();
 }
@@ -126,11 +128,12 @@ export function hospital(): BuildingModel {
   kit.box(-10, 3.8, 3.4, 1, 22, 3.4, 0xffffff);
   kit.box(-10, 4.35, 2.6, 0.2, 22.4, 0.8, 0xd22b2b);
   kit.box(-10, 4.35, 0.8, 0.2, 21.8, 2.6, 0xd22b2b);
-  for (const x of [-26, -20, 20, 26]) kit.tree(x, 20, 1);
+  for (const x of [20, 26]) kit.tree(x, 20, 1);
   kit.tree(-30, -20, 1);
   kit.tree(30, -20, 1);
-  kit.bench(-8, 14);
+  kit.bench(-3, 15.5);
   kit.bench(8, 14);
+  staffCarPark(kit, "hospital");
   kit.sign({ text: "HOSPITAL", x: 0, y: 19.4, z: 4.08, width: 10, height: 1.4, background: "#ffffff", foreground: "#c62828" });
   kit.sign({ text: "EMERGENCY", x: 22, y: 4.5, z: 11.03, width: 7, height: 0.7, background: "#c4372c", foreground: "#ffffff" });
   return kit.finish();

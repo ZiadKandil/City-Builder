@@ -1,6 +1,6 @@
 import { Mesh, MeshStandardMaterial, PlaneGeometry, type Vector3 } from "three";
 
-const GROUND_SIZE_METRES = 9000;
+const GROUND_SIZE_METRES = 90000;
 const GROUND_RECENTRE_STEP_METRES = 512;
 
 const NOISE_FUNCTIONS = /* glsl */ `

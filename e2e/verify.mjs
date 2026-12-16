@@ -71,7 +71,7 @@ const mapShare = (dockBox.y - (hudBox.y + hudBox.height)) / 844;
 check(mapShare > 0.8, `map uses ${(mapShare * 100).toFixed(0)}% of the screen height`);
 
 const minutesBefore = current.world.elapsedGameMinutes;
-await page.waitForTimeout(2000);
+await page.waitForTimeout(8000);
 current = await state();
 check(current.world.elapsedGameMinutes > minutesBefore + 5, "game clock advances");
 

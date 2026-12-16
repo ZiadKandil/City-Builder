@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { planPath, proposeDemolish, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
 import type { StructureKind } from "../src/sim/roads/structures";
 import { NORTH, SOUTH, EAST, WEST } from "../src/sim/roads/roadTypes";
+import { roundaboutGeometryOf } from "../src/sim/roads/roadLayout";
 import { migrateSave } from "../src/save/migrations";
 import type { RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
@@ -41,11 +42,12 @@ function run(network: RoadNetwork, seed: number, steps: number, busCount = 0, ev
 }
 
 describe("roundabouts", () => {
-  it("fit junctions of one-lane streets and replace traffic lights", () => {
+  it("fit junctions of any road and replace traffic lights", () => {
     const network = testCity();
-    expect(addControl(network, 2, 0, "roundabout").reason).toContain("Avenues");
     expect(addControl(network, 2, 3, "roundabout").reason).toContain("junction");
     expect(addControl(network, 2, -8, "traffic-light").valid).toBe(true);
+    expect(addControl(network, 2, -8, "roundabout").reason).toContain("traffic lights");
+    network.apply(new Map([["2,-8", { ...network.get(2, -8)!, trafficLights: false }]]));
     expect(addControl(network, 2, -8, "roundabout").valid).toBe(true);
     expect(network.get(2, -8)!.trafficLights).toBe(false);
     expect(addControl(network, 2, -8, "traffic-light").reason).toContain("roundabout");
@@ -75,13 +77,38 @@ describe("roundabouts", () => {
   }, 120000);
 });
 
-describe("U-turns", () => {
-  it("go only on straight avenue pieces", () => {
+describe("roundabouts on wide roads", () => {
+  it("grow to fit an avenue junction with a ring lane for each avenue lane", () => {
     const network = testCity();
-    expect(addControl(network, 2, 3, "u-turn").reason).toContain("avenue");
+    expect(addControl(network, 2, 0, "roundabout").valid).toBe(true);
+    const ring = roundaboutGeometryOf(network, network.get(2, 0)!);
+    expect(ring.ringLanes).toBe(2);
+    expect(ring.outerRadius).toBeGreaterThan(10);
+    const traffic = new TrafficSystem(3);
+    traffic.sync(network);
+    const ringLinks = traffic.graph.links.filter((link) => link.junction?.roundabout && link.tileKey === "2,0");
+    expect(ringLinks.length).toBeGreaterThan(8);
+    const report = run(network, 3, 3000);
+    expect(report.overlaps).toBe(0);
+    expect(report.longestStop).toBeLessThan(140);
+    expect(ringLinks.filter((link) => report.linksUsed.has(link.id)).length).toBeGreaterThan(3);
+  }, 120000);
+});
+
+describe("U-turns", () => {
+  it("go on straight pieces of any two-way road", () => {
+    const network = testCity();
+    expect(addControl(network, 2, 0, "u-turn").reason).toContain("straight");
+    expect(addControl(network, 2, 3, "u-turn").valid).toBe(true);
     expect(addControl(network, 5, 0, "u-turn").valid).toBe(true);
     expect(addControl(network, 5, 0, "u-turn").reason).toContain("already");
-  });
+    const traffic = new TrafficSystem(4);
+    traffic.sync(network);
+    expect(traffic.graph.links.filter((link) => link.turn === "u-turn" && link.junction && link.tileKey === "2,3")).toHaveLength(2);
+    const report = run(network, 4, 3000);
+    expect(report.overlaps).toBe(0);
+    expect(report.longestStop).toBeLessThan(140);
+  }, 120000);
 
   it("link each inner lane to the opposite inner lane and keep traffic flowing", () => {
     const network = testCity();
@@ -214,7 +241,7 @@ describe("bridges and tunnels drawn like roads", () => {
     const roads = [-2, -1, 0, 1, 2].map((z) => ({ x: 2, z, kind: "avenue", connections: z === 0 ? NORTH | SOUTH | EAST | WEST : NORTH | SOUTH, pavement: true, parking: false, lanesPerDirection: 2, separation }));
     roads.push({ x: 1, z: 0, kind: "street", connections: EAST | WEST, pavement: true, parking: false, lanesPerDirection: 1, separation: undefined as never });
     const migrated = migrateSave({ version: 8, world: { roads } }) as unknown as { version: number; world: { roads: Array<Record<string, unknown>> } };
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBeGreaterThanOrEqual(9);
     const tiles = migrated.world.roads;
     expect(tiles.some((tile) => "separation" in tile && tile.separation)).toBe(false);
     const span = tiles.find((tile) => tile.level === 1)!;
@@ -234,31 +261,30 @@ function convert(network: RoadNetwork, from: [number, number], to: [number, numb
 }
 
 describe("bridges and tunnels made from selected road tiles", () => {
-  it("turn exactly the selected tiles into a bridge that keeps the road's lanes and pavements", () => {
+  it("lift the selected tiles over a junction and add the ramps on the road beyond them", () => {
     const network = testCity();
     const avenue = network.get(0, 0)!;
-    expect(convert(network, [2, 0], [6, 0], "bridge").reason).toContain("2 tiles away from junctions");
-    expect(convert(network, [0, 0], [3, 0], "bridge").reason).toContain("at least 5");
-    expect(convert(network, [-1, 0], [5, 0], "bridge").valid).toBe(true);
-    expect(network.get(-2, 0)!.ramp).toBeUndefined();
-    expect(network.get(-1, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 2 });
-    expect(network.get(0, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 1 });
-    expect(network.get(4, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 1 });
-    expect(network.get(5, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 2 });
-    expect(network.get(6, 0)!.ramp).toBeUndefined();
-    expect(network.get(1, 0)).toBeUndefined();
+    expect(convert(network, [2, -7], [2, -7], "bridge").reason).toContain("no room for the ramps");
+    expect(convert(network, [2, 0], [2, 0], "bridge").valid).toBe(true);
+    expect(network.get(-1, 0)!.ramp).toBeUndefined();
+    expect(network.get(0, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 2 });
+    expect(network.get(1, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 1 });
+    expect(network.get(3, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 1 });
+    expect(network.get(4, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 2 });
+    expect(network.get(5, 0)!.ramp).toBeUndefined();
     expect(network.get(2, 0)!.connections).toBe(NORTH | SOUTH);
     expect(network.get(2, 0)!.kind).toBe("street");
     const deck = network.getAt(2, 0, 1)!;
     expect(deck.kind).toBe("avenue");
     expect(deck.lanesPerDirection).toBe(avenue.lanesPerDirection);
     expect(deck.pavement).toBe(avenue.pavement);
-    expect(network.get(-1, 0)!.connections & WEST).toBe(WEST);
-    expect(network.get(5, 0)!.connections & EAST).toBe(EAST);
+    expect(network.get(0, 0)!.connections & WEST).toBe(WEST);
+    expect(network.get(4, 0)!.connections & EAST).toBe(EAST);
     const street = testCity();
-    expect(convert(street, [2, -3], [2, 3], "bridge").valid).toBe(true);
+    expect(convert(street, [2, -1], [2, 1], "bridge").valid).toBe(true);
     expect(street.getAt(2, 0, 1)!.kind).toBe("street");
     expect(street.get(2, 0)!.kind).toBe("avenue");
+    expect(street.get(2, -3)!.ramp).toEqual({ towards: SOUTH, level: 1, step: 2 });
     const report = run(network, 4, 3000);
     expect(report.overlaps).toBe(0);
     expect(report.longestStop).toBeLessThan(140);
@@ -266,10 +292,11 @@ describe("bridges and tunnels made from selected road tiles", () => {
 
   it("sink selected road tiles into a tunnel under a crossing street", () => {
     const network = testCity();
-    expect(convert(network, [8, -6], [8, 4], "tunnel").valid).toBe(true);
+    const tunnel = convert(network, [8, -6], [8, 4], "tunnel");
+    expect(tunnel.valid).toBe(true);
     expect(network.getAt(8, 0, -1)!.connections).toBe(NORTH | SOUTH);
     expect(network.get(8, 0)!.connections).toBe(EAST | WEST);
     expect(network.get(8, 0)!.kind).toBe("avenue");
-    expect(convert(network, [10, 0], [12, 0], "bridge").valid).toBe(false);
+    expect(convert(network, [-6, -7], [-6, -7], "bridge").reason).toContain("no room for the ramps");
   });
 });

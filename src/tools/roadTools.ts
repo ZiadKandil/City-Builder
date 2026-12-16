@@ -44,7 +44,7 @@ const CONTROL_DESCRIPTIONS: Record<TrafficControl, string> = {
   "traffic-light": "traffic lights",
   crosswalk: "zebra crosswalk",
   roundabout: "roundabout",
-  "u-turn": "U-turn through the median",
+  "u-turn": "U-turn",
   "bus-bay": "bus bay",
 };
 
@@ -490,9 +490,8 @@ function inspectorProposal(actionId: string, roads: Simulation["roads"], segment
 function firstUseHint(toolId: string): string {
   if (toolId === "traffic-light") return "Tap a junction where three or four roads meet.";
   if (toolId === "crosswalk") return "Tap a straight piece of road.";
-  if (toolId === "roundabout") return "Tap a junction of streets. Cars give way to traffic already on the ring.";
-  if (toolId === "u-turn") return "Tap a straight piece of avenue to open its median.";
-  if (toolId === "bus-bay") return "Tap a straight road with a pavement. Buses stop here off the lane.";
+  if (toolId === "roundabout") return "Tap any junction. The ring grows to fit the roads, with one lane per lane of the widest road.";
+  if (toolId === "u-turn") return "Tap a straight piece of any two-way road. On avenues it opens the median.";
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";

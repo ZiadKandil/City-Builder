@@ -1,4 +1,5 @@
 import { ModelKit, PALETTE, type BuildingModel } from "./modelKit";
+import { STAFF_CAR_PARKS, STAFF_STALL_DEPTH_METRES, STAFF_STALL_WIDTH_METRES } from "../../sim/buildings/parkingStalls";
 
 const LINE_PAINT = 0xf2f0ea;
 const LOT_ROW_CENTRES = [-12.6, -2.5, 2.5, 12.6];
@@ -75,4 +76,13 @@ export function parkingGarage(): BuildingModel {
   kit.sign({ text: "P", x: -12, y: decks * deckHeight + 1.6, z: 19.6, width: 2.2, height: 2.2, background: "#1f5fae", foreground: "#ffffff" });
   kit.sign({ text: "PARKING", x: 4, y: decks * deckHeight + 0.9, z: 19.8, width: 9, height: 1.1, background: "#f1efe9", foreground: "#1f5fae" });
   return kit.finish();
+}
+
+export function staffCarPark(kit: ModelKit, typeId: string): void {
+  for (const row of STAFF_CAR_PARKS[typeId] ?? []) {
+    const rowLength = row.stalls * STAFF_STALL_WIDTH_METRES;
+    const minX = row.centreX - rowLength / 2;
+    kit.box(row.centreX, row.z, rowLength + 0.8, STAFF_STALL_DEPTH_METRES + 0.8, 0.08, 0.03, PALETTE.asphalt);
+    for (let line = 0; line <= row.stalls; line++) kit.box(minX + line * STAFF_STALL_WIDTH_METRES, row.z, 0.12, STAFF_STALL_DEPTH_METRES - 0.4, 0.11, 0.01, LINE_PAINT);
+  }
 }

@@ -16,6 +16,7 @@ import {
   MIN_LANES_PER_DIRECTION,
   NORTH,
   SOUTH,
+  EAST,
   oppositeDirection,
   reachInTiles,
   ROAD_KIND_RANK,
@@ -108,7 +109,7 @@ const TRAFFIC_CONTROL_SUMMARIES: Record<TrafficControl, string> = {
   "traffic-light": "Signals for cars",
   crosswalk: "Pedestrians get priority; cars stop for anyone waiting",
   roundabout: "Cars circle anticlockwise and give way to traffic already on the ring",
-  "u-turn": "A gap in the median lets cars turn back after giving way",
+  "u-turn": "Cars turn back here after giving way, through a median gap on avenues",
   "bus-bay": "Buses pull in off the lane here so traffic keeps moving",
 };
 
@@ -138,7 +139,7 @@ function withTrafficControl(tile: RoadTile, control: TrafficControl, present: bo
   return { ...tile, busBay: present };
 }
 
-export const TRAFFIC_CONTROLS: TrafficControl[] = ["traffic-light", "crosswalk", "roundabout", "u-turn", "bus-bay"];
+export const TRAFFIC_CONTROLS: TrafficControl[] = ["traffic-light", "crosswalk", "roundabout", "u-turn"];
 
 export function tileUpkeepUsd(tile: RoadTile): number {
   let controls =
@@ -161,11 +162,7 @@ const ROUNDABOUT_MINIMUM_SPACING_TILES = 3;
 function roundaboutProblem(view: RoadView, tile: RoadTile | undefined): string | null {
   if (!tile || armDirections(tile.connections).length < 3) return "Roundabouts go on a junction. Tap where three or four roads meet.";
   if (tile.roundabout) return "This junction is already a roundabout.";
-  const tooWide = tile.kind === "avenue" || tile.lanesPerDirection > 1 || armDirections(tile.connections).some((direction) => {
-    const neighbour = neighbourOf(view, tile, direction);
-    return !!neighbour && (neighbour.kind === "avenue" || neighbour.lanesPerDirection > 1);
-  });
-  if (tooWide) return "Roundabouts fit junctions of streets with one lane each way. Avenues and widened roads need traffic lights.";
+  if (tile.trafficLights) return "This junction has traffic lights. Remove them first from the road card.";
   for (let dz = -ROUNDABOUT_MINIMUM_SPACING_TILES + 1; dz < ROUNDABOUT_MINIMUM_SPACING_TILES; dz++) {
     for (let dx = -ROUNDABOUT_MINIMUM_SPACING_TILES + 1; dx < ROUNDABOUT_MINIMUM_SPACING_TILES; dx++) {
       if ((dx !== 0 || dz !== 0) && view.get(tile.x + dx, tile.z + dz)?.roundabout) return `Too close to another roundabout. Leave ${ROUNDABOUT_MINIMUM_SPACING_TILES} tiles between them so queues do not lock up.`;
@@ -175,14 +172,15 @@ function roundaboutProblem(view: RoadView, tile: RoadTile | undefined): string |
 }
 
 function uTurnProblem(view: RoadView, tile: RoadTile | undefined): string | null {
-  if (!tile || !isStraight(tile.connections) || tile.kind !== "avenue") return "U-turns go on a straight piece of avenue, through its median.";
+  if (!tile || !isStraight(tile.connections)) return "U-turns go on a straight piece of road, away from junctions and bends.";
   if (tile.uTurn) return "There is already a U-turn here.";
-  if (tile.crossing || tile.cityGate || tile.busBay) return "Keep U-turns away from crosswalks, bus bays and the City Gate.";
+  if (tile.oneWayFrom !== undefined) return "One-way streets have no lane to turn back into.";
+  if (tile.crossing || tile.cityGate || tile.busBay) return "Keep U-turns away from crosswalks and the City Gate.";
   const unevenNeighbour = armDirections(tile.connections).some((direction) => {
     const neighbour = neighbourOf(view, tile, direction);
-    return !!neighbour && isStraight(neighbour.connections) && (neighbour.kind !== "avenue" || neighbour.lanesPerDirection !== tile.lanesPerDirection);
+    return !!neighbour && isStraight(neighbour.connections) && (neighbour.kind !== tile.kind || neighbour.lanesPerDirection !== tile.lanesPerDirection);
   });
-  if (unevenNeighbour) return "Put the U-turn where the avenue keeps the same width on both sides.";
+  if (unevenNeighbour) return "Put the U-turn where the road keeps the same width on both sides.";
   return straightTileProblem(tile);
 }
 
@@ -421,7 +419,7 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
     const staleLights = tile.trafficLights && armDirections(tile.connections).length < 3;
     const staleGate = tile.cityGate && !isStraight(tile.connections);
     const staleRoundabout = tile.roundabout && armDirections(tile.connections).length < 3;
-    const staleUTurn = tile.uTurn && (!isStraight(tile.connections) || tile.kind !== "avenue");
+    const staleUTurn = tile.uTurn && (!isStraight(tile.connections) || tile.oneWayFrom !== undefined);
     const staleBusBay = tile.busBay && (!isStraight(tile.connections) || !tile.pavement);
     const staleRampParking = tile.parking && (!!tile.ramp || !!tile.level);
     if (staleCrossing || staleLights || staleGate || staleRoundabout || staleUTurn || staleBusBay || staleRampParking) {
@@ -489,34 +487,72 @@ export function proposeStructureRemoval(view: RoadView, tile: RoadTile): RoadPro
   return proposal;
 }
 
-function rampProblem(existing: RoadTile | undefined, view: RoadView, coordinate: TileCoordinate, axisMask: number): string | null {
+function rampProblem(existing: RoadTile | undefined, view: RoadView, coordinate: TileCoordinate, axisMask: number, clearsCrosswalks = false): string | null {
   if (isHighwayRow(coordinate.z)) return "Ramps cannot sit on the highway.";
   if (view.getAt?.(coordinate.x, coordinate.z, 1) || view.getAt?.(coordinate.x, coordinate.z, -1)) return "A ramp cannot start under another bridge or over another tunnel.";
   if (!existing) return null;
   if (existing.structureId !== undefined) return "Another bridge or tunnel is in the way of the ramps.";
   if (!isStraight(existing.connections) || (existing.connections & ~axisMask) !== 0) return "Ramps need empty ground or a straight road in line with the bridge. Leave two straight tiles at each end.";
-  if (existing.crossing || existing.busBay || existing.uTurn || existing.cityGate || existing.underpass || isHighwayConnection(existing)) return "Clear crosswalks, bus bays, U-turns and gates off the ramp tiles first.";
+  if ((existing.crossing && !clearsCrosswalks) || existing.busBay || existing.uTurn || existing.cityGate || existing.underpass || isHighwayConnection(existing)) return "Clear crosswalks, bus bays, U-turns and gates off the ramp tiles first.";
   return null;
 }
 
 export function pathFollowsRoad(view: RoadView, path: TileCoordinate[]): boolean {
-  return path.length > 1 && path.every((coordinate) => {
+  return path.length > 0 && path.every((coordinate) => {
     const tile = view.get(coordinate.x, coordinate.z);
     return !!tile && tile.structureId === undefined && !tile.ramp && !isFootpath(tile);
   });
 }
 
-export function proposeStructureOverRoad(view: RoadView, path: TileCoordinate[], kind: StructureKind, costPerSpanTileUsd: number): RoadProposal {
+function liftedAxis(view: RoadView, path: TileCoordinate[]): Direction | null {
+  if (path.length > 1) return directionBetween(path[0], path[1]);
+  const tile = view.get(path[0].x, path[0].z)!;
+  const axes: Direction[] = [EAST, SOUTH].filter((direction) => (tile.connections & (direction | oppositeDirection(direction))) !== 0) as Direction[];
+  if (axes.length === 0) return null;
+  const rankAlong = (direction: Direction) => Math.max(...[direction, oppositeDirection(direction)].map((step) => {
+    const neighbour = neighbourOf(view, tile, step);
+    return neighbour && (tile.connections & step) !== 0 ? ROAD_KIND_RANK[neighbour.kind] * 10 + neighbour.lanesPerDirection : -1;
+  }));
+  return axes.reduce((best, direction) => (rankAlong(direction) > rankAlong(best) ? direction : best), axes[0]);
+}
+
+function rampRoomBeyond(view: RoadView, from: TileCoordinate, outward: Direction, axisMask: number): TileCoordinate[] {
+  const room: TileCoordinate[] = [];
+  let current = from;
+  while (room.length < STRUCTURE_RAMP_TILES) {
+    const tile = view.get(current.x, current.z);
+    if (!tile || (tile.connections & outward) === 0) break;
+    const next = { x: current.x + DIRECTION_STEP[outward].dx, z: current.z + DIRECTION_STEP[outward].dz };
+    const nextTile = view.get(next.x, next.z);
+    if (!nextTile || nextTile.structureId !== undefined || nextTile.ramp || isFootpath(nextTile)) break;
+    if (rampProblem(nextTile, view, next, axisMask, true)) break;
+    room.push(next);
+    current = next;
+  }
+  return room;
+}
+
+function withRampsAdded(view: RoadView, selection: TileCoordinate[], along: Direction): TileCoordinate[] {
+  const axisMask = along | oppositeDirection(along);
+  const before = rampRoomBeyond(view, selection[0], oppositeDirection(along), axisMask).reverse();
+  const after = rampRoomBeyond(view, selection[selection.length - 1], along, axisMask);
+  return [...before, ...selection, ...after];
+}
+
+export function proposeStructureOverRoad(view: RoadView, selection: TileCoordinate[], kind: StructureKind, costPerSpanTileUsd: number): RoadProposal {
   const level = levelOfKind(kind);
   const label = STRUCTURE_NAMES[kind];
-  const first = view.get(path[0].x, path[0].z)!;
-  const title = `${ROAD_KIND_LABELS[first.kind]} ${label}`;
+  const selectedTile = view.get(selection[0].x, selection[0].z)!;
+  const title = `${ROAD_KIND_LABELS[selectedTile.kind]} ${label}`;
   const shortest = STRUCTURE_RAMP_TILES * 2 + 1;
-  if (path.some((coordinate) => isHighwayRow(coordinate.z))) return refusedProposal(title, path.length, `To cross the highway, drag the ${label.toLowerCase()} straight across it, north to south.`);
-  if (path.length < shortest) return refusedProposal(title, path.length, `Select at least ${shortest} road tiles: ${STRUCTURE_RAMP_TILES} for each ramp and 1 to cross.`);
-  const along = directionBetween(path[0], path[1]);
-  const straight = path.slice(1).every((coordinate, index) => directionBetween(path[index], coordinate) === along);
-  if (!straight) return refusedProposal(title, path.length, `Select a straight run of road. A ${label.toLowerCase()} cannot turn.`);
+  if (selection.some((coordinate) => isHighwayRow(coordinate.z))) return refusedProposal(title, selection.length, `To cross the highway, drag the ${label.toLowerCase()} straight across it, north to south.`);
+  const along = liftedAxis(view, selection);
+  if (along === null) return refusedProposal(title, selection.length, `Drag along the road you want to turn into a ${label.toLowerCase()}.`);
+  const straight = selection.slice(1).every((coordinate, index) => directionBetween(selection[index], coordinate) === along);
+  if (!straight) return refusedProposal(title, selection.length, `Select a straight run of road. A ${label.toLowerCase()} cannot turn.`);
+  const path = withRampsAdded(view, selection, along);
+  const first = view.get(path[0].x, path[0].z)!;
+  if (path.length < shortest) return refusedProposal(title, selection.length, `There is no room for the ramps. A ${label.toLowerCase()} needs ${STRUCTURE_RAMP_TILES} plain road tiles at each end, away from junctions.`, [selectedTile]);
   const axisMask = along | oppositeDirection(along);
   const tiles = path.map((coordinate) => view.get(coordinate.x, coordinate.z)!);
   const offAxis = tiles.find((tile, index) => {
@@ -558,9 +594,9 @@ export function proposeStructureOverRoad(view: RoadView, path: TileCoordinate[],
     const nearStart = index < spanStart;
     const step = nearStart ? spanStart - index : index - spanEnd;
     const towards = nearStart ? along : oppositeDirection(along);
-    const reason = rampProblem(existing, view, coordinate, axisMask);
+    const reason = rampProblem(existing, view, coordinate, axisMask, true);
     if (reason) {
-      problem ??= reason.replace("Leave two straight tiles at each end.", "Start and end your selection 2 tiles away from junctions.");
+      problem ??= reason.replace("Leave two straight tiles at each end.", `A ${label.toLowerCase()} needs ${STRUCTURE_RAMP_TILES} plain road tiles at each end, away from junctions.`);
       blockers.push(existing);
     }
     changes.set(tileKey(coordinate.x, coordinate.z), { x: coordinate.x, z: coordinate.z, connections: ends, ...profile, ramp: { towards, level, step } });

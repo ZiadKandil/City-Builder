@@ -1,4 +1,4 @@
-import { cornerCentrelineRadius, layoutTile, type ArmLayout, type RoadView, type TileLayout } from "../../sim/roads/roadLayout";
+import { cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, type ArmLayout, type RoundaboutGeometry, type RoadView, type TileLayout } from "../../sim/roads/roadLayout";
 import {
   DIRECTION_STEP,
   DIRECTIONS,
@@ -9,8 +9,6 @@ import {
   isStraight,
   KERB_RETURN_RADIUS_METRES,
   oppositeDirection,
-  ROUNDABOUT_ISLAND_RADIUS_METRES,
-  ROUNDABOUT_OUTER_RADIUS_METRES,
   U_TURN_GAP_HALF_METRES,
   tileCentre,
   type CrossSection,
@@ -64,6 +62,7 @@ const TUNNEL_PORTAL_HEIGHT = 6.4;
 const BRIDGE_COLOURS = { deck: 0x9a968d, parapet: 0xc4bfb4, pier: 0xb3ada2, tunnelDark: 0x121416 } as const;
 const ONE_WAY_ARROW_HEAD_LENGTH = 1.5;
 const ROUNDABOUT_SEGMENTS = 40;
+const ROUNDABOUT_LANE_DASHES = 24;
 const ROUNDABOUT_PLANTER_HEIGHT = 0.55;
 const ROUNDABOUT_PLANTER_COLOUR = 0x3f6b2a;
 const STRUCTURE_STRIP_METRES = 2;
@@ -330,19 +329,26 @@ class RoadSurfaceWriter {
     }
     for (const arm of layout.arms) this.writeArm(layout, arm, centre);
     if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
-    if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(centre);
+    if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(roundaboutGeometryOf(this.view, tile), centre);
     if (layout.shape === "straight" && tile.busBay) this.writeBusShelters(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
     if (layout.shape === "straight" && !tile.underpass && withFurniture) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
   }
 
-  private writeRoundabout(centre: PlanarPoint): void {
+  private writeRoundabout(ring: RoundaboutGeometry, centre: PlanarPoint): void {
     const fullCircle = Math.PI * 2;
-    this.surface.ringSector(centre, 0, ROUNDABOUT_OUTER_RADIUS_METRES, 0, fullCircle, ROAD_HEIGHTS.asphalt + 0.003, ROAD_COLOURS.asphalt, ROUNDABOUT_SEGMENTS);
-    this.surface.ringSector(centre, ROUNDABOUT_ISLAND_RADIUS_METRES + 0.35, ROUNDABOUT_ISLAND_RADIUS_METRES + 0.35 + MARKING_WIDTH, 0, fullCircle, ROAD_HEIGHTS.marking, ROAD_COLOURS.marking, ROUNDABOUT_SEGMENTS);
-    this.surface.raisedRingSector(centre, 0, ROUNDABOUT_ISLAND_RADIUS_METRES, 0, fullCircle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
-    this.surface.raisedRingSector(centre, 0, ROUNDABOUT_ISLAND_RADIUS_METRES * 0.45, 0, fullCircle, ROAD_HEIGHTS.kerbTop, ROUNDABOUT_PLANTER_HEIGHT, ROUNDABOUT_PLANTER_COLOUR, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
+    this.surface.ringSector(centre, 0, ring.outerRadius, 0, fullCircle, ROAD_HEIGHTS.asphalt + 0.003, ROAD_COLOURS.asphalt, ROUNDABOUT_SEGMENTS);
+    this.surface.ringSector(centre, ring.islandRadius + 0.35, ring.islandRadius + 0.35 + MARKING_WIDTH, 0, fullCircle, ROAD_HEIGHTS.marking, ROAD_COLOURS.marking, ROUNDABOUT_SEGMENTS);
+    for (let lane = 1; lane < ring.ringLanes; lane++) {
+      const between = (ring.ringRadii[lane - 1] + ring.ringRadii[lane]) / 2;
+      for (let dash = 0; dash < ROUNDABOUT_LANE_DASHES; dash++) {
+        const start = (dash / ROUNDABOUT_LANE_DASHES) * fullCircle;
+        this.surface.ringSector(centre, between - MARKING_WIDTH / 2, between + MARKING_WIDTH / 2, start, start + fullCircle / ROUNDABOUT_LANE_DASHES / 2, ROAD_HEIGHTS.marking, ROAD_COLOURS.marking, 4);
+      }
+    }
+    this.surface.raisedRingSector(centre, 0, ring.islandRadius, 0, fullCircle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
+    this.surface.raisedRingSector(centre, 0, ring.islandRadius * 0.45, 0, fullCircle, ROAD_HEIGHTS.kerbTop, ROUNDABOUT_PLANTER_HEIGHT, ROUNDABOUT_PLANTER_COLOUR, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
   }
 
   private writeBusShelters(layout: TileLayout, centre: PlanarPoint): void {

@@ -13,6 +13,10 @@ import {
   KERB_RETURN_RADIUS_METRES,
   oppositeDirection,
   PARKING_BAYS_PER_SIDE_PER_TILE,
+  ROUNDABOUT_ISLAND_RADIUS_METRES,
+  ROUNDABOUT_OUTER_RADIUS_METRES,
+  ROUNDABOUT_RING_RADIUS_METRES,
+  travelLaneCount,
   type CrossSection,
   type Direction,
   type RoadTile,
@@ -78,6 +82,36 @@ export function armSection(view: RoadView, tile: RoadTile, direction: Direction)
   return crossSectionOf({ ...neighbour, connections: tile.connections });
 }
 
+export interface RoundaboutGeometry {
+  islandRadius: number;
+  outerRadius: number;
+  ringLanes: number;
+  ringRadii: number[];
+}
+
+const ROUNDABOUT_RING_LANE_WIDTH_METRES = 3.5;
+const ROUNDABOUT_ISLAND_CLEARANCE_METRES = 0.5;
+const MAXIMUM_ROUNDABOUT_RING_LANES = 3;
+const SMALL_ROUNDABOUT_WIDEST_CARRIAGEWAY_HALF_METRES = 6;
+
+export function roundaboutGeometryOf(view: RoadView, tile: RoadTile): RoundaboutGeometry {
+  let widestCarriagewayHalf = 0;
+  let mostLanes = 1;
+  for (const direction of armDirections(tile.connections)) {
+    const section = armSection(view, tile, direction);
+    widestCarriagewayHalf = Math.max(widestCarriagewayHalf, section.carriagewayHalf);
+    mostLanes = Math.max(mostLanes, section.oneWay ? travelLaneCount(section) : section.lanesPerDirection);
+  }
+  const ringLanes = Math.min(MAXIMUM_ROUNDABOUT_RING_LANES, mostLanes);
+  if (ringLanes === 1 && widestCarriagewayHalf <= SMALL_ROUNDABOUT_WIDEST_CARRIAGEWAY_HALF_METRES) {
+    return { islandRadius: ROUNDABOUT_ISLAND_RADIUS_METRES, outerRadius: ROUNDABOUT_OUTER_RADIUS_METRES, ringLanes, ringRadii: [ROUNDABOUT_RING_RADIUS_METRES] };
+  }
+  const islandRadius = Math.max(ROUNDABOUT_ISLAND_RADIUS_METRES + 1, widestCarriagewayHalf - 2);
+  const ringStart = islandRadius + ROUNDABOUT_ISLAND_CLEARANCE_METRES;
+  const ringRadii = Array.from({ length: ringLanes }, (_, lane) => ringStart + ROUNDABOUT_RING_LANE_WIDTH_METRES * (lane + 0.5));
+  return { islandRadius, outerRadius: ringStart + ROUNDABOUT_RING_LANE_WIDTH_METRES * ringLanes + 0.4, ringLanes, ringRadii };
+}
+
 export function armTrim(view: RoadView, tile: RoadTile, direction: Direction): number {
   const shape = shapeOf(tile);
   if (shape === "straight" || shape === "dead-end") return 0;
@@ -87,6 +121,10 @@ export function armTrim(view: RoadView, tile: RoadTile, direction: Direction): n
     if (isVertical(other) === isVertical(direction)) continue;
     const section = armSection(view, tile, other);
     trim = Math.max(trim, section.corridorHalf, section.carriagewayHalf + KERB_RETURN_RADIUS_METRES);
+  }
+  if (tile.roundabout) {
+    const ring = roundaboutGeometryOf(view, tile);
+    if (ring.outerRadius > ROUNDABOUT_OUTER_RADIUS_METRES) trim = Math.max(trim, ring.outerRadius + 1);
   }
   return trim;
 }

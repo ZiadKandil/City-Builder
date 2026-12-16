@@ -1,9 +1,7 @@
-import { BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, SphereGeometry } from "three";
+import { BoxGeometry, BufferAttribute, CylinderGeometry, SphereGeometry, type BufferGeometry } from "three";
 import { mergePainted, paintGeometry } from "../geometryKit";
 import { VEHICLE_DIMENSIONS } from "../../sim/units";
 import type { VehicleKind } from "../../sim/traffic/vehicles";
-
-const HEADLIGHT_BEAM_REACH_METRES = 11;
 
 export const LAMP_ROLE = { brake: 0, leftIndicator: 1, rightIndicator: 2, headlight: 3, signalRed: 0, signalAmber: 1, signalGreen: 2, walkRed: 3, walkGreen: 4 } as const;
 
@@ -59,22 +57,6 @@ function wheels(length: number, width: number, radius: number): BufferGeometry[]
     }
   }
   return parts;
-}
-
-export function buildHeadlightBeamGeometry(kind: VehicleKind): BufferGeometry {
-  const { length, width } = VEHICLE_DIMENSIONS[kind];
-  const front = length / 2;
-  const reach = HEADLIGHT_BEAM_REACH_METRES;
-  const nearHalf = width / 2 - 0.1;
-  const farHalf = width / 2 + 1.6;
-  const positions = new Float32Array([front, 0.06, -nearHalf, front + reach, 0.06, -farHalf, front + reach, 0.06, farHalf, front, 0.06, -nearHalf, front + reach, 0.06, farHalf, front, 0.06, nearHalf]);
-  const near = [1, 0.93, 0.78];
-  const far = [0, 0, 0];
-  const colours = new Float32Array([...near, ...far, ...far, ...near, ...far, ...near]);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new BufferAttribute(colours, 3));
-  return geometry;
 }
 
 export function buildVehicleBodyGeometry(kind: VehicleKind): BufferGeometry {

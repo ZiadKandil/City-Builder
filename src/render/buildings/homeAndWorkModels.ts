@@ -1,4 +1,5 @@
-import { HOME_GLAZING, ModelKit, PALETTE, type BuildingModel } from "./modelKit";
+import { ModelKit, PALETTE, type BuildingModel } from "./modelKit";
+import { staffCarPark } from "./parkingModels";
 
 const APARTMENT_WALLS = [0xe8e1d3, 0xd8c3a4, 0xc7735a, 0xb8c2c8];
 const APARTMENT_ACCENTS = [0x8a6f55, 0x6f7f8a, 0xe9e3d6, 0x4f6170];
@@ -126,7 +127,7 @@ export function supermarket(variant: number): BuildingModel {
 
 export function officeBlock(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = HOME_GLAZING[variant % 4];
+  const glass = [PALETTE.glass, 0x4f7a7a, 0x6d7f95, 0x3f5f80][variant % 4];
   const spandrel = [0xd7d9da, 0xbfc4c6, 0xe3ded4, 0xa9b0b5][variant % 4];
   const floors = [10, 11, 9, 12][variant % 4];
   kit.lot(PALETTE.paving);
@@ -147,6 +148,7 @@ export function officeBlock(variant: number): BuildingModel {
   kit.tree(13, 13, 0.9);
   kit.bench(-7, 12.4);
   kit.bench(7, 12.4);
+  staffCarPark(kit, "office-block");
   return kit.finish();
 }
 
@@ -196,12 +198,11 @@ export function factory(): BuildingModel {
   }
   const containerColours = [0xb5432f, 0x2e6a9a, 0x3c8a5a, 0xd49a2a, 0x7a4f9a];
   for (let index = 0; index < 5; index++) {
-    kit.box(-18 + index * 3, 14, 2.5, 12, 0, 2.6, containerColours[index]);
-    if (index % 2 === 0) kit.box(-18 + index * 3, 14, 2.5, 12, 2.6, 2.6, containerColours[(index + 2) % 5]);
+    kit.box(-18 + index * 3, 13, 2.5, 10, 0, 2.6, containerColours[index]);
+    if (index % 2 === 0) kit.box(-18 + index * 3, 13, 2.5, 10, 2.6, 2.6, containerColours[(index + 2) % 5]);
   }
   kit.box(2, 15, 6, 4, 0, 1.2, 0x8a6a46);
-  kit.tree(21, 20, 0.9);
-  kit.tree(8, 20, 0.8);
+  staffCarPark(kit, "factory");
   kit.sign({ text: "FACTORY", x: 17, y: 10.9, z: 14.2, width: 6, height: 1.1, background: "#2b3a46", foreground: "#f2c14e" });
   return kit.finish();
 }

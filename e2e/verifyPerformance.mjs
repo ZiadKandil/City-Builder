@@ -98,16 +98,11 @@ for (const [name, x, z, height, turns] of views) {
   console.log(`${name}: ${JSON.stringify(Object.fromEntries(Object.entries(performance).map(([key, value]) => [key, Math.round(value * 100) / 100])))}`);
   await shot(`p-${name}`);
 }
-const untilNight = await page.evaluate(() => ((22 * 60 - window.cityGame.debugLife().minuteOfDay + 1440) % 1440) / 60);
-await page.evaluate((hours) => window.cityGame.debugFastForwardHours(hours), untilNight);
-await lookAt(centre, centre, 120, 1);
-await page.waitForTimeout(6000);
-results.night = await page.evaluate(() => window.cityGame.debugPerformance());
-console.log(`night: ${JSON.stringify(Object.fromEntries(Object.entries(results.night).map(([key, value]) => [key, Math.round(value * 100) / 100])))}`);
-await shot("p-night-street-level");
-await lookAt(centre, centre, 400, 0);
+await lookAt(centre, centre, 6000, 0);
 await page.waitForTimeout(3000);
-await shot("p-night-overview");
+results.farOut = await page.evaluate(() => window.cityGame.debugPerformance());
+console.log(`farOut: ${JSON.stringify(Object.fromEntries(Object.entries(results.farOut).map(([key, value]) => [key, Math.round(value * 100) / 100])))}`);
+await shot("p-zoomed-far-out");
 const worstSimulation = Math.max(...Object.values(results).map((entry) => entry.simulationMs));
 const worstSceneUpdate = Math.max(...Object.values(results).map((entry) => entry.sceneUpdateMs));
 check(worstSimulation < 8, `simulation stays under 8 ms a frame (${worstSimulation.toFixed(2)} ms)`);

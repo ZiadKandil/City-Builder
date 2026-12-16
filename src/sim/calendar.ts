@@ -1,5 +1,5 @@
 export const MINUTES_PER_DAY = 24 * 60;
-export const GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED = MINUTES_PER_DAY / 240;
+export const GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED = 1;
 export const START_YEAR = 2027;
 export const START_HOUR = 8;
 

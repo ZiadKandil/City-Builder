@@ -130,8 +130,8 @@ check(roundaboutAllowed, `a roundabout can be placed on a street junction (${rou
 if (roundaboutAllowed) await tap("placement-confirm");
 await page.waitForTimeout(300);
 check((await page.evaluate(() => window.cityGame.debugState.world.roads.find((tile) => tile.x === 2 && tile.z === -8)?.roundabout)) === true, "the junction becomes a roundabout");
-const extraControls = await page.evaluate(() => [window.cityGame.debugSetTrafficControl(11, 0, "u-turn"), window.cityGame.debugSetTrafficControl(8, -3, "bus-bay")]);
-check(extraControls.every((entry) => entry.valid), `a U-turn and a bus bay are built ${JSON.stringify(extraControls)}`);
+const extraControls = await page.evaluate(() => [window.cityGame.debugSetTrafficControl(11, 0, "u-turn")]);
+check(extraControls.every((entry) => entry.valid), `a U-turn is built ${JSON.stringify(extraControls)}`);
 await page.waitForTimeout(8000);
 await lookAt(2 * 16 + 8, -8 * 16 + 8, 55, 0);
 await page.waitForTimeout(600);
@@ -139,9 +139,6 @@ await shot("t09-roundabout");
 await lookAt(11 * 16 + 8, 8, 55, 1);
 await page.waitForTimeout(600);
 await shot("t10-u-turn");
-await lookAt(8 * 16 + 8, -3 * 16 + 8, 45, 0);
-await page.waitForTimeout(600);
-await shot("t11-bus-bay");
 const afterTools = await traffic();
 check(afterTools.vehicles.length > 15, `traffic keeps running with the new tools (${afterTools.vehicles.length} vehicles)`);
 

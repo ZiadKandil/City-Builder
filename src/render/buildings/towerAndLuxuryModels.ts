@@ -1,4 +1,5 @@
-import { ModelKit, OFFICE_TOWER_GLAZING, PALETTE, RESIDENTIAL_TOWER_GLAZING, type BodyBox, type BuildingModel } from "./modelKit";
+import { ModelKit, PALETTE, type BodyBox, type BuildingModel } from "./modelKit";
+import { staffCarPark } from "./parkingModels";
 
 const POOL_WATER = 0x4fb6d6;
 const VILLA_WALLS = [0xf3ede1, 0xe9dcc4, 0xf6f3ee, 0xdcd3c3];
@@ -13,7 +14,7 @@ function slimWindowBands(kit: ModelKit, body: BodyBox, fromY: number, floors: nu
 
 export function residentialSkyscraper(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = RESIDENTIAL_TOWER_GLAZING[variant % 4];
+  const glass = [0x6f8ea6, 0x7c8f86, 0x8a9db0, 0x5f7488][variant % 4];
   const frame = [0xeeeae2, 0xd6d0c4, 0xf2f0ea, 0xc8ccd0][variant % 4];
   const floors = [40, 44, 38, 42][variant % 4];
   const floorHeight = 3.2;
@@ -41,7 +42,7 @@ export function residentialSkyscraper(variant: number): BuildingModel {
 
 export function officeSkyscraper(variant: number): BuildingModel {
   const kit = new ModelKit(2, 2);
-  const glass = OFFICE_TOWER_GLAZING[variant % 4];
+  const glass = [0x3f6f95, 0x2f5a73, 0x4d6a86, 0x35607f][variant % 4];
   const fin = [0xb8c3cc, 0xd6d9dc, 0x9aa7b2, 0xc4ccd2][variant % 4];
   const floors = [46, 50, 44, 48][variant % 4];
   const floorHeight = 3.6;
@@ -90,7 +91,9 @@ export function techPark(): BuildingModel {
   kit.cylinder(10, 6, 2, 2, 0.05, 0.3, POOL_WATER, 16);
   kit.door(-13, 6, 3, 3, PALETTE.glassDark);
   kit.door(12, 2, 3, 3, PALETTE.glassDark);
-  for (const x of [-20, -8, 4, 18]) kit.tree(x, 12.5, 0.9, PALETTE.foliageLight);
+  kit.tree(-20, 8.2, 0.9, PALETTE.foliageLight);
+  kit.tree(20, 5.5, 0.9, PALETTE.foliageLight);
+  staffCarPark(kit, "tech-park");
   kit.sign({ text: "TECH PARK", x: -13, y: 12.6, z: 6.15, width: 8, height: 1.3, background: "#1f4f66", foreground: "#e8f6ff" });
   return kit.finish();
 }

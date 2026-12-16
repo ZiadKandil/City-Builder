@@ -43,7 +43,6 @@ export interface CityStatistics {
   homesWithoutParking: number;
   commuteWalkPercent: number;
   commuteCarPercent: number;
-  commuteBusPercent: number;
   waterSupply: number;
   waterDemand: number;
   powerSupply: number;
@@ -86,8 +85,8 @@ export function createEmptyStatistics(): CityStatistics {
   };
 }
 
-export function createEmptyCityLifeStatistics(): Pick<CityStatistics, "workforce" | "parkingDemand" | "circlingDrivers" | "homesWithoutParking" | "commuteWalkPercent" | "commuteCarPercent" | "commuteBusPercent"> {
-  return { workforce: 0, parkingDemand: 0, circlingDrivers: 0, homesWithoutParking: 0, commuteWalkPercent: 0, commuteCarPercent: 0, commuteBusPercent: 0 };
+export function createEmptyCityLifeStatistics(): Pick<CityStatistics, "workforce" | "parkingDemand" | "circlingDrivers" | "homesWithoutParking" | "commuteWalkPercent" | "commuteCarPercent"> {
+  return { workforce: 0, parkingDemand: 0, circlingDrivers: 0, homesWithoutParking: 0, commuteWalkPercent: 0, commuteCarPercent: 0 };
 }
 
 export function createEmptyUtilityStatistics(): Pick<CityStatistics, "waterSupply" | "waterDemand" | "powerSupply" | "powerDemand"> {

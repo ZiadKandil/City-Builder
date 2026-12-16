@@ -1,11 +1,11 @@
 import { BUILDING_VIEW_ORDER, type BuildingViewMode } from "./render/buildings/buildingRenderer";
-import { formatClock, formatMonthYear, formatShortDate } from "./sim/calendar";
+import { formatClock, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, formatMonthYear, formatShortDate } from "./sim/calendar";
 import { generateCityName, sanitiseCityName } from "./sim/cityNames";
 import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad } from "./sim/roads/roadEditing";
 import { topmostTileAt, type StructureKind } from "./sim/roads/structures";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
@@ -211,6 +211,8 @@ export class Game {
         ? proposeCityGate(roads, { x: to[0], z: to[1] }, currentGate)
         : toolId === "slip-roads"
           ? proposeSlipRoads(roads, { x: to[0], z: to[1] })
+          : toolId === "bridge" || toolId === "tunnel"
+            ? proposeStructureOverRoad(roads, path, toolId, tool.costUsd)
           : proposeUpgrade(roads, path, toolId === "add-pavement" ? "pavement" : toolId === "add-parking-lanes" ? "parking" : "widen");
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
@@ -255,7 +257,7 @@ export class Game {
   }
 
   debugFastForwardHours(hours: number): void {
-    for (let step = 0; step < hours * 100; step++) this.simulation.step(0.1);
+    for (let step = 0; step < (hours * 60) / (0.1 * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED); step++) this.simulation.step(0.1);
   }
 
   debugHighway() {
@@ -369,7 +371,6 @@ export class Game {
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
     const renderStart = performance.now();
     this.recordTiming("sceneUpdateMs", renderStart - sceneUpdateStart);
-    this.view.setTimeOfDay(this.simulation.traffic.vehicles.minuteOfDay);
     this.view.render(deltaSeconds, frameGapMs);
     this.recordTiming("renderMs", performance.now() - renderStart);
     this.framesRendered++;

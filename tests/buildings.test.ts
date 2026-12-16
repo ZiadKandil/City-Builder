@@ -1,3 +1,4 @@
+import { GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED } from "../src/sim/calendar";
 import { describe, expect, it } from "vitest";
 
 import { proposeBuilding, reachesRoad, type BuildingProposal } from "../src/sim/buildings/buildingPlacement";
@@ -178,7 +179,7 @@ describe("construction, moving and undo", () => {
       if (event.type === "building-complete") finished.push(event.building.id);
     });
     simulation.setSpeed(4);
-    const stepsToFinish = Math.ceil(constructionMinutes(home.typeId) / (0.1 * 6 * 4)) + 5;
+    const stepsToFinish = Math.ceil(constructionMinutes(home.typeId) / (0.1 * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED * 4)) + 5;
     for (let step = 0; step < stepsToFinish; step++) simulation.step(0.1);
     expect(finished).toEqual([home.id]);
     expect(simulation.world.statistics.housingCapacity).toBe(120);

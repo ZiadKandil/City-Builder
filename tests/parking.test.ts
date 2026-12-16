@@ -1,9 +1,10 @@
+import { GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED } from "../src/sim/calendar";
 import { describe, expect, it } from "vitest";
 import { livedInCity, placeFinished } from "./support/livedInCity";
 import { overlappingVehiclePairs } from "./support/trafficChecks";
 import type { Simulation } from "../src/sim/simulation";
 
-const STEPS_PER_GAME_HOUR = 100;
+const STEPS_PER_GAME_HOUR = 60 / (0.1 * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED);
 
 function runHours(simulation: Simulation, hours: number, eachStep: (simulation: Simulation) => void = () => {}): void {
   for (let step = 0; step < hours * STEPS_PER_GAME_HOUR; step++) {

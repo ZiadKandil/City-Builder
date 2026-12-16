@@ -110,6 +110,13 @@ function convertJunctionSeparationsToStructures(save: Record<string, unknown>): 
   return save;
 }
 
+function removeCityBuses(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { roads?: Array<{ busBay?: boolean }>; statistics?: Record<string, unknown> };
+  for (const tile of world.roads ?? []) delete tile.busBay;
+  if (world.statistics) delete world.statistics.commuteBusPercent;
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -119,6 +126,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   6: addCityLife,
   7: addCapacityServicesAndUtilities,
   8: convertJunctionSeparationsToStructures,
+  9: removeCityBuses,
 };
 
 export class SaveTooNewError extends Error {

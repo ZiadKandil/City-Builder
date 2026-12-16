@@ -1,3 +1,4 @@
+import { GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED } from "../calendar";
 import { PARKING_BAY_LENGTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import type { Direction } from "../roads/roadTypes";
 import { tunnelVisibilityAt, type UnderpassIndex } from "../roads/underpass";
@@ -304,7 +305,6 @@ const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
 const PARKABLE_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van"];
 const HIGHWAY_LEAVING_SHARE = 0.12;
 const FADE_IN_DEFICIT_WITH_HIGHWAY = 0.25;
-const GAME_MINUTES_PER_TRAFFIC_SECOND = 6;
 const CIRCLING_ATTEMPTS_BEFORE_GIVING_UP = 3;
 const BUS_DWELL_SECONDS = 12;
 const BUS_BAY_REJOIN_CLEARANCE_METRES = 24;
@@ -792,7 +792,7 @@ export class VehicleSystem {
     if (place.role === "home") minutes = period === "evening" || period === "night" ? this.minutesUntil(7 * 60 + this.random() * 90, minuteOfDay) : 360 + this.random() * 300;
     else if (place.role === "work") minutes = period === "morning" ? this.minutesUntil(16 * 60 + 30 + this.random() * 90, minuteOfDay) : 240 + this.random() * 240;
     else minutes = place.eveningVenue && period === "evening" ? 210 + this.random() * 150 : 180 + this.random() * 200;
-    return Math.min(minutes, 16 * 60) / GAME_MINUTES_PER_TRAFFIC_SECOND;
+    return Math.min(minutes, 16 * 60) / GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED;
   }
 
   buses(): Vehicle[] {

@@ -200,8 +200,10 @@ export function frontTiles(building: Pick<Building, "typeId" | "facing" | "x" | 
     .map((tile) => ({ x: tile.x + step.dx, z: tile.z + step.dz }));
 }
 
+const CONSTRUCTION_SPEED_UP = 6;
+
 export function constructionMinutes(typeId: string): number {
-  return specOf(typeId).constructionHours * 60;
+  return (specOf(typeId).constructionHours * 60) / CONSTRUCTION_SPEED_UP;
 }
 
 export function constructionProgress(building: Building, elapsedMinutes: number): number {

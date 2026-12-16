@@ -1,3 +1,4 @@
+import { GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED } from "../src/sim/calendar";
 import { describe, expect, it } from "vitest";
 import { migrateSave } from "../src/save/migrations";
 import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
@@ -7,7 +8,7 @@ import { addUtilities, livedInCity, placeFinished, simulationWithRoads } from ".
 import { Simulation } from "../src/sim/simulation";
 import { localLivingFactor } from "../src/sim/life/cityLife";
 
-const STEPS_PER_GAME_HOUR = 100;
+const STEPS_PER_GAME_HOUR = 60 / (0.1 * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED);
 
 function runHours(simulation: Simulation, hours: number, eachStep: (simulation: Simulation, step: number) => void = () => {}): void {
   for (let step = 0; step < hours * STEPS_PER_GAME_HOUR; step++) {
@@ -54,7 +55,7 @@ describe("city life", () => {
     expect(statistics.parkingDemand).toBeGreaterThan(0);
     expect(statistics.happinessPercent).not.toBeNull();
     expect(statistics.monthlyIncomeUsd).toBeGreaterThan(0);
-    expect(statistics.commuteWalkPercent + statistics.commuteCarPercent + statistics.commuteBusPercent).toBe(100);
+    expect(statistics.commuteWalkPercent + statistics.commuteCarPercent).toBe(100);
     for (const building of simulation.buildings.all()) {
       const life = simulation.life.byBuilding.get(building.id)!;
       expect(building.occupants ?? 0).toBeLessThanOrEqual(life.capacity);
@@ -147,7 +148,6 @@ describe("city life", () => {
     expect(parkedFarFromDestination).toBe(0);
     expect(simulation.world.statistics.parkingUsed).toBeGreaterThan(0);
     expect(simulation.world.statistics.parkingUsed).toBeLessThanOrEqual(simulation.world.statistics.parkingTotal);
-    expect(simulation.traffic.vehicles.busStops.length).toBeGreaterThanOrEqual(2);
     expect(busDwellSamples).toBeGreaterThan(0);
     expect(walkersToEntrances).toBeGreaterThan(0);
     const roles = (kind: "school-bus" | "ambulance") => new Set([...servedStops[kind]].map((key) => key.split(":")[2]));
@@ -180,7 +180,7 @@ describe("city life", () => {
     const upgraded = migrateSave({ version: 6, world: { statistics: { population: 0 }, buildings: [{ id: 1, typeId: "cafe", x: 0, z: 0, facing: 4, constructionStartMinutes: 0, variant: 1 }] } }) as unknown as { version: number; world: { statistics: Record<string, number>; buildings: Array<{ occupants: number }> } };
     expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.statistics.parkingDemand).toBe(0);
-    expect(upgraded.world.statistics.commuteBusPercent).toBe(0);
+    expect(upgraded.world.statistics.commuteBusPercent).toBeUndefined();
     expect(upgraded.world.buildings[0].occupants).toBe(0);
   });
 

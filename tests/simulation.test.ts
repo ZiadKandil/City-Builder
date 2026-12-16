@@ -28,7 +28,7 @@ describe("simulation clock", () => {
 
   it("emits a new-month event when the month changes", () => {
     const simulation = freshSimulation();
-    simulation.world.elapsedGameMinutes = 31 * 24 * 60 - 8 * 60 - 0.3;
+    simulation.world.elapsedGameMinutes = 31 * 24 * 60 - 8 * 60 - 0.05;
     const events: string[] = [];
     simulation.onEvent((event) => events.push(event.type));
     simulation.step(0.1);

@@ -12,6 +12,7 @@ export interface ParkingStall {
 export interface ParkingSite {
   buildingId: number;
   hiddenInside: boolean;
+  staffOnly: boolean;
   entranceX: number;
   entranceZ: number;
   stalls: ParkingStall[];
@@ -24,12 +25,49 @@ const OPEN_LOT_ROW_CENTRES = [-12.6, -2.5, 2.5, 12.6];
 const GARAGE_STALL_SPACING_METRES = 2.6;
 const GARAGE_ROW_SPACING_METRES = 5.2;
 
+export interface StaffStallRow {
+  centreX: number;
+  z: number;
+  stalls: number;
+}
+
+export const STAFF_STALL_WIDTH_METRES = 2.5;
+export const STAFF_STALL_DEPTH_METRES = 5;
+
+export const STAFF_CAR_PARKS: Record<string, StaffStallRow[]> = {
+  "office-block": [{ centreX: 0, z: -13.2, stalls: 12 }],
+  "tech-park": [{ centreX: 0, z: 12.6, stalls: 18 }],
+  factory: [{ centreX: 0, z: 21.2, stalls: 18 }],
+  hospital: [
+    { centreX: -18, z: 11.5, stalls: 10 },
+    { centreX: -18, z: 19.5, stalls: 10 },
+  ],
+  "city-hall": [
+    { centreX: -12.5, z: 12.8, stalls: 5 },
+    { centreX: 12.5, z: 12.8, stalls: 5 },
+  ],
+};
+
 export function isParkingBuilding(typeId: string): boolean {
   return PARKING_TYPE_IDS.has(typeId);
 }
 
+export function hasStaffCarPark(typeId: string): boolean {
+  return typeId in STAFF_CAR_PARKS;
+}
+
 export function stallCount(typeId: string): number {
-  return isParkingBuilding(typeId) ? definitionOf(typeId).parkingBays ?? 0 : 0;
+  if (isParkingBuilding(typeId)) return definitionOf(typeId).parkingBays ?? 0;
+  return (STAFF_CAR_PARKS[typeId] ?? []).reduce((total, row) => total + row.stalls, 0);
+}
+
+function staffStallsInModelFrame(rows: StaffStallRow[]): ParkingStall[] {
+  const stalls: ParkingStall[] = [];
+  for (const row of rows) {
+    const firstX = row.centreX - ((row.stalls - 1) * STAFF_STALL_WIDTH_METRES) / 2;
+    for (let index = 0; index < row.stalls; index++) stalls.push({ x: firstX + index * STAFF_STALL_WIDTH_METRES, z: row.z, headingX: 0, headingZ: row.z > 0 ? -1 : 1 });
+  }
+  return stalls;
 }
 
 function rotateFromModelFrame(x: number, z: number, facing: Direction): { x: number; z: number } {
@@ -72,18 +110,19 @@ function garageStallsInModelFrame(count: number, lotWidth: number, lotDepth: num
 }
 
 export function parkingSiteOf(building: Pick<Building, "id" | "typeId" | "facing" | "x" | "z">, entrance: { x: number; z: number }): ParkingSite | null {
-  if (!isParkingBuilding(building.typeId)) return null;
+  const staffRows = STAFF_CAR_PARKS[building.typeId];
+  if (!isParkingBuilding(building.typeId) && !staffRows) return null;
   const footprint = definitionOf(building.typeId).footprintTiles ?? { width: 1, depth: 1 };
   const lotWidth = footprint.width * METRES_PER_TILE;
   const lotDepth = footprint.depth * METRES_PER_TILE;
   const count = stallCount(building.typeId);
   const hiddenInside = building.typeId === "parking-garage";
-  const modelStalls = hiddenInside ? garageStallsInModelFrame(count, lotWidth, lotDepth) : openLotStallsInModelFrame(count, lotWidth);
+  const modelStalls = staffRows ? staffStallsInModelFrame(staffRows) : hiddenInside ? garageStallsInModelFrame(count, lotWidth, lotDepth) : openLotStallsInModelFrame(count, lotWidth);
   const centre = buildingCentre(building);
   const stalls = modelStalls.map((stall) => {
     const position = rotateFromModelFrame(stall.x, stall.z, building.facing);
     const heading = rotateFromModelFrame(stall.headingX, stall.headingZ, building.facing);
     return { x: centre.x + position.x, z: centre.z + position.z, headingX: heading.x, headingZ: heading.z };
   });
-  return { buildingId: building.id, hiddenInside, entranceX: entrance.x, entranceZ: entrance.z, stalls };
+  return { buildingId: building.id, hiddenInside, staffOnly: !!staffRows, entranceX: entrance.x, entranceZ: entrance.z, stalls };
 }

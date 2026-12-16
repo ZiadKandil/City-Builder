@@ -182,7 +182,7 @@ export class Hud {
         };
       case "population": {
         const vacant = Math.max(0, statistics.housingCapacity - statistics.population);
-        const commute = statistics.population > 0 ? [`Getting to work: ${statistics.commuteWalkPercent}% walk · ${statistics.commuteCarPercent}% car · ${statistics.commuteBusPercent}% bus.`] : [];
+        const commute = statistics.population > 0 ? [`Getting to work: ${statistics.commuteWalkPercent}% walk · ${statistics.commuteCarPercent}% car.`] : [];
         const waiting = statistics.housingCapacity > 0 && statistics.jobsTotal === 0 ? ["Nobody moves in until there are jobs to go to."] : statistics.housingCapacity > 0 && statistics.waterSupply <= 0 ? ["Nobody moves in until there is water (Utility tab)."] : statistics.housingCapacity > 0 && statistics.powerSupply <= 0 ? ["Nobody moves in until there is power (Utility tab)."] : [];
         const utilities = statistics.housingCapacity > 0 ? [`Water ${Math.round(statistics.waterDemand).toLocaleString("en-US")} of ${Math.round(statistics.waterSupply).toLocaleString("en-US")} m³/day · power ${statistics.powerDemand} of ${statistics.powerSupply} MW.`] : [];
         return {

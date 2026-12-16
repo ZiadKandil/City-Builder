@@ -1,16 +1,14 @@
 import { tileElevationAt } from "../../sim/roads/structures";
-import { AdditiveBlending, BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, Scene, Vector3, type BufferGeometry } from "three";
+import { BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, Scene, Vector3, type BufferGeometry } from "three";
 import { roadFootprint } from "../../sim/roads/roadFootprint";
 import type { RoadView } from "../../sim/roads/roadLayout";
 import { OverlayRoadView, type RoadChanges } from "../../sim/roads/roadNetwork";
 import { DIRECTION_STEP, DIRECTIONS, parseRoadKey, roadKey, tileCentre, type RoadTile } from "../../sim/roads/roadTypes";
 import { buildRoadSurface, type StreetFurniturePlacement } from "./roadGeometryBuilder";
-import { buildLampGeometry, buildLightPoolGeometry, buildSignFaceMesh, buildSignPoleGeometry, LENS_COLOUR, lightPoolTexture } from "./streetFurnitureModels";
-import { addNightGlow } from "../nightGlowMaterial";
+import { buildLampGeometry, buildSignFaceMesh, buildSignPoleGeometry } from "./streetFurnitureModels";
 
 const CHUNK_TILES = 8;
 const LAMP_CAPACITY = 6000;
-const LIGHT_POOL_STRENGTH = 0.38;
 const SIGN_CAPACITY = 2000;
 
 function chunkKeyFor(tileX: number, tileZ: number): string {
@@ -55,8 +53,6 @@ export class RoadRenderer {
   private readonly surfaceMaterial = createSurfaceMaterial();
   private readonly ghostMaterial: MeshStandardMaterial;
   private readonly lampMeshes: Record<"single" | "double", InstancedMesh>;
-  private readonly lightPools: Record<"single" | "double", InstancedMesh>;
-  private readonly lightPoolMaterial = new MeshBasicMaterial({ color: 0xffc778, map: lightPoolTexture(), transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false });
   private readonly signPoles: InstancedMesh;
   private readonly signFaces: InstancedMesh;
   private ghostMesh: Mesh | null = null;
@@ -74,31 +70,16 @@ export class RoadRenderer {
     this.ghostMaterial.opacity = 0.82;
     this.ghostMaterial.depthWrite = false;
     const furnitureMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 });
-    addNightGlow(furnitureMaterial, { glowingColours: [LENS_COLOUR], glowColour: 0xffe0a0, intensity: 3.2, litShare: 1, cellSizeMetres: [1, 1, 1] });
     this.lampMeshes = {
       single: this.createInstanced(buildLampGeometry("single"), furnitureMaterial, LAMP_CAPACITY),
       double: this.createInstanced(buildLampGeometry("double"), furnitureMaterial, LAMP_CAPACITY / 4),
     };
-    this.lightPools = {
-      single: this.createInstanced(buildLightPoolGeometry("single"), this.lightPoolMaterial, LAMP_CAPACITY),
-      double: this.createInstanced(buildLightPoolGeometry("double"), this.lightPoolMaterial, LAMP_CAPACITY / 4),
-    };
-    for (const pool of Object.values(this.lightPools)) {
-      pool.castShadow = false;
-      pool.renderOrder = 2;
-      pool.visible = false;
-    }
     this.signPoles = this.createInstanced(buildSignPoleGeometry(), furnitureMaterial, SIGN_CAPACITY);
     const face = buildSignFaceMesh();
     this.signFaces = this.createInstanced(face.geometry, face.material, SIGN_CAPACITY);
   }
 
-  setNightAmount(amount: number): void {
-    this.lightPoolMaterial.opacity = amount * LIGHT_POOL_STRENGTH;
-    for (const pool of Object.values(this.lightPools)) pool.visible = amount > 0.02;
-  }
-
-  private createInstanced(geometry: BufferGeometry, material: MeshStandardMaterial | MeshBasicMaterial, capacity: number): InstancedMesh {
+  private createInstanced(geometry: BufferGeometry, material: MeshStandardMaterial, capacity: number): InstancedMesh {
     const mesh = new InstancedMesh(geometry, material, capacity);
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     mesh.count = 0;
@@ -182,7 +163,6 @@ export class RoadRenderer {
         if (index >= mesh.instanceMatrix.count) continue;
         matrix.compose(position.set(lamp.x, 0, lamp.z), rotation.setFromAxisAngle(up, lamp.rotationY), scale);
         mesh.setMatrixAt(index, matrix);
-        this.lightPools[lamp.variant].setMatrixAt(index, matrix);
       }
       for (const sign of furniture.signs) {
         const index = counts.signs++;
@@ -194,10 +174,8 @@ export class RoadRenderer {
     }
     this.lampMeshes.single.count = Math.min(counts.single, LAMP_CAPACITY);
     this.lampMeshes.double.count = Math.min(counts.double, LAMP_CAPACITY / 4);
-    this.lightPools.single.count = this.lampMeshes.single.count;
-    this.lightPools.double.count = this.lampMeshes.double.count;
     this.signPoles.count = this.signFaces.count = Math.min(counts.signs, SIGN_CAPACITY);
-    for (const mesh of [this.lampMeshes.single, this.lampMeshes.double, this.lightPools.single, this.lightPools.double, this.signPoles, this.signFaces]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [this.lampMeshes.single, this.lampMeshes.double, this.signPoles, this.signFaces]) mesh.instanceMatrix.needsUpdate = true;
   }
 
   showGhost(network: RoadView & { all(): Iterable<RoadTile> }, changes: RoadChanges | null, valid: boolean): void {

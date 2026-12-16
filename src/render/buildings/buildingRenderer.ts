@@ -4,8 +4,7 @@ import { EAST, NORTH, WEST, type Direction } from "../../sim/roads/roadTypes";
 import { buildingModel, hasModel, modelKey } from "./buildingModels";
 import { ConstructionSite } from "./constructionSite";
 import { signTexture } from "./signTextures";
-import { FACADE_GLAZING_COLOURS, WINDOW_COLOURS, type BuildingModel } from "./modelKit";
-import { addNightGlow } from "../nightGlowMaterial";
+import type { BuildingModel } from "./modelKit";
 
 export const INFLUENCE_COLOURS: Record<InfluenceKind, number> = {
   police: 0x2f6fd6,
@@ -18,11 +17,6 @@ export const INFLUENCE_COLOURS: Record<InfluenceKind, number> = {
   banking: 0xc9a227,
   transport: 0x3a8fa6,
 };
-
-function litAtNight(material: MeshStandardMaterial): MeshStandardMaterial {
-  addNightGlow(material, { glowingColours: WINDOW_COLOURS, facadeColours: FACADE_GLAZING_COLOURS, facadeLitShare: 0.38, facadeIntensity: 0.75, glowColour: 0xffd391, intensity: 0.95, litShare: 0.5, cellSizeMetres: [2.4, 3.3, 2.4] });
-  return material;
-}
 
 export type BuildingViewMode = "solid" | "see-through" | "low";
 
@@ -71,7 +65,7 @@ interface InstancedGroup {
 export class BuildingRenderer {
   private readonly root = new Group();
   private readonly overlayRoot = new Group();
-  private readonly material = litAtNight(new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 }));
+  private readonly material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
   private readonly ghostMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.8, transparent: true, opacity: 0.72, depthWrite: true });
   private readonly signMaterials = new Map<string, MeshStandardMaterial>();
   private readonly instanced = new Map<string, InstancedGroup>();

@@ -65,7 +65,7 @@ check(statistics.population > 300, `people moved in (${statistics.population}/${
 check(statistics.jobsFilled > 0 && statistics.jobsFilled <= statistics.jobsTotal, `jobs filled ${statistics.jobsFilled}/${statistics.jobsTotal}`);
 check(statistics.parkingDemand > 0, `parking demand tracked (${statistics.parkingDemand})`);
 check(statistics.parkingUsed > 0 && statistics.parkingUsed <= statistics.parkingTotal, `cars parked in real bays ${statistics.parkingUsed}/${statistics.parkingTotal}`);
-check(lived.buses.length > 0 && lived.busStops.length >= 2, `buses run between stops (${lived.buses.length} buses, ${lived.busStops.length} stops)`);
+check(lived.buses.length === 0, `no city buses run until transit is added as a utility (${lived.buses.length} buses)`);
 check(statistics.happinessPercent !== null, `happiness computed (${statistics.happinessPercent}%)`);
 const noParkingHome = lived.buildings.find((entry) => entry.role === "home" && entry.blocker === "no-parking");
 check(!!noParkingHome || statistics.homesWithoutParking > 0, `a home without nearby parking is flagged (${statistics.homesWithoutParking})`);
@@ -119,12 +119,6 @@ if (tower) {
   }
 }
 
-const busNow = (await life()).buses[0];
-if (busNow) {
-  await lookAt(busNow.x, busNow.z, 90, 0);
-  await pause(800);
-  await shot("l05-bus");
-}
 
 const before = await page.evaluate(() => window.cityGame.debugTraffic());
 await pause(3000);
