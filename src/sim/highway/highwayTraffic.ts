@@ -8,7 +8,7 @@ import {
   HIGHWAY_SPEED_LIMIT,
   highwayLaneLateral,
   highwayPoint,
-  RAMP_PROFILE,
+  rampProfile,
   type Carriageway,
   type HighwayConnection,
 } from "./highwayLayout";
@@ -87,14 +87,14 @@ const OVERTAKE_THRESHOLD = 0.25;
 const KEEP_RIGHT_BIAS = 0.25;
 const MERGE_COURTESY_BIAS = 0.6;
 const DECISION_INTERVAL_SECONDS = 0.8;
-const EXIT_PLANNING_METRES = 1100;
+const EXIT_PLANNING_METRES = 1500;
 const EXIT_SLOWING_METRES = 450;
-const EXIT_DECISION_NEAREST_METRES = 500;
+const EXIT_DECISION_NEAREST_METRES = 750;
 const EXIT_APPROACH_SPEED = 24;
 const SECTION_MARGIN_METRES = 2200;
 const LOWEST_TRUCK_LANE = HIGHWAY_LANES - 2;
 const BASE_SPAWN_GAP_METRES = 26;
-const MEAN_EXTRA_SPAWN_GAP_METRES = [34, 34, 40, 46];
+const MEAN_EXTRA_SPAWN_GAP_METRES = [38, 38, 40, 44, 48, 54];
 const MAXIMUM_EXIT_SHARE = 0.35;
 const EMERGENCY_DECELERATION = 8;
 
@@ -210,7 +210,7 @@ export class HighwayTraffic {
   private desiredSpeedFor(kind: VehicleKind, lane: number): number {
     if (kind === "truck") return 22 + this.random() * 2;
     if (kind === "van") return 24 + this.random() * 4;
-    const laneBonus = (HIGHWAY_LANES - 1 - lane) * 1.2;
+    const laneBonus = (HIGHWAY_LANES - 1 - lane) * 0.8;
     return HIGHWAY_SPEED_LIMIT - 3 + this.random() * 5 + laneBonus;
   }
 
@@ -256,14 +256,14 @@ export class HighwayTraffic {
     if (vehicle.exitKey || vehicle.kind === "truck") return;
     const ahead = this.connections.find((connection) => {
       if (connection.carriageway !== vehicle.carriageway) return false;
-      const distance = connection.centreAlong + RAMP_PROFILE.divergeStart - vehicle.along;
+      const distance = connection.centreAlong + rampProfile(connection).divergeStart - vehicle.along;
       return distance > EXIT_DECISION_NEAREST_METRES && distance < EXIT_PLANNING_METRES;
     });
     if (!ahead || vehicle.consideredExitKey === ahead.key) return;
     vehicle.consideredExitKey = ahead.key;
     if (this.random() >= Math.min(MAXIMUM_EXIT_SHARE, this.exitShare)) return;
     vehicle.exitKey = ahead.key;
-    vehicle.exitAlong = ahead.centreAlong + RAMP_PROFILE.divergeStart;
+    vehicle.exitAlong = ahead.centreAlong + rampProfile(ahead).divergeStart;
   }
 
   adoptMergedVehicle(source: { id: number; kind: VehicleKind; length: number; width: number; colourSeed: number; speed: number; x: number; z: number; headingX: number; headingZ: number; previousX: number; previousZ: number; previousHeadingX: number; previousHeadingZ: number }, carriageway: Carriageway, along: number): void {
@@ -406,7 +406,7 @@ export class HighwayTraffic {
   private accelerationOf(vehicle: HighwayVehicle): number {
     let acceleration = this.accelerationBehind(vehicle, vehicle.lane);
     if (vehicle.targetLane !== null) acceleration = Math.min(acceleration, this.accelerationBehind(vehicle, vehicle.targetLane));
-    if (vehicle.exitKey && vehicle.lane !== HIGHWAY_LANES - 1 && vehicle.targetLane === null && vehicle.exitAlong - vehicle.along < 250) {
+    if (vehicle.exitKey && vehicle.lane !== HIGHWAY_LANES - 1 && vehicle.targetLane === null && vehicle.exitAlong - vehicle.along < 150 + (HIGHWAY_LANES - 1 - vehicle.lane) * 110) {
       acceleration = Math.min(acceleration, -0.8);
     }
     return Math.max(-EMERGENCY_DECELERATION, acceleration);
@@ -433,8 +433,9 @@ export class HighwayTraffic {
   private nearEntryMerge(vehicle: HighwayVehicle): boolean {
     for (const connection of this.connections) {
       if (connection.carriageway !== vehicle.carriageway) continue;
-      const mergeStart = connection.centreAlong + RAMP_PROFILE.curveEnd;
-      const mergeEnd = connection.centreAlong + RAMP_PROFILE.mergeEnd;
+      const profile = rampProfile(connection);
+      const mergeStart = connection.centreAlong + profile.curveEnd;
+      const mergeEnd = connection.centreAlong + profile.mergeEnd;
       if (vehicle.along > mergeStart - 250 && vehicle.along < mergeEnd) return true;
     }
     return false;

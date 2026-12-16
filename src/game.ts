@@ -4,7 +4,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -194,7 +194,14 @@ export class Game {
       "street-parking": { kind: "street", parking: true, costPerTileUsd: tool.costUsd },
       avenue: { kind: "avenue", parking: false, costPerTileUsd: tool.costUsd },
     };
-    const proposal = specs[toolId] ? proposeRoad(roads, path, specs[toolId]) : proposeUpgrade(roads, path, toolId === "add-pavement" ? "pavement" : toolId === "add-parking-lanes" ? "parking" : "widen");
+    const currentGate = [...roads.all()].find((tile) => tile.cityGate) ?? null;
+    const proposal = specs[toolId]
+      ? proposeRoad(roads, path, specs[toolId])
+      : toolId === "city-gate"
+        ? proposeCityGate(roads, { x: to[0], z: to[1] }, currentGate)
+        : toolId === "slip-roads"
+          ? proposeSlipRoads(roads, { x: to[0], z: to[1] })
+          : proposeUpgrade(roads, path, toolId === "add-pavement" ? "pavement" : toolId === "add-parking-lanes" ? "parking" : "widen");
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
       this.handleRoadsChanged(proposal.changes.keys());

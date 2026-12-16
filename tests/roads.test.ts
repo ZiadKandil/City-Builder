@@ -167,6 +167,19 @@ describe("upgrades and removal", () => {
     expect(segment.map((tile) => tile.x).sort()).toEqual([0, 1, 2, 3]);
   });
 
+  it("selects only the narrow extension of a widened avenue", () => {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [4, 0], AVENUE);
+    network.apply(proposeUpgrade(network, connectedRoadTiles(network, network.get(2, 0)!), "widen").changes);
+    build(network, [4, 0], [9, 0], AVENUE);
+    const extension = connectedRoadTiles(network, network.get(7, 0)!);
+    expect(extension.map((tile) => tile.x).sort()).toEqual([5, 6, 7, 8, 9]);
+    network.apply(proposeUpgrade(network, extension, "widen").changes);
+    expect(network.get(7, 0)!.lanesPerDirection).toBe(3);
+    expect(network.get(2, 0)!.lanesPerDirection).toBe(3);
+    expect(connectedRoadTiles(network, network.get(7, 0)!)).toHaveLength(10);
+  });
+
   it("treats a road with corners as one road, stopping at junctions", () => {
     const network = new RoadNetwork();
     build(network, [0, 0], [4, 0]);

@@ -11,7 +11,8 @@ import {
   HIGHWAY_LANES_EDGE_LATERAL,
   HIGHWAY_SHOULDER_EDGE_LATERAL,
   highwayPoint,
-  RAMP_PROFILE,
+  connectionSignature,
+  rampProfile,
   rampSegments,
   type Carriageway,
   type HighwayConnection,
@@ -88,6 +89,21 @@ function subtractRanges(from: number, to: number, holes: Array<[number, number]>
   return pieces.filter(([start, end]) => end - start > 0.2);
 }
 
+function rampEdges(points: PlanarPoint[]): { left: PlanarPoint[]; right: PlanarPoint[] } {
+  const left: PlanarPoint[] = [];
+  const right: PlanarPoint[] = [];
+  for (let index = 0; index < points.length; index++) {
+    const previous = points[Math.max(0, index - 1)];
+    const next = points[Math.min(points.length - 1, index + 1)];
+    const length = Math.hypot(next.x - previous.x, next.z - previous.z) || 1;
+    const normalX = -(next.z - previous.z) / length;
+    const normalZ = (next.x - previous.x) / length;
+    left.push({ x: points[index].x - normalX * RAMP_HALF_WIDTH, z: points[index].z - normalZ * RAMP_HALF_WIDTH });
+    right.push({ x: points[index].x + normalX * RAMP_HALF_WIDTH, z: points[index].z + normalZ * RAMP_HALF_WIDTH });
+  }
+  return { left, right };
+}
+
 export class HighwayRenderer {
   private readonly root = new Group();
   private readonly material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.05 });
@@ -103,7 +119,7 @@ export class HighwayRenderer {
   }
 
   setConnections(connections: HighwayConnection[]): void {
-    const signature = connections.map((connection) => `${connection.key}:${connection.outboundOffset}:${connection.inboundOffsets.join("/")}`).join("|");
+    const signature = connections.map(connectionSignature).join("|");
     if (signature === this.connectionsSignature) return;
     this.connections = connections;
     this.connectionsSignature = signature;
@@ -149,7 +165,7 @@ export class HighwayRenderer {
 
   private signatureFor(index: number): string {
     const relevant = this.relevantConnections(index);
-    return `${relevant.map((connection) => `${connection.key}:${connection.outboundOffset}:${connection.inboundOffsets.join("/")}`).join("|")}#${relevant.length > 0 ? this.cityName : ""}`;
+    return `${relevant.map(connectionSignature).join("|")}#${relevant.length > 0 ? this.cityName : ""}`;
   }
 
   private disposeChunk(chunk: Chunk): void {
@@ -211,8 +227,9 @@ export class HighwayRenderer {
     const auxiliaryZones: Array<[number, number]> = [];
     const guardrailGaps: Array<[number, number]> = [];
     for (const connection of connections) {
-      auxiliaryZones.push([connection.centreAlong + RAMP_PROFILE.divergeStart, connection.centreAlong + RAMP_PROFILE.curveStart], [connection.centreAlong + RAMP_PROFILE.curveEnd, connection.centreAlong + RAMP_PROFILE.mergeEnd]);
-      guardrailGaps.push([connection.centreAlong + RAMP_PROFILE.curveStart - GUARDRAIL_GAP_PADDING, connection.centreAlong + RAMP_PROFILE.curveEnd + GUARDRAIL_GAP_PADDING]);
+      const profile = rampProfile(connection);
+      auxiliaryZones.push([connection.centreAlong + profile.divergeStart, connection.centreAlong + profile.curveStart], [connection.centreAlong + profile.curveEnd, connection.centreAlong + profile.mergeEnd]);
+      guardrailGaps.push([connection.centreAlong + profile.curveStart - GUARDRAIL_GAP_PADDING, connection.centreAlong + profile.curveEnd + GUARDRAIL_GAP_PADDING]);
     }
     const edgeLateral = HIGHWAY_LANES_EDGE_LATERAL;
     for (const [start, end] of subtractRanges(from, to, auxiliaryZones)) strip(start, end, edgeLateral - EDGE_LINE_WIDTH, edgeLateral, HEIGHTS.marking, HIGHWAY_COLOURS.marking);
@@ -240,35 +257,72 @@ export class HighwayRenderer {
   }
 
   private writeRamps(surface: MeshAccumulator, connection: HighwayConnection, from: number, to: number): void {
-    for (const segment of rampSegments(connection)) {
-      const middle = (segment.alongStart + segment.alongEnd) / 2;
-      if (middle < from || middle >= to) continue;
-      const points = segment.points;
-      const left: PlanarPoint[] = [];
-      const right: PlanarPoint[] = [];
-      for (let index = 0; index < points.length; index++) {
-        const previous = points[Math.max(0, index - 1)];
-        const next = points[Math.min(points.length - 1, index + 1)];
-        const length = Math.hypot(next.x - previous.x, next.z - previous.z) || 1;
-        const normalX = -(next.z - previous.z) / length;
-        const normalZ = (next.x - previous.x) / length;
-        left.push({ x: points[index].x - normalX * RAMP_HALF_WIDTH, z: points[index].z - normalZ * RAMP_HALF_WIDTH });
-        right.push({ x: points[index].x + normalX * RAMP_HALF_WIDTH, z: points[index].z + normalZ * RAMP_HALF_WIDTH });
-      }
-      const curved = segment.role === "exit-curve" || segment.role === "entry-curve";
-      for (let index = 0; index < points.length - 1; index++) {
-        surface.flatPolygon([left[index], left[index + 1], right[index + 1], right[index]], HEIGHTS.ramp, HIGHWAY_COLOURS.asphalt);
-        const edges = curved ? [right, left] : [right];
-        const inset = EDGE_LINE_WIDTH / RAMP_HALF_WIDTH;
-        for (const edge of edges) {
-          const a = edge[index];
-          const b = edge[index + 1];
-          const towardsCentreA = { x: a.x + (points[index].x - a.x) * inset, z: a.z + (points[index].z - a.z) * inset };
-          const towardsCentreB = { x: b.x + (points[index + 1].x - b.x) * inset, z: b.z + (points[index + 1].z - b.z) * inset };
-          surface.flatPolygon([a, b, towardsCentreB, towardsCentreA], HEIGHTS.marking, HIGHWAY_COLOURS.marking);
+    const segments = rampSegments(connection);
+    const inChunk = (alongStart: number, alongEnd: number) => {
+      const middle = (alongStart + alongEnd) / 2;
+      return middle >= from && middle < to;
+    };
+    for (const segment of segments) {
+      if (segment.role === "exit-curve" || segment.role === "entry-curve") continue;
+      if (!inChunk(segment.alongStart, segment.alongEnd)) continue;
+      const { left, right } = rampEdges(segment.points);
+      this.writeRampSurface(surface, left, right);
+      this.writeEdgeLine(surface, right, segment.points);
+    }
+    for (const role of ["exit-curve", "entry-curve"] as const) {
+      const fan = segments.filter((segment) => segment.role === role);
+      if (fan.length === 0) continue;
+      const alongStart = Math.min(...fan.map((segment) => Math.min(segment.alongStart, segment.alongEnd)));
+      const alongEnd = Math.max(...fan.map((segment) => Math.max(segment.alongStart, segment.alongEnd)));
+      if (!inChunk(alongStart, alongEnd)) continue;
+      this.writeRampFan(surface, fan.map((segment) => segment.points), role === "exit-curve");
+    }
+  }
+
+  private writeRampSurface(surface: MeshAccumulator, left: PlanarPoint[], right: PlanarPoint[]): void {
+    for (let index = 0; index < left.length - 1; index++) surface.flatPolygon([left[index], left[index + 1], right[index + 1], right[index]], HEIGHTS.ramp, HIGHWAY_COLOURS.asphalt);
+  }
+
+  private writeEdgeLine(surface: MeshAccumulator, edge: PlanarPoint[], centre: PlanarPoint[]): void {
+    for (let index = 0; index < edge.length - 1; index++) {
+      const inwards = (point: PlanarPoint, middle: PlanarPoint) => {
+        const length = Math.hypot(middle.x - point.x, middle.z - point.z) || 1;
+        return { x: point.x + ((middle.x - point.x) / length) * EDGE_LINE_WIDTH, z: point.z + ((middle.z - point.z) / length) * EDGE_LINE_WIDTH };
+      };
+      surface.flatPolygon([edge[index], edge[index + 1], inwards(edge[index + 1], centre[index + 1]), inwards(edge[index], centre[index])], HEIGHTS.marking, HIGHWAY_COLOURS.marking);
+    }
+  }
+
+  private writeRampFan(surface: MeshAccumulator, curves: PlanarPoint[][], spreadsAtEnd: boolean): void {
+    const mouthIndex = (curve: PlanarPoint[]) => (spreadsAtEnd ? curve.length - 1 : 0);
+    const edges = curves.map((points) => ({ points, ...rampEdges(points) }));
+    for (const entry of edges) this.writeRampSurface(surface, entry.left, entry.right);
+    const mouthOf = (curve: PlanarPoint[]) => curve[mouthIndex(curve)];
+    let first = edges[0];
+    let last = edges[0];
+    let widest = -1;
+    for (const a of edges) {
+      for (const b of edges) {
+        const distance = Math.hypot(mouthOf(a.points).x - mouthOf(b.points).x, mouthOf(a.points).z - mouthOf(b.points).z);
+        if (distance > widest) {
+          widest = distance;
+          first = a;
+          last = b;
         }
       }
     }
+    const outerEdge = (entry: typeof first, other: typeof first) => {
+      const target = mouthOf(other.points);
+      const index = mouthIndex(entry.points);
+      const leftDistance = Math.hypot(entry.left[index].x - target.x, entry.left[index].z - target.z);
+      const rightDistance = Math.hypot(entry.right[index].x - target.x, entry.right[index].z - target.z);
+      return leftDistance > rightDistance ? entry.left : entry.right;
+    };
+    const firstOuter = outerEdge(first, last);
+    const lastOuter = first === last ? (firstOuter === first.left ? first.right : first.left) : outerEdge(last, first);
+    if (first !== last) this.writeRampSurface(surface, firstOuter, lastOuter);
+    this.writeEdgeLine(surface, firstOuter, first.points);
+    this.writeEdgeLine(surface, lastOuter, last.points);
   }
 
   private gantryPlans(carriageway: Carriageway, connections: HighwayConnection[]): GantryPlan[] {
@@ -278,14 +332,14 @@ export class HighwayRenderer {
       along,
       lines: [{ text: THROUGH_DESTINATIONS[carriageway], size: 44 }, { text: "Through traffic", size: 30 }],
       arrow: "up",
-      signCentreLateral: HIGHWAY_INNER_EDGE_LATERAL + 2 * LANE_WIDTH_METRES,
+      signCentreLateral: HIGHWAY_INNER_EDGE_LATERAL + (HIGHWAY_LANES / 2) * LANE_WIDTH_METRES,
       signWidth: 7.5,
     });
     const offset = carriageway === 0 ? 0 : GENERIC_GANTRY_SPACING_METRES / 2;
     const exitLateral = HIGHWAY_LANES_EDGE_LATERAL;
     const name = this.cityName || "City";
     for (const connection of connections) {
-      const diverge = connection.centreAlong + RAMP_PROFILE.divergeStart;
+      const diverge = connection.centreAlong + rampProfile(connection).divergeStart;
       plans.push({ carriageway, along: diverge - ADVANCE_SIGN_DISTANCE_METRES, lines: [{ text: name, size: 44 }, { text: `Exit ${ADVANCE_SIGN_DISTANCE_METRES} m`, size: 30 }], arrow: "exit", signCentreLateral: exitLateral - 2.2, signWidth: 7.5 });
       plans.push({ carriageway, along: diverge + 20, lines: [{ text: name, size: 44 }, { text: "City centre", size: 30 }], arrow: "exit", signCentreLateral: exitLateral, signWidth: 7.5 });
     }
@@ -294,7 +348,7 @@ export class HighwayRenderer {
 
   private genericGantries(offset: number, generic: (along: number) => GantryPlan, connections: HighwayConnection[]): GantryPlan[] {
     const plans: GantryPlan[] = [];
-    const tooClose = (along: number) => connections.some((connection) => Math.abs(along - (connection.centreAlong + RAMP_PROFILE.divergeStart)) < ADVANCE_SIGN_DISTANCE_METRES + 150);
+    const tooClose = (along: number) => connections.some((connection) => Math.abs(along - (connection.centreAlong + rampProfile(connection).divergeStart)) < ADVANCE_SIGN_DISTANCE_METRES + 150);
     for (let cycle = -40; cycle <= 40; cycle++) {
       const along = cycle * GENERIC_GANTRY_SPACING_METRES + offset;
       if (!tooClose(along)) plans.push(generic(along));

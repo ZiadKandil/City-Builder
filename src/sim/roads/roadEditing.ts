@@ -19,6 +19,7 @@ import {
   type Direction,
   type RoadKind,
   type RoadTile,
+  sameProfile,
 } from "./roadTypes";
 
 export interface TileCoordinate {
@@ -501,7 +502,7 @@ export function connectedRoadTiles(view: RoadView, tile: RoadTile): TileCoordina
       const step = DIRECTION_STEP[direction];
       const next = view.get(current.x + step.dx, current.z + step.dz);
       if (!next || visited.has(tileKey(next.x, next.z))) continue;
-      if (!isPassThrough(next) || next.kind !== tile.kind) continue;
+      if (!isPassThrough(next) || !sameProfile(next, tile)) continue;
       visited.add(tileKey(next.x, next.z));
       result.push({ x: next.x, z: next.z });
       pending.push(next);

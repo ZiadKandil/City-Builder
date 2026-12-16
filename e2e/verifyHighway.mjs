@@ -85,7 +85,7 @@ await lookAt(8, -160, 50, 2);
 await page.waitForTimeout(800);
 await shot("h06-city-gate-other-side");
 
-await page.waitForTimeout(20000);
+await page.waitForFunction(() => window.cityGame.debugHighway().arrivals > 0, null, { timeout: 150000, polling: 1000 }).catch(() => null);
 const later = await highway();
 check(later.arrivals > 0, `cars leave the highway into the city (${later.arrivals} so far)`);
 await lookAt(8, -195, 90, 0);

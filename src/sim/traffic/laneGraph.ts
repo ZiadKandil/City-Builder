@@ -264,7 +264,7 @@ class LaneGraphBuilder {
           turn: "straight",
           junction: null,
           crossings: [],
-          laneGroupKey: key,
+          laneGroupKey: segment.role === "exit-curve" ? `highway:${connection.key}:exit-curves` : key,
           highway: { connectionKey: connection.key, carriageway: connection.carriageway, role: segment.role, alongStart: segment.alongStart, alongEnd: segment.alongEnd },
         });
       });

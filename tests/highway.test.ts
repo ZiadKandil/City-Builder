@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { planPath, proposeCityGate, proposeCityGateRemoval, proposeRoad, proposeSlipRoads } from "../src/sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeCityGateRemoval, proposeRoad, proposeSlipRoads, proposeUpgrade } from "../src/sim/roads/roadEditing";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { NORTH, SOUTH } from "../src/sim/roads/roadTypes";
-import { findHighwayConnections, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../src/sim/highway/highwayLayout";
+import { findHighwayConnections, HIGHWAY_LANES, isHighwayRow, rampSegments, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../src/sim/highway/highwayLayout";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
 import { migrateSave } from "../src/save/migrations";
 import { AVENUE, build, STREET, testCity } from "./support/testCity";
@@ -58,7 +58,8 @@ function runTraffic(network: RoadNetwork, steps: number): HighwayRunSummary {
 describe("highway traffic", () => {
   it("keeps an empty map's highway busy and flowing", () => {
     const summary = runTraffic(new RoadNetwork(), 1200);
-    expect(summary.highwayVehicles).toBeGreaterThan(150);
+    expect(HIGHWAY_LANES).toBe(6);
+    expect(summary.highwayVehicles).toBeGreaterThan(250);
     expect(summary.overlaps).toBe(0);
     expect(summary.slowestHighwaySpeed).toBeGreaterThan(10);
     expect(summary.trucksOutsideRightLanes).toBe(0);
@@ -70,6 +71,25 @@ describe("highway traffic", () => {
     expect(summary.arrivals).toBeGreaterThan(0);
     expect(summary.merges).toBeGreaterThan(0);
     expect(summary.trucksOutsideRightLanes).toBe(0);
+  }, 120000);
+
+  it("fans the slip roads out to every lane of a widened avenue", () => {
+    const network = connectedTestCity();
+    for (let widening = 0; widening < 2; widening++) {
+      const proposal = proposeUpgrade(network, connectedRoadTiles(network, network.get(2, -11)!), "widen");
+      expect(proposal.valid).toBe(true);
+      network.apply(proposal.changes);
+    }
+    const [connection] = findHighwayConnections(network.all());
+    expect(connection.outboundOffsets).toHaveLength(4);
+    expect(connection.inboundOffsets).toHaveLength(4);
+    const roles = rampSegments(connection).map((segment) => segment.role);
+    expect(roles.filter((role) => role === "exit-curve")).toHaveLength(4);
+    expect(roles.filter((role) => role === "entry-curve")).toHaveLength(4);
+    const summary = runTraffic(network, 4000);
+    expect(summary.overlaps).toBe(0);
+    expect(summary.arrivals).toBeGreaterThan(0);
+    expect(summary.merges).toBeGreaterThan(0);
   }, 120000);
 
   it("serves connections on the north side of the highway", () => {

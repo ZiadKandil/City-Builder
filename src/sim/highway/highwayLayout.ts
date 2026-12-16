@@ -8,7 +8,7 @@ export const HIGHWAY_NORTH_EDGE_Z = HIGHWAY_FIRST_ROW * METRES_PER_TILE;
 export const HIGHWAY_SOUTH_EDGE_Z = (HIGHWAY_LAST_ROW + 1) * METRES_PER_TILE;
 export const HIGHWAY_CENTRE_Z = (HIGHWAY_NORTH_EDGE_Z + HIGHWAY_SOUTH_EDGE_Z) / 2;
 export const HIGHWAY_HALF_WIDTH = (HIGHWAY_SOUTH_EDGE_Z - HIGHWAY_NORTH_EDGE_Z) / 2;
-export const HIGHWAY_LANES = 4;
+export const HIGHWAY_LANES = 6;
 export const HIGHWAY_BARRIER_HALF_WIDTH = 0.4;
 export const HIGHWAY_INNER_EDGE_LATERAL = 2.5;
 export const HIGHWAY_LANES_EDGE_LATERAL = HIGHWAY_INNER_EDGE_LATERAL + HIGHWAY_LANES * LANE_WIDTH_METRES;
@@ -43,6 +43,11 @@ export const RAMP_SPEED_LIMITS = {
   merge: 26,
 } as const;
 
+export type RampProfile = { -readonly [Key in keyof typeof RAMP_PROFILE]: number };
+
+const NARROW_AVENUE_OUTER_OFFSET_METRES = 6.25;
+const MAXIMUM_RAMP_SPREAD_METRES = 8;
+
 export type RampRole = "diverge" | "deceleration" | "slow" | "exit-curve" | "entry-curve" | "acceleration" | "merge";
 
 export interface RampSegment {
@@ -59,7 +64,7 @@ export interface HighwayConnection {
   tileZ: number;
   carriageway: Carriageway;
   centreAlong: number;
-  outboundOffset: number;
+  outboundOffsets: number[];
   inboundOffsets: number[];
 }
 
@@ -102,16 +107,16 @@ export function connectionFromTile(tile: RoadTile): HighwayConnection | null {
   const carriageway = carriagewayForConnectionRow(tile.z)!;
   const section = crossSectionAsStraight(tile, NORTH);
   const offsetOf = (lane: number) => section.medianHalf + (lane + 0.5) * LANE_WIDTH_METRES;
-  const inboundOffsets: number[] = [];
-  for (let lane = 0; lane < section.lanesPerDirection; lane++) inboundOffsets.push(offsetOf(lane));
+  const offsets: number[] = [];
+  for (let lane = 0; lane < section.lanesPerDirection; lane++) offsets.push(offsetOf(lane));
   return {
     key: tileKey(tile.x, tile.z),
     tileX: tile.x,
     tileZ: tile.z,
     carriageway,
     centreAlong: alongFromX(carriageway, tileCentre(tile.x)),
-    outboundOffset: offsetOf(section.lanesPerDirection - 1),
-    inboundOffsets,
+    outboundOffsets: [...offsets],
+    inboundOffsets: offsets,
   };
 }
 
@@ -138,37 +143,59 @@ function taper(carriageway: Carriageway, fromAlong: number, toAlong: number, fro
   return bezierInFrame(carriageway, [fromAlong, fromLateral], [middle, fromLateral], [middle, toLateral], [toAlong, toLateral], 10);
 }
 
+export function connectionSignature(connection: HighwayConnection): string {
+  return `${connection.key}:${connection.outboundOffsets.join("/")}:${connection.inboundOffsets.join("/")}`;
+}
+
+export function rampProfile(connection: HighwayConnection): RampProfile {
+  const widest = Math.max(...connection.outboundOffsets, ...connection.inboundOffsets);
+  const spread = Math.min(MAXIMUM_RAMP_SPREAD_METRES, Math.max(0, widest - NARROW_AVENUE_OUTER_OFFSET_METRES));
+  return {
+    divergeStart: RAMP_PROFILE.divergeStart - spread,
+    divergeEnd: RAMP_PROFILE.divergeEnd - spread,
+    decelerationMiddle: RAMP_PROFILE.decelerationMiddle - spread,
+    curveStart: RAMP_PROFILE.curveStart - spread,
+    curveEnd: RAMP_PROFILE.curveEnd + spread,
+    accelerationEnd: RAMP_PROFILE.accelerationEnd + spread,
+    mergeEnd: RAMP_PROFILE.mergeEnd + spread,
+  };
+}
+
 export function rampSegments(connection: HighwayConnection): RampSegment[] {
   const carriageway = connection.carriageway;
   const centre = connection.centreAlong;
+  const profile = rampProfile(connection);
   const outer = highwayLaneLateral(HIGHWAY_LANES - 1);
   const auxiliary = highwayLaneLateral(HIGHWAY_AUXILIARY_LANE);
   const edge = HIGHWAY_HALF_WIDTH;
+  const bend = edge - Math.min(13, (edge - auxiliary) * 0.6);
   const at = (offset: number) => centre + offset;
   const segments: RampSegment[] = [
-    { role: "diverge", points: taper(carriageway, at(RAMP_PROFILE.divergeStart), at(RAMP_PROFILE.divergeEnd), outer, auxiliary), speedLimit: RAMP_SPEED_LIMITS.diverge, alongStart: at(RAMP_PROFILE.divergeStart), alongEnd: at(RAMP_PROFILE.divergeEnd) },
-    { role: "deceleration", points: framePoints(carriageway, [[at(RAMP_PROFILE.divergeEnd), auxiliary], [at(RAMP_PROFILE.decelerationMiddle), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.deceleration, alongStart: at(RAMP_PROFILE.divergeEnd), alongEnd: at(RAMP_PROFILE.decelerationMiddle) },
-    { role: "slow", points: framePoints(carriageway, [[at(RAMP_PROFILE.decelerationMiddle), auxiliary], [at(RAMP_PROFILE.curveStart), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.slow, alongStart: at(RAMP_PROFILE.decelerationMiddle), alongEnd: at(RAMP_PROFILE.curveStart) },
-    {
-      role: "exit-curve",
-      points: bezierInFrame(carriageway, [at(RAMP_PROFILE.curveStart), auxiliary], [at(RAMP_PROFILE.curveStart + 26), auxiliary], [at(-connection.outboundOffset), edge - 13], [at(-connection.outboundOffset), edge], 14),
-      speedLimit: RAMP_SPEED_LIMITS.curve,
-      alongStart: at(RAMP_PROFILE.curveStart),
-      alongEnd: at(-connection.outboundOffset),
-    },
+    { role: "diverge", points: taper(carriageway, at(profile.divergeStart), at(profile.divergeEnd), outer, auxiliary), speedLimit: RAMP_SPEED_LIMITS.diverge, alongStart: at(profile.divergeStart), alongEnd: at(profile.divergeEnd) },
+    { role: "deceleration", points: framePoints(carriageway, [[at(profile.divergeEnd), auxiliary], [at(profile.decelerationMiddle), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.deceleration, alongStart: at(profile.divergeEnd), alongEnd: at(profile.decelerationMiddle) },
+    { role: "slow", points: framePoints(carriageway, [[at(profile.decelerationMiddle), auxiliary], [at(profile.curveStart), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.slow, alongStart: at(profile.decelerationMiddle), alongEnd: at(profile.curveStart) },
   ];
+  for (const offset of connection.outboundOffsets) {
+    segments.push({
+      role: "exit-curve",
+      points: bezierInFrame(carriageway, [at(profile.curveStart), auxiliary], [at(profile.curveStart + 26), auxiliary], [at(-offset), bend], [at(-offset), edge], 14),
+      speedLimit: RAMP_SPEED_LIMITS.curve,
+      alongStart: at(profile.curveStart),
+      alongEnd: at(-offset),
+    });
+  }
   for (const offset of connection.inboundOffsets) {
     segments.push({
       role: "entry-curve",
-      points: bezierInFrame(carriageway, [at(offset), edge], [at(offset), edge - 13], [at(RAMP_PROFILE.curveEnd - 26), auxiliary], [at(RAMP_PROFILE.curveEnd), auxiliary], 14),
+      points: bezierInFrame(carriageway, [at(offset), edge], [at(offset), bend], [at(profile.curveEnd - 26), auxiliary], [at(profile.curveEnd), auxiliary], 14),
       speedLimit: RAMP_SPEED_LIMITS.curve,
       alongStart: at(offset),
-      alongEnd: at(RAMP_PROFILE.curveEnd),
+      alongEnd: at(profile.curveEnd),
     });
   }
   segments.push(
-    { role: "acceleration", points: framePoints(carriageway, [[at(RAMP_PROFILE.curveEnd), auxiliary], [at(RAMP_PROFILE.accelerationEnd), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.acceleration, alongStart: at(RAMP_PROFILE.curveEnd), alongEnd: at(RAMP_PROFILE.accelerationEnd) },
-    { role: "merge", points: taper(carriageway, at(RAMP_PROFILE.accelerationEnd), at(RAMP_PROFILE.mergeEnd), auxiliary, outer), speedLimit: RAMP_SPEED_LIMITS.merge, alongStart: at(RAMP_PROFILE.accelerationEnd), alongEnd: at(RAMP_PROFILE.mergeEnd) },
+    { role: "acceleration", points: framePoints(carriageway, [[at(profile.curveEnd), auxiliary], [at(profile.accelerationEnd), auxiliary]]), speedLimit: RAMP_SPEED_LIMITS.acceleration, alongStart: at(profile.curveEnd), alongEnd: at(profile.accelerationEnd) },
+    { role: "merge", points: taper(carriageway, at(profile.accelerationEnd), at(profile.mergeEnd), auxiliary, outer), speedLimit: RAMP_SPEED_LIMITS.merge, alongStart: at(profile.accelerationEnd), alongEnd: at(profile.mergeEnd) },
   );
   return segments;
 }

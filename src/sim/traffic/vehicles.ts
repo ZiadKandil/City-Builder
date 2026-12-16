@@ -161,6 +161,10 @@ export function carriagewayAlongOf(link: LaneLink, distance: number): number {
   return info.alongStart + (distance / Math.max(link.path.length, 0.1)) * (info.alongEnd - info.alongStart);
 }
 
+function sharesStartWithSiblings(link: LaneLink): boolean {
+  return link.junction !== null || link.highway?.role === "exit-curve";
+}
+
 function idmAcceleration(profile: Profile, speed: number, desiredSpeed: number, gap: number, closingSpeed: number): number {
   const free = 1 - Math.pow(speed / Math.max(desiredSpeed, 0.1), 4);
   const desiredGap = MINIMUM_GAP_METRES + Math.max(0, speed * TIME_HEADWAY_SECONDS + (speed * closingSpeed) / (2 * Math.sqrt(profile.maxAcceleration * profile.comfortableBraking)));
@@ -600,7 +604,7 @@ export class VehicleSystem {
       }
     }
     if (link.turn === "u-turn" && !link.junction) this.considerTurningNeighbours(vehicle, link, offset, fromAlong, obstacle);
-    if (!link.junction) return;
+    if (!sharesStartWithSiblings(link)) return;
     for (const siblingId of this.siblingLinks.get(link.laneGroupKey) ?? []) {
       if (siblingId === link.id) continue;
       for (const entry of this.occupancy.get(siblingId) ?? []) {
@@ -988,7 +992,7 @@ export class VehicleSystem {
         if (turns) turns.push(link.id);
         else this.deadEndTurnLinks.set(link.tileKey, [link.id]);
       }
-      if (!link.junction) continue;
+      if (!sharesStartWithSiblings(link)) continue;
       const bucket = this.siblingLinks.get(link.laneGroupKey);
       if (bucket) bucket.push(link.id);
       else this.siblingLinks.set(link.laneGroupKey, [link.id]);
