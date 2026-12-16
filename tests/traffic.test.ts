@@ -105,6 +105,36 @@ describe("traffic simulation", () => {
     expect(report.longestStopSeconds).toBeLessThan(LONGEST_ACCEPTABLE_STOP_SECONDS);
   }, 60000);
 
+  it.each([3, 5, 11])("keeps zebra crossings clear and lets waiting pedestrians go first (seed %i)", (seed) => {
+    const traffic = started(signalisedTestCity(), seed);
+    let cutInFrontOfWaitingPedestrians = 0;
+    let stoppedOnZebraSamples = 0;
+    let longestPedestrianWait = 0;
+    const previous = new Map<number, { linkId: number; front: number; speed: number }>();
+    for (let step = 0; step < 4000; step++) {
+      const statesBefore = traffic.graph.crossings.map((crossing) => ({ ...traffic.crossingState(crossing.id)! }));
+      traffic.step(STEP_SECONDS);
+      const graph = traffic.graph;
+      for (const pedestrian of traffic.pedestrians.pedestrians) if (pedestrian.state === "waiting") longestPedestrianWait = Math.max(longestPedestrianWait, pedestrian.waitingSeconds);
+      for (const vehicle of traffic.vehicles.vehicles) {
+        const front = frontAlong(vehicle);
+        const rear = vehicle.distance - vehicle.length / 2;
+        const before = previous.get(vehicle.id);
+        for (const onLink of graph.links[vehicle.linkId].crossings) {
+          if (graph.crossings[onLink.crossingId].kind !== "zebra") continue;
+          if (vehicle.state !== "parked" && vehicle.speed < 0.2 && front > onLink.enter && rear < onLink.exit) stoppedOnZebraSamples++;
+          if (!before || before.linkId !== vehicle.linkId || before.front > onLink.enter || front <= onLink.enter) continue;
+          const couldStopComfortably = onLink.enter - before.front > (before.speed * before.speed) / (2 * 2.2) + 0.5;
+          if (statesBefore[onLink.crossingId].pedestriansWaiting > 0 && couldStopComfortably) cutInFrontOfWaitingPedestrians++;
+        }
+        previous.set(vehicle.id, { linkId: vehicle.linkId, front, speed: vehicle.speed });
+      }
+    }
+    expect(stoppedOnZebraSamples).toBe(0);
+    expect(cutInFrontOfWaitingPedestrians).toBe(0);
+    expect(longestPedestrianWait).toBeLessThan(150);
+  }, 120000);
+
   it("stays collision free in a larger grid", () => {
     const traffic = started(gridCity(4, 6), 5);
     const report = run(traffic, 2000);

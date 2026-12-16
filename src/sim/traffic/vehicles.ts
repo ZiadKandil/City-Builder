@@ -76,6 +76,7 @@ export interface TrafficEnvironment {
   crossingStates: CrossingState[];
   signalAspectFor(link: LaneLink): SignalAspect | null;
   pedestriansNear(x: number, z: number, radius: number): NearbyPedestrian[];
+  walkSignalOn(crossing: CrossingZone): boolean;
   mergeAllowed(carriageway: 0 | 1, along: number, speed: number, length: number): boolean;
   highwayLeaderAhead(carriageway: 0 | 1, along: number): { along: number; speed: number; length: number } | null;
 }
@@ -139,6 +140,10 @@ const PEDESTRIAN_STOP_CLEARANCE = 0.3;
 const EXIT_SPACE_MARGIN_METRES = 2.5;
 const LANE_CHANGE_GIVE_UP_METRES = 7;
 const CROSSING_WAIT_REPORT_METRES = 5;
+const KEEP_CLEAR_MARGIN_METRES = 1;
+const KEEP_CLEAR_QUEUE_SPEED = 4;
+const SPAWN_CROSSING_CLEARANCE_METRES = 4;
+const STOPPED_FOR_PEDESTRIANS_SPEED = 0.8;
 const LARGE_VEHICLE_LENGTH_METRES = 6;
 const PEDESTRIAN_PREDICTION_SECONDS = 2.5;
 const ASSERTIVE_AFTER_WAITING_SECONDS = 20;
@@ -705,8 +710,10 @@ export class VehicleSystem {
       }
     }
     if (exitLinkId === undefined) return true;
-    if (this.freeSpaceAfterJunction(vehicle, exitLinkId, graph) < vehicle.length + EXIT_SPACE_MARGIN_METRES) return false;
     const exitLink = graph.links[exitLinkId];
+    let crossingToClear = 0;
+    for (const crossingOnExit of exitLink.crossings) if (crossingOnExit.enter < vehicle.length + EXIT_SPACE_MARGIN_METRES) crossingToClear = Math.max(crossingToClear, crossingOnExit.exit + MINIMUM_GAP_METRES);
+    if (this.freeSpaceAfterJunction(vehicle, exitLinkId, graph) < crossingToClear + vehicle.length + EXIT_SPACE_MARGIN_METRES) return false;
     for (const crossingOnExit of exitLink.crossings) {
       if (crossingOnExit.enter > vehicle.length + EXIT_SPACE_MARGIN_METRES) continue;
       const state = environment.crossingStates[crossingOnExit.crossingId];
@@ -795,14 +802,33 @@ export class VehicleSystem {
       const crossing = environment.graph.crossings[crossingOnLink.crossingId];
       if (!report || !crossing) continue;
       const inside = centreToEnter <= 0;
-      const canStop = centreToEnter > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) + 0.3;
+      const standing = vehicle.speed < STOPPED_FOR_PEDESTRIANS_SPEED;
+      const canStop = standing || centreToEnter > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) + 0.3;
       if (inside) report.vehicleInside = true;
-      else if (centreToEnter < 45) report.soonestVehicleSeconds = Math.min(report.soonestVehicleSeconds, centreToEnter / Math.max(vehicle.speed, 0.4));
-      if (!canStop && centreToEnter < 30) report.vehicleCommitted = true;
+      else if (centreToEnter < 45 && vehicle.speed > STOPPED_FOR_PEDESTRIANS_SPEED) report.soonestVehicleSeconds = Math.min(report.soonestVehicleSeconds, centreToEnter / vehicle.speed);
+      const canStopComfortably = standing || centreToEnter > (vehicle.speed * vehicle.speed) / (2 * this.profileOf(vehicle).comfortableBraking) + 0.3;
+      if (!canStopComfortably && centreToEnter < 30) report.vehicleCommitted = true;
       if (inside || !canStop || !state) continue;
-      if (centreToEnter < vehicle.length / 2 + CROSSING_WAIT_REPORT_METRES) this.reportWaitAt(crossingOnLink.crossingId, vehicle);
-      if (this.crossingBlocked(crossing, state)) stopAt(centreToEnter + vehicle.length / 2 - 0.3);
+      const heldByQueue = !link.junction && this.queueCoversCrossingExit(vehicle, link, crossingOnLink.exit);
+      if (!heldByQueue && centreToEnter < vehicle.length / 2 + CROSSING_WAIT_REPORT_METRES) this.reportWaitAt(crossingOnLink.crossingId, vehicle);
+      const yieldsToWalkSignal = crossing.kind === "signal" && state.pedestriansWaiting > 0 && canStopComfortably && environment.walkSignalOn(crossing);
+      if (this.crossingBlocked(crossing, state) || yieldsToWalkSignal || heldByQueue) stopAt(centreToEnter + vehicle.length / 2 - 0.3);
     }
+  }
+
+  private queueCoversCrossingExit(vehicle: Vehicle, link: LaneLink, crossingExit: number): boolean {
+    const roomNeeded = vehicle.length + MINIMUM_GAP_METRES + KEEP_CLEAR_MARGIN_METRES;
+    const isQueued = (rear: number, speed: number) => speed < KEEP_CLEAR_QUEUE_SPEED && rear < roomNeeded;
+    for (const entry of this.occupancy.get(link.id) ?? []) {
+      if (entry.vehicle === vehicle || entry.distance <= crossingExit - entry.vehicle.length / 2) continue;
+      return isQueued(entry.distance - entry.vehicle.length / 2 - crossingExit, entry.vehicle.speed);
+    }
+    const remaining = link.path.length - crossingExit;
+    if (remaining >= roomNeeded) return false;
+    return link.next.some((nextId) => {
+      const first = (this.occupancy.get(nextId) ?? []).find((entry) => entry.vehicle !== vehicle);
+      return first !== undefined && isQueued(remaining + first.distance - first.vehicle.length / 2, first.vehicle.speed);
+    });
   }
 
   private reportWaitAt(crossingId: number, vehicle: Vehicle): void {
@@ -1046,7 +1072,8 @@ export class VehicleSystem {
       const link = candidates[Math.floor(this.random() * candidates.length)];
       if (!link) return null;
       const along = link.turn === "u-turn" ? link.path.length * 0.55 : link.path.length / 2;
-      if (this.spotIsFree(graph, link, along)) return { linkId: link.id, along };
+      const onCrossing = link.crossings.some((crossing) => along + SPAWN_CROSSING_CLEARANCE_METRES > crossing.enter && along - SPAWN_CROSSING_CLEARANCE_METRES < crossing.exit);
+      if (!onCrossing && this.spotIsFree(graph, link, along)) return { linkId: link.id, along };
     }
     return null;
   }

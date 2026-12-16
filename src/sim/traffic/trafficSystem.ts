@@ -3,7 +3,7 @@ import type { RoadNetwork } from "../roads/roadNetwork";
 import { buildLaneGraph, type LaneGraph, type LaneLink } from "./laneGraph";
 import { LinkLocator } from "./linkLocator";
 import { PedestrianSystem, type Pedestrian } from "./pedestrians";
-import { junctionSignalOffset, signalAspect, type SignalAspect } from "./signals";
+import { junctionSignalOffset, pedestrianWalkAllowed, signalAspect, type SignalAspect } from "./signals";
 import { VehicleSystem, type CrossingState, type NearbyPedestrian, type TrafficEnvironment, type Vehicle } from "./vehicles";
 import { buildWalkGraph, type WalkGraph } from "./walkGraph";
 import { HighwayTraffic, type HighwayObstacle, type HighwayVehicle } from "../highway/highwayTraffic";
@@ -62,6 +62,7 @@ export class TrafficSystem {
       crossingStates: this.crossingStates,
       signalAspectFor: (link) => this.signalAspectFor(link),
       pedestriansNear: (x, z, radius) => this.pedestriansNear(x, z, radius),
+      walkSignalOn: (crossing) => pedestrianWalkAllowed(crossing.armDirection, this.time, this.signalOffset(crossing.junctionKey ?? "")),
       mergeAllowed: (carriageway, along, speed, length) => this.highway.canMerge(carriageway, along, speed, length),
       highwayLeaderAhead: (carriageway, along) => this.highway.leaderAhead(carriageway, along),
     };
