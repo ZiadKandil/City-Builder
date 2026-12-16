@@ -145,39 +145,78 @@ await shot("t11-bus-bay");
 const afterTools = await traffic();
 check(afterTools.vehicles.length > 15, `traffic keeps running with the new tools (${afterTools.vehicles.length} vehicles)`);
 
-await lookAt(8 * 16 + 8, 8, 120, 0);
+const layeredRoadAt = (x, z, level) => page.evaluate(([x, z, level]) => window.cityGame.debugState.world.roads.find((tile) => tile.x === x && tile.z === z && (tile.level ?? 0) === level) ?? null, [x, z, level]);
+
+async function dragTiles(from, to) {
+  const start = await screenOf(...from);
+  const end = await screenOf(...to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 6 });
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+}
+
+await lookAt(8 * 16 + 8, 8, 200, 0);
 await page.waitForTimeout(300);
-if (!(await visible("tool-flyover"))) await tap("dock-traffic");
+await tap("dock-roads");
 await page.waitForTimeout(200);
-await tap("tool-flyover");
+await tap("tool-bridge");
 await page.waitForTimeout(200);
-await tapTile(8, 0);
+await dragTiles([5, 0], [11, 0]);
 await page.waitForTimeout(300);
-const flyoverCard = await page.locator('[data-testid="placement-card"]').textContent();
-const flyoverAllowed = await page.locator('[data-testid="placement-confirm"]').isEnabled();
-check(flyoverAllowed, `a flyover can be built over the avenue crossroads (${flyoverCard.slice(0, 140)})`);
-if (flyoverAllowed) await tap("placement-confirm");
+const bridgeCard = await page.locator('[data-testid="placement-card"]').textContent();
+const bridgeAllowed = await page.locator('[data-testid="placement-confirm"]').isEnabled();
+check(bridgeAllowed, `a bridge can be drawn along the avenue over the crossroads (${bridgeCard.slice(0, 160)})`);
+await tap(bridgeAllowed ? "placement-confirm" : "placement-cancel");
 await page.waitForTimeout(300);
-const flyoverTile = await roadAt(8, 0);
-check(flyoverTile?.separation?.kind === "flyover" && flyoverTile.separation.axis === "east-west" && !flyoverTile.trafficLights, `the avenue goes over the junction and its lights are gone ${JSON.stringify(flyoverTile?.separation)}`);
-await page.waitForTimeout(9000);
-const overTraffic = await traffic();
-const onDeck = overTraffic.vehicles.filter((vehicle) => vehicle.elevation > 3).length;
-console.log(`vehicles on the flyover: ${onDeck}`);
+const deck = await layeredRoadAt(8, 0, 1);
+const under = await layeredRoadAt(8, 0, 0);
+check(deck?.connections === 10 && under?.connections === 5 && !under.trafficLights, `the avenue passes over the junction on a bridge ${JSON.stringify({ deck, under })}`);
+const placedUnder = await page.evaluate(() => window.cityGame.debugPlaceBuilding("apartment-building", [-4, -3], 2, true));
+check(placedUnder.valid, `a building stands where the tunnel will pass ${JSON.stringify(placedUnder)}`);
+const tunnel = await page.evaluate(() => window.cityGame.debugBuildStructure([-4, -8], [-4, 6], "tunnel"));
+check(tunnel.valid, `a tunnel is drawn under the avenue and the building ${JSON.stringify(tunnel)}`);
+const footbridge = await page.evaluate(() => window.cityGame.debugBuildStructure([11, -8], [11, 6], "bridge"));
+check(footbridge.valid, `a street bridge with pavements crosses the avenue ${JSON.stringify(footbridge)}`);
+await page.waitForTimeout(12000);
+let layeredTraffic = await traffic();
+const seenOnBridges = new Set();
+const seenInTunnel = new Set();
+const walkersOnBridges = new Set();
+for (let sample = 0; sample < 30; sample++) {
+  layeredTraffic = await traffic();
+  for (const vehicle of layeredTraffic.vehicles) {
+    if (vehicle.elevation > 3) seenOnBridges.add(vehicle.id);
+    if (vehicle.elevation < -3) seenInTunnel.add(vehicle.id);
+  }
+  for (const pedestrian of layeredTraffic.pedestrians) if (pedestrian.elevation > 3) walkersOnBridges.add(pedestrian.id);
+  await page.waitForTimeout(500);
+}
+check(seenOnBridges.size > 0 && walkersOnBridges.size > 0, `cars and walkers use the bridges (${seenOnBridges.size} vehicles, ${walkersOnBridges.size} walkers)`);
+console.log(`vehicles seen in the tunnel: ${seenInTunnel.size}`);
+check(layeredTraffic.vehicles.length > 15, `traffic keeps running with bridges and tunnels (${layeredTraffic.vehicles.length} vehicles)`);
 await lookAt(8 * 16 + 8, 8, 60, 1);
 await page.waitForTimeout(600);
-await shot("t12-flyover");
+await shot("t12-bridge");
 await lookAt(8 * 16 + 8, 8, 34, 2);
 await page.waitForTimeout(600);
-await shot("t13-flyover-close");
-const underpass = await page.evaluate(() => [window.cityGame.debugSetGradeSeparation(8, 0, null), window.cityGame.debugSetGradeSeparation(8, 0, "underpass")]);
-check(underpass.every((entry) => entry.valid), `the flyover becomes an underpass ${JSON.stringify(underpass)}`);
-await page.waitForTimeout(8000);
-await lookAt(8 * 16 + 8, 8, 60, 1);
+await shot("t13-bridge-close");
+await lookAt(-4 * 16 + 8, -6 * 16 + 8, 90, 0);
 await page.waitForTimeout(600);
-await shot("t14-underpass");
-const underTraffic = await traffic();
-check(underTraffic.vehicles.length > 15, `traffic keeps running with the underpass (${underTraffic.vehicles.length} vehicles)`);
+await shot("t14-tunnel");
+await lookAt(11 * 16 + 8, 8, 55, 3);
+await page.waitForTimeout(600);
+await shot("t15-street-bridge");
+await lookAt(8 * 16 + 8, 8, 120, 0);
+await page.waitForTimeout(400);
+await tapTile(5, 4);
+await page.waitForTimeout(300);
+await tapTile(8, 0);
+await page.waitForTimeout(400);
+await shot("t16-bridge-card");
+const structureCard = await page.locator('[data-testid="road-card"]').textContent().catch(() => "");
+check(/Bridge/.test(structureCard), `tapping the bridge opens its card (${structureCard.slice(0, 120)})`);
 
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();

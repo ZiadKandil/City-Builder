@@ -1,4 +1,3 @@
-import type { GradeSeparation } from "./gradeSeparation";
 import { LANE_WIDTH_METRES, METRES_PER_TILE, PARKING_LANE_WIDTH_METRES, PAVEMENT_WIDTH_METRES } from "../units";
 
 export type RoadKind = "small-street" | "street" | "avenue";
@@ -19,7 +18,30 @@ export interface RoadTile {
   roundabout?: boolean;
   uTurn?: boolean;
   busBay?: boolean;
-  separation?: GradeSeparation;
+  level?: StructureLevel;
+  ramp?: RampInfo;
+  structureId?: number;
+}
+
+export type StructureLevel = 1 | -1;
+
+export interface RampInfo {
+  towards: Direction;
+  level: StructureLevel;
+  step: number;
+}
+
+export function roadKey(tile: Pick<RoadTile, "x" | "z" | "level">): string {
+  return tile.level ? `${tile.x},${tile.z},${tile.level}` : `${tile.x},${tile.z}`;
+}
+
+export function layerKey(x: number, z: number, level: number): string {
+  return level ? `${x},${z},${level}` : `${x},${z}`;
+}
+
+export function parseRoadKey(key: string): { x: number; z: number; level: number } {
+  const [x, z, level] = key.split(",").map(Number);
+  return { x, z, level: level || 0 };
 }
 
 export type Direction = 1 | 2 | 4 | 8;

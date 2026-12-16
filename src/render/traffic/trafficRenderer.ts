@@ -198,7 +198,7 @@ export class TrafficRenderer {
       if (index >= VEHICLE_CAPACITY_PER_KIND) continue;
       counts.set(vehicle.kind, index + 1);
       const pose = this.interpolatedPose(vehicle, interpolation);
-      const elevation = vehicle.elevation === undefined ? 0 : Math.max(0, (vehicle.previousElevation ?? vehicle.elevation) + (vehicle.elevation - (vehicle.previousElevation ?? vehicle.elevation)) * interpolation);
+      const elevation = Math.max(0, interpolatedElevation(vehicle, interpolation));
       this.position.set(pose.x, ASPHALT_SURFACE_HEIGHT + elevation + (lift ? lift(pose.x, pose.z) : 0), pose.z);
       this.rotation.setFromAxisAngle(this.upAxis, pose.yaw);
       this.matrix.compose(this.position, this.rotation, this.scale);
@@ -223,7 +223,7 @@ export class TrafficRenderer {
       if (index >= PEDESTRIAN_CAPACITY) break;
       const pose = this.interpolatedPose(pedestrian, interpolation);
       const bob = pedestrian.state === "walking" ? Math.abs(Math.sin(pedestrian.walkPhase)) * 0.05 : 0;
-      this.position.set(pose.x, (pedestrian.onAsphalt ? ASPHALT_SURFACE_HEIGHT : ROAD_HEIGHTS.kerbTop) + bob + lift(pose.x, pose.z), pose.z);
+      this.position.set(pose.x, (pedestrian.onAsphalt ? ASPHALT_SURFACE_HEIGHT : ROAD_HEIGHTS.kerbTop) + bob + interpolatedElevation(pedestrian, interpolation) + lift(pose.x, pose.z), pose.z);
       this.rotation.setFromAxisAngle(this.upAxis, pose.yaw);
       this.scale.setScalar(pedestrian.heightScale);
       this.matrix.compose(this.position, this.rotation, this.scale);
@@ -277,4 +277,10 @@ export class TrafficRenderer {
     layer.opacity.needsUpdate = true;
     if (layer.lampState) layer.lampState.needsUpdate = true;
   }
+}
+
+function interpolatedElevation(body: { elevation?: number; previousElevation?: number }, interpolation: number): number {
+  if (body.elevation === undefined) return 0;
+  const previous = body.previousElevation ?? body.elevation;
+  return previous + (body.elevation - previous) * interpolation;
 }

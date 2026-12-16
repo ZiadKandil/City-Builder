@@ -3,7 +3,7 @@ import { cityGatePillarRectangles } from "./cityGateLayout";
 import { junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
-import { crossAxis, GRADE_SEPARATION_NAMES, isSeparationJunction, isSeparationRamp, preferredAxis, sameSeparation, separationIntact, separationOf, separationProblem, separationTiles, withoutSeparation, type GradeSeparation, type GradeSeparationAxis, type GradeSeparationKind } from "./gradeSeparation";
+import { kindOfLevel, levelOfKind, rampFootOutward, STRUCTURE_NAMES, STRUCTURE_RAMP_TILES, structureIdFor, structureLevelOf, structureMembers, type StructureKind } from "./structures";
 import { findTool } from "../catalog";
 import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
 import {
@@ -21,6 +21,9 @@ import {
   ROAD_KIND_RANK,
   ROAD_KIND_LABELS,
   tileKey,
+  layerKey,
+  parseRoadKey,
+  roadKey,
   type Direction,
   type RoadKind,
   type RoadTile,
@@ -141,7 +144,7 @@ export function tileUpkeepUsd(tile: RoadTile): number {
     (tile.cityGate ? catalogPrice("city-gate").upkeepMonthlyUsd : 0) +
     (isHighwayConnection(tile) ? catalogPrice("slip-roads").upkeepMonthlyUsd : 0) +
     (tile.underpass ? catalogPrice(tile.underpass).upkeepMonthlyUsd : 0) +
-    (tile.separation && isSeparationJunction(tile) ? catalogPrice(tile.separation.kind).upkeepMonthlyUsd : 0);
+    (tile.level ? catalogPrice(kindOfLevel(tile.level)).upkeepMonthlyUsd : 0);
   for (const control of TRAFFIC_CONTROLS) if (hasTrafficControl(tile, control)) controls += trafficControlTool(control).upkeepMonthlyUsd;
   return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3 + controls;
 }
@@ -192,7 +195,7 @@ function busBayProblem(tile: RoadTile | undefined): string | null {
 
 export function trafficControlProblem(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): string | null {
   const tile = view.get(coordinate.x, coordinate.z);
-  if (tile?.separation) return `Not on a ${GRADE_SEPARATION_NAMES[tile.separation.kind].toLowerCase()} or its ramps.`;
+  if (tile?.ramp) return `Not on the ramp of a ${STRUCTURE_NAMES[kindOfLevel(tile.ramp.level)].toLowerCase()}.`;
   if (control === "traffic-light") {
     if (!tile || armDirections(tile.connections).length < 3) return "Traffic lights go on a junction. Tap where three or four roads meet.";
     if (tile.trafficLights) return "This junction already has traffic lights.";
@@ -320,13 +323,12 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass && !!first.roundabout === !!second.roundabout && !!first.uTurn === !!second.uTurn && !!first.busBay === !!second.busBay && sameSeparation(first.separation, second.separation);
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass && !!first.roundabout === !!second.roundabout && !!first.uTurn === !!second.uTurn && !!first.busBay === !!second.busBay && first.level === second.level && first.structureId === second.structureId && first.ramp?.towards === second.ramp?.towards && first.ramp?.step === second.ramp?.step && first.ramp?.level === second.ramp?.level;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
   for (const [key, next] of changes) {
-    const [x, z] = key.split(",").map(Number);
-    if (tilesEqual(view.get(x, z), next)) changes.delete(key);
+    if (tilesEqual(previousTileFor(view, key), next)) changes.delete(key);
   }
 }
 
@@ -352,8 +354,12 @@ function buildingsInTheWay(view: RoadView, proposed: RoadView, changes: RoadChan
   const tiles: TileCoordinate[] = [];
   const measured = new Set<string>();
   for (const [, tile] of changes) {
-    if (!tile) continue;
+    if (!tile || tile.level === -1) continue;
     tiles.push({ x: tile.x, z: tile.z });
+    if (tile.level) {
+      rectangles.push(...roadFootprint(proposed, tile));
+      continue;
+    }
     for (const offset of [{ dx: 0, dz: 0 }, ...Object.values(DIRECTION_STEP)]) {
       const neighbour = proposed.get(tile.x + offset.dx, tile.z + offset.dz);
       if (!neighbour || measured.has(tileKey(neighbour.x, neighbour.z))) continue;
@@ -383,11 +389,11 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
     for (let dz = -searchRadius; dz <= searchRadius; dz++) {
       for (let dx = -searchRadius; dx <= searchRadius; dx++) {
         if (dx === 0 && dz === 0) continue;
-        const other = proposed.get(tile.x + dx, tile.z + dz);
-        if (!other || nearby.has(tileKey(other.x, other.z))) continue;
+        const other = tile.level ? proposed.getAt(tile.x + dx, tile.z + dz, tile.level) : proposed.get(tile.x + dx, tile.z + dz);
+        if (!other || nearby.has(roadKey(other))) continue;
         if (footprintsOverlap(ownFootprint, roadFootprint(proposed, other))) {
           reason ??= "Too close to another road. Leave more space or remove it first.";
-          blockers.set(tileKey(other.x, other.z), other);
+          blockers.set(roadKey(other), other);
         }
       }
     }
@@ -400,8 +406,7 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
 function upkeepChange(view: RoadView, changes: RoadChanges): number {
   let total = 0;
   for (const [key, next] of changes) {
-    const [x, z] = key.split(",").map(Number);
-    const previous = view.get(x, z);
+    const previous = previousTileFor(view, key);
     total += (next ? tileUpkeepUsd(next) : 0) - (previous ? tileUpkeepUsd(previous) : 0);
   }
   return total;
@@ -416,7 +421,7 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
     const staleRoundabout = tile.roundabout && armDirections(tile.connections).length < 3;
     const staleUTurn = tile.uTurn && (!isStraight(tile.connections) || tile.kind !== "avenue");
     const staleBusBay = tile.busBay && (!isStraight(tile.connections) || !tile.pavement);
-    const staleRampParking = tile.parking && isSeparationRamp(tile);
+    const staleRampParking = tile.parking && (!!tile.ramp || !!tile.level);
     if (staleCrossing || staleLights || staleGate || staleRoundabout || staleUTurn || staleBusBay || staleRampParking) {
       changes.set(key, {
         ...tile,
@@ -432,90 +437,180 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
   }
 }
 
-function dropBrokenSeparations(view: RoadView, changes: RoadChanges): void {
-  const overlay = new OverlayRoadView(view, changes);
-  const checked = new Set<string>();
-  const touched: GradeSeparation[] = [];
-  for (const [key] of changes) {
-    const [x, z] = key.split(",").map(Number);
-    for (const tile of [view.get(x, z), overlay.get(x, z)]) if (tile?.separation) touched.push(tile.separation);
-  }
-  for (const separation of touched) {
-    const key = `${separation.junctionX},${separation.junctionZ}`;
-    if (checked.has(key)) continue;
-    checked.add(key);
-    if (separationIntact(overlay, separation)) continue;
-    for (const entry of separationTiles(separation.junctionX, separation.junctionZ, separation.axis)) {
-      const tile = overlay.get(entry.x, entry.z);
-      if (tile && sameSeparation(tile.separation, separation)) changes.set(tileKey(entry.x, entry.z), withoutSeparation(tile));
-    }
-  }
+function previousTileFor(view: RoadView, key: string): RoadTile | undefined {
+  const { x, z, level } = parseRoadKey(key);
+  return level ? view.getAt?.(x, z, level) : view.get(x, z);
 }
 
-export function proposeGradeSeparation(view: RoadView, coordinate: TileCoordinate, kind: GradeSeparationKind, axis: GradeSeparationAxis | null = null): RoadProposal {
-  const title = GRADE_SEPARATION_NAMES[kind];
-  const tile = view.get(coordinate.x, coordinate.z);
-  const preferred = axis ?? (tile ? preferredAxis(view, tile) : "east-west");
-  const candidates = axis ? [axis] : [preferred, crossAxis(preferred)];
-  let problem: string | null = null;
-  let chosen: GradeSeparationAxis | null = null;
-  for (const candidate of candidates) {
-    const candidateProblem = separationProblem(view, tile, candidate);
-    if (!candidateProblem) {
-      chosen = candidate;
-      break;
+function onlyFootConnectionChanged(before: RoadTile, after: RoadTile): boolean {
+  const outward = rampFootOutward(before);
+  if (outward === null) return false;
+  return tilesEqual({ ...before, connections: before.connections | outward }, { ...after, connections: after.connections | outward });
+}
+
+function guardStructures(view: RoadView, changes: RoadChanges): { reason: string; blockers: RoadTile[] } | null {
+  const removedStructures = new Map<number, RoadTile>();
+  const joinedPartWay: RoadTile[] = [];
+  for (const [key, next] of [...changes]) {
+    const before = previousTileFor(view, key);
+    if (!before || before.structureId === undefined) continue;
+    if (!next) {
+      removedStructures.set(before.structureId, before);
+      continue;
     }
-    problem ??= candidateProblem;
+    if (!tilesEqual(before, next) && !onlyFootConnectionChanged(before, next)) joinedPartWay.push(before);
   }
+  for (const [, member] of removedStructures) {
+    for (const tile of structureMembers(view, member)) {
+      changes.set(roadKey(tile), null);
+      for (const direction of armDirections(tile.connections)) {
+        const neighbour = neighbourOf(view, tile, direction);
+        if (!neighbour || neighbour.structureId === tile.structureId) continue;
+        const key = roadKey(neighbour);
+        const working = changes.has(key) ? changes.get(key) : { ...neighbour };
+        if (!working) continue;
+        working.connections &= ~oppositeDirection(direction);
+        changes.set(key, working);
+      }
+    }
+  }
+  if (joinedPartWay.length > 0) return { reason: "Roads cannot join a bridge or tunnel part-way. Connect at its ends.", blockers: joinedPartWay };
+  return null;
+}
+
+export function proposeStructureRemoval(view: RoadView, tile: RoadTile): RoadProposal {
   const changes: RoadChanges = new Map();
-  if (tile && chosen) {
-    problem = null;
-    const separation: GradeSeparation = { kind, axis: chosen, junctionX: tile.x, junctionZ: tile.z };
-    for (const entry of separationTiles(tile.x, tile.z, chosen)) {
-      const existing = view.get(entry.x, entry.z)!;
-      const cleared = entry.offset === 0 ? { ...existing, trafficLights: false, roundabout: false } : existing;
-      changes.set(tileKey(entry.x, entry.z), { ...cleared, separation });
-    }
-  }
-  const roadName = chosen === "north-south" ? "north–south" : "east–west";
-  const summary = kind === "flyover" ? `The ${roadName} road rises over the crossroads; the other road passes underneath. No turns here.` : `The ${roadName} road dips under the crossroads; the other road crosses on top. No turns here.`;
-  const proposal = finishProposal(view, changes, problem ? 0 : catalogPrice(kind).costUsd, problem ? 0 : 1, title, summary, problem ?? "Tap a crossroads.");
-  if (problem) {
-    proposal.valid = false;
-    proposal.reason = problem;
-  }
+  if (tile.structureId !== undefined) changes.set(roadKey(tile), null);
+  const level = structureLevelOf(tile) ?? 1;
+  const proposal = finishProposal(view, changes, 0, changes.size, `Remove ${STRUCTURE_NAMES[kindOfLevel(level)]}`, "The roads it crossed stay as they are.", "Nothing to remove here.");
+  proposal.blockers = [];
   return proposal;
 }
 
-export function proposeGradeSeparationRemoval(view: RoadView, coordinate: TileCoordinate): RoadProposal {
-  const tile = view.get(coordinate.x, coordinate.z);
+function rampProblem(existing: RoadTile | undefined, view: RoadView, coordinate: TileCoordinate, axisMask: number): string | null {
+  if (isHighwayRow(coordinate.z)) return "Ramps cannot sit on the highway.";
+  if (view.getAt?.(coordinate.x, coordinate.z, 1) || view.getAt?.(coordinate.x, coordinate.z, -1)) return "A ramp cannot start under another bridge or over another tunnel.";
+  if (!existing) return null;
+  if (existing.structureId !== undefined) return "Another bridge or tunnel is in the way of the ramps.";
+  if (!isStraight(existing.connections) || (existing.connections & ~axisMask) !== 0) return "Ramps need empty ground or a straight road in line with the bridge. Leave two straight tiles at each end.";
+  if (existing.crossing || existing.busBay || existing.uTurn || existing.cityGate || existing.underpass || isHighwayConnection(existing)) return "Clear crosswalks, bus bays, U-turns and gates off the ramp tiles first.";
+  return null;
+}
+
+export function proposeStructure(view: RoadView, requestedPath: TileCoordinate[], spec: RoadBuildSpec, kind: StructureKind, costPerSpanTileUsd: number): RoadProposal {
+  const level = levelOfKind(kind);
+  const label = STRUCTURE_NAMES[kind];
+  const title = `${spec.parking ? "Street" : ROAD_KIND_LABELS[spec.kind]} ${label}`;
+  const path = requestedPath;
+  const anchoredAt = (coordinate: TileCoordinate | undefined) => {
+    if (!coordinate) return false;
+    const tile = view.get(coordinate.x, coordinate.z);
+    return !!tile && tile.structureId === undefined;
+  };
+  const startAnchor = anchoredAt(path[0]) ? 1 : 0;
+  const endAnchor = path.length > 1 && anchoredAt(path[path.length - 1]) ? 1 : 0;
+  const inner = path.slice(startAnchor, path.length - endAnchor);
+  const shortest = STRUCTURE_RAMP_TILES * 2 + 1;
+  if (path.some((coordinate) => isHighwayRow(coordinate.z))) return refusedProposal(title, path.length, `To cross the highway, drag the ${label.toLowerCase()} straight across it, north to south.`);
+  if (inner.length < shortest) return refusedProposal(title, path.length, `A ${label.toLowerCase()} needs at least ${shortest} tiles: ${STRUCTURE_RAMP_TILES} for each ramp and 1 to cross.`);
+  const directions = inner.slice(1).map((coordinate, index) => directionBetween(inner[index], coordinate));
+  const rampAxisStart = directions[0];
+  const rampAxisEnd = directions[directions.length - 1];
+  const straightRamps = directions.slice(0, STRUCTURE_RAMP_TILES).every((direction) => direction === rampAxisStart) && directions.slice(-STRUCTURE_RAMP_TILES).every((direction) => direction === rampAxisEnd);
+  const startJoin = startAnchor ? directionBetween(path[0], inner[0]) : rampAxisStart;
+  const endJoin = endAnchor ? directionBetween(inner[inner.length - 1], path[path.length - 1]) : rampAxisEnd;
+  if (!straightRamps || startJoin !== rampAxisStart || endJoin !== rampAxisEnd) return refusedProposal(title, path.length, `Keep the ${label.toLowerCase()} straight for ${STRUCTURE_RAMP_TILES} tiles at each end so the ramps fit.`);
   const changes: RoadChanges = new Map();
-  const kind = tile?.separation?.kind ?? "flyover";
-  if (tile?.separation) for (const member of separationOf(view, tile)) changes.set(tileKey(member.x, member.z), withoutSeparation(member));
-  return finishProposal(view, changes, 0, changes.size > 0 ? 1 : 0, `Remove ${GRADE_SEPARATION_NAMES[kind]}`, "The junction works as a normal crossroads again.", "Nothing to remove here.");
+  const blockers: RoadTile[] = [];
+  const spanStart = STRUCTURE_RAMP_TILES;
+  const spanEnd = inner.length - 1 - STRUCTURE_RAMP_TILES;
+  const firstSpan = inner[spanStart];
+  const structureId = structureIdFor(firstSpan.x, firstSpan.z, level);
+  const wantedLanes = Math.max(MIN_LANES_PER_DIRECTION[spec.kind], spec.lanesPerDirection ?? 0);
+  const pavement = kind === "bridge" ? spec.pavement ?? defaultPavementFor(spec.kind) : false;
+  const profile = { kind: spec.kind, lanesPerDirection: wantedLanes, pavement, parking: false, structureId };
+  let problem: string | null = null;
+  for (let index = 0; index < inner.length; index++) {
+    const coordinate = inner[index];
+    const incoming = index > 0 ? directionBetween(coordinate, inner[index - 1]) : startAnchor ? directionBetween(coordinate, path[0]) : null;
+    const outgoing = index < inner.length - 1 ? directionBetween(coordinate, inner[index + 1]) : endAnchor ? directionBetween(coordinate, path[path.length - 1]) : null;
+    const connections = (incoming ?? 0) | (outgoing ?? 0);
+    if (index >= spanStart && index <= spanEnd) {
+      const occupied = view.getAt?.(coordinate.x, coordinate.z, level);
+      const ground = view.get(coordinate.x, coordinate.z);
+      if (occupied) {
+        problem ??= `Another ${label.toLowerCase()} is already here.`;
+        blockers.push(occupied);
+      }
+      if (ground?.ramp) {
+        problem ??= "Too close to the ramp of another bridge or tunnel.";
+        blockers.push(ground);
+      }
+      changes.set(layerKey(coordinate.x, coordinate.z, level), { x: coordinate.x, z: coordinate.z, level, connections, ...profile });
+      continue;
+    }
+    const nearStart = index < spanStart;
+    const step = nearStart ? spanStart - index : index - spanEnd;
+    const towards = nearStart ? directionBetween(coordinate, inner[index + 1]) : directionBetween(coordinate, inner[index - 1]);
+    const existing = view.get(coordinate.x, coordinate.z);
+    const axisMask = towards | oppositeDirection(towards);
+    const reason = rampProblem(existing, view, coordinate, axisMask);
+    if (reason) {
+      problem ??= reason;
+      if (existing) blockers.push(existing);
+    }
+    changes.set(tileKey(coordinate.x, coordinate.z), { x: coordinate.x, z: coordinate.z, connections, ...profile, ramp: { towards, level, step } });
+  }
+  for (const [anchorIndex, innerIndex] of [[0, 0], [path.length - 1, inner.length - 1]] as const) {
+    const anchored = anchorIndex === 0 ? startAnchor : endAnchor;
+    if (!anchored) continue;
+    const anchorCoordinate = path[anchorIndex];
+    const anchor = { ...view.get(anchorCoordinate.x, anchorCoordinate.z)! };
+    anchor.connections |= directionBetween(anchorCoordinate, inner[innerIndex]);
+    changes.set(tileKey(anchor.x, anchor.z), anchor);
+  }
+  for (const [rampIndex, spanIndex] of [[spanStart - 1, spanStart], [spanEnd + 1, spanEnd]] as const) {
+    const ramp = inner[rampIndex];
+    const span = inner[spanIndex];
+    const spanGroundKey = tileKey(span.x, span.z);
+    const groundUnder = changes.has(spanGroundKey) ? changes.get(spanGroundKey) : view.get(span.x, span.z);
+    if (!groundUnder) continue;
+    const backToRamp = directionBetween(span, ramp);
+    if (!(groundUnder.connections & backToRamp)) continue;
+    const trimmed = { ...groundUnder, connections: groundUnder.connections & ~backToRamp };
+    const crossNeighbour = armDirections(trimmed.connections).map((direction) => view.get(span.x + DIRECTION_STEP[direction].dx, span.z + DIRECTION_STEP[direction].dz)).find((neighbour) => neighbour && neighbour.structureId === undefined);
+    if (crossNeighbour && isStraight(trimmed.connections)) Object.assign(trimmed, { kind: crossNeighbour.kind, lanesPerDirection: crossNeighbour.lanesPerDirection, pavement: crossNeighbour.pavement, parking: crossNeighbour.parking });
+    changes.set(spanGroundKey, trimmed.connections === 0 ? null : trimmed);
+  }
+  for (const coordinate of [inner[0], inner[1], inner[inner.length - 2], inner[inner.length - 1]]) {
+    const existing = view.get(coordinate.x, coordinate.z);
+    if (!existing) continue;
+    for (const direction of armDirections(existing.connections)) {
+      const step = DIRECTION_STEP[direction];
+      const neighbour = view.get(coordinate.x + step.dx, coordinate.z + step.dz);
+      const key = tileKey(coordinate.x + step.dx, coordinate.z + step.dz);
+      if (!neighbour || changes.has(key)) continue;
+      const rampTile = changes.get(tileKey(coordinate.x, coordinate.z));
+      if (rampTile && rampTile.connections & direction) continue;
+      changes.set(key, { ...neighbour, connections: neighbour.connections & ~oppositeDirection(direction) });
+    }
+  }
+  if (problem) return refusedProposal(title, path.length, problem, blockers);
+  const spanTiles = spanEnd - spanStart + 1;
+  const rampTiles = STRUCTURE_RAMP_TILES * 2;
+  const summary = kind === "bridge" ? `${spanTiles} tile${spanTiles === 1 ? "" : "s"} in the air over whatever is below, ramps of ${STRUCTURE_RAMP_TILES} tiles at each end` : `${spanTiles} tile${spanTiles === 1 ? "" : "s"} underground below roads and buildings, ramps of ${STRUCTURE_RAMP_TILES} tiles at each end`;
+  return finishProposal(view, changes, spanTiles * costPerSpanTileUsd + rampTiles * spec.costPerTileUsd, inner.length, title, summary, "Drag where the bridge should go.", true);
 }
 
-export function proposeGradeSeparationSwap(view: RoadView, coordinate: TileCoordinate): RoadProposal {
-  const tile = view.get(coordinate.x, coordinate.z);
-  const separation = tile?.separation;
-  if (!tile || !separation) return refusedProposal("Swap roads", 0, "Nothing to swap here.");
-  const cleared = new Map<string, RoadTile | null>();
-  for (const member of separationOf(view, tile)) cleared.set(tileKey(member.x, member.z), withoutSeparation(member));
-  const overlay = new OverlayRoadView(view, cleared);
-  const swapped = proposeGradeSeparation(overlay, { x: separation.junctionX, z: separation.junctionZ }, separation.kind, crossAxis(separation.axis));
-  if (!swapped.valid) return swapped;
-  for (const [key, next] of swapped.changes) cleared.set(key, next);
-  return finishProposal(view, cleared, 0, 1, `Swap ${GRADE_SEPARATION_NAMES[separation.kind]} roads`, swapped.summary, "Nothing to swap here.");
-}
-
-function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, tileCount: number, title: string, summary: string, emptyReason: string): RoadProposal {
-  dropBrokenSeparations(view, changes);
+function finishProposal(view: RoadView, changes: RoadChanges, costUsd: number, tileCount: number, title: string, summary: string, emptyReason: string, buildsStructure = false): RoadProposal {
+  const structureProblem = buildsStructure ? null : guardStructures(view, changes);
   dropStaleTrafficControls(changes);
   dropBrokenOneWays(view, changes);
   pruneUnchanged(view, changes);
   const validation = changes.size === 0 ? { valid: false, reason: emptyReason, blockers: [], blockingBuildingIds: [] } : validateChanges(view, changes);
   const joinedPartWay = [...changes.values()].filter((tile): tile is RoadTile => !!tile && !!tile.underpass && (tile.connections & ~(NORTH | SOUTH)) !== 0);
   if (joinedPartWay.length > 0 && validation.valid) Object.assign(validation, { valid: false, reason: "Roads cannot join a bridge or tunnel part-way. Connect beyond its ends.", blockers: joinedPartWay });
+  if (structureProblem) Object.assign(validation, { valid: false, reason: structureProblem.reason, blockers: structureProblem.blockers });
   return { changes, costUsd, upkeepChangeUsd: upkeepChange(view, changes), tileCount, title, summary, ...validation };
 }
 
@@ -720,6 +815,7 @@ export function proposeDemolish(view: RoadView, requestedTiles: TileCoordinate[]
       const step = DIRECTION_STEP[direction];
       const neighbour = workingTile(view, changes, x + step.dx, z + step.dz);
       if (!neighbour) continue;
+      if (neighbour.ramp && neighbour.ramp.step === 1 && neighbour.ramp.towards === oppositeDirection(direction)) continue;
       neighbour.connections &= ~oppositeDirection(direction);
       changes.set(tileKey(neighbour.x, neighbour.z), neighbour);
     }

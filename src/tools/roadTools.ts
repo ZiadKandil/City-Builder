@@ -1,9 +1,10 @@
-import { GRADE_SEPARATION_NAMES, isSeparationJunction, type GradeSeparationKind } from "../sim/roads/gradeSeparation";
+import { isHighwayRow } from "../sim/highway/highwayLayout";
+import { isStructureTile, kindOfLevel, structureLevelOf, structureMembers, STRUCTURE_NAMES, topmostTileAt } from "../sim/roads/structures";
 import { findTool, formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeGradeSeparation, proposeGradeSeparationRemoval, proposeGradeSeparationSwap, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeStructure, proposeStructureRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
-import { armDirections, describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
+import { armDirections, describeLanes, ROAD_KIND_LABELS, roadKey, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
 import { METRES_PER_TILE } from "../sim/units";
 import { isHighwayConnection } from "../sim/highway/highwayLayout";
 
@@ -58,9 +59,8 @@ const EXTEND_TOOL_ID = "extend-road";
 
 const ONE_WAY_ACTION_DETAIL = { "two-way": "Make", forward: "Flip", backward: "Undo" } as const;
 
-const SEPARATION_TOOLS: Record<string, GradeSeparationKind> = { flyover: "flyover", underpass: "underpass" };
 
-const TAP_TOOLS = new Set(["slip-roads", "city-gate", "one-way", ...Object.keys(TRAFFIC_CONTROL_TOOLS), ...Object.keys(SEPARATION_TOOLS)]);
+const TAP_TOOLS = new Set(["slip-roads", "city-gate", "one-way", ...Object.keys(TRAFFIC_CONTROL_TOOLS)]);
 
 const FLOW_DESCRIPTIONS = {
   empty: "quiet, no cars right now",
@@ -211,7 +211,10 @@ export class RoadTools {
     if (underpass) {
       const continued = continuesStraightFrom(network, path);
       const base = continued ? extensionSpec(continued) : { ...ROAD_TOOL_SPECS.street, costPerTileUsd: findTool("street")?.costUsd ?? 0 };
-      return proposeRoad(network, path, { ...base, underpass, underpassCostPerTileUsd: tool.costUsd });
+      if (path.some((coordinate) => isHighwayRow(coordinate.z))) return proposeRoad(network, path, { ...base, underpass, underpassCostPerTileUsd: tool.costUsd });
+      const startTile = network.get(path[0].x, path[0].z);
+      const structureBase = startTile && !isStructureTile(startTile) && !startTile.underpass ? extensionSpec(startTile) : base;
+      return proposeStructure(network, path, structureBase, underpass, tool.costUsd);
     }
     const roadSpec = ROAD_TOOL_SPECS[tool.id];
     if (roadSpec) {
@@ -224,8 +227,6 @@ export class RoadTools {
     if (tool.id === "remove-road") return proposeDemolish(network, path);
     const control = TRAFFIC_CONTROL_TOOLS[tool.id];
     if (control) return proposeTrafficControl(network, this.dragEnd, control);
-    const separation = SEPARATION_TOOLS[tool.id];
-    if (separation) return proposeGradeSeparation(network, this.dragEnd, separation);
     if (tool.id === "slip-roads") return proposeSlipRoads(network, this.dragEnd);
     if (tool.id === "one-way") return proposeOneWayAt(network, this.dragEnd);
     if (tool.id === "city-gate") {
@@ -325,7 +326,7 @@ export class RoadTools {
   inspectAt(screenX: number, screenY: number): boolean {
     const coordinate = this.tileAt(screenX, screenY);
     const roads = this.context.simulation().roads;
-    const tile = coordinate ? roads.get(coordinate.x, coordinate.z) : undefined;
+    const tile = coordinate ? topmostTileAt(roads, coordinate.x, coordinate.z) : undefined;
     if (!tile) {
       this.closeInspector();
       return false;
@@ -353,7 +354,7 @@ export class RoadTools {
 
   refreshAfterExternalChange(): void {
     if (!this.inspectedTile) return;
-    const fresh = this.context.simulation().roads.get(this.inspectedTile.x, this.inspectedTile.z);
+    const fresh = this.context.simulation().roads.getAt(this.inspectedTile.x, this.inspectedTile.z, this.inspectedTile.level ?? 0);
     if (!fresh) this.closeInspector();
     else {
       this.inspectedTile = fresh;
@@ -365,6 +366,10 @@ export class RoadTools {
     const tile = this.inspectedTile;
     if (!tile) return;
     const roads = this.context.simulation().roads;
+    if (isStructureTile(tile)) {
+      this.showStructureInspector(tile);
+      return;
+    }
     const segment = connectedRoadTiles(roads, tile);
     const segmentTiles = segment.map((coordinate) => roads.get(coordinate.x, coordinate.z)!).filter(Boolean);
     const tileCount = segment.length;
@@ -372,13 +377,14 @@ export class RoadTools {
     const pavementText = tile.pavement ? "pavement both sides" : "no pavement";
     const flow = this.context.simulation().traffic.flowOnTiles(new Set(segment.map((coordinate) => tileKey(coordinate.x, coordinate.z))));
     const flowText = flow.vehicles === 0 ? `Flow: ${FLOW_DESCRIPTIONS.empty}.` : `Flow: ${FLOW_DESCRIPTIONS[flow.level]} · ${flow.vehicles} vehicle${flow.vehicles === 1 ? "" : "s"}.`;
+    const structureLevel = structureLevelOf(tile);
     const presentControls = TRAFFIC_CONTROLS.filter((control) => hasTrafficControl(tile, control));
     const controlActions = [
       ...presentControls.map((control) => ({ id: `remove-${control}`, label: CONTROL_ACTION_LABELS[control], detail: "Remove", enabled: true })),
       ...(tile.cityGate ? [{ id: "remove-city-gate", label: "Gate", detail: "Remove", enabled: true }] : []),
-      ...(tile.separation ? [{ id: "swap-separation", label: "Swap roads", detail: "Free", enabled: true }, { id: "remove-separation", label: GRADE_SEPARATION_NAMES[tile.separation.kind], detail: "Remove", enabled: true }] : []),
+      ...(structureLevel ? [{ id: "remove-structure", label: STRUCTURE_NAMES[kindOfLevel(structureLevel)], detail: "Remove", enabled: true }] : []),
     ];
-    const separationText = tile.separation ? `${GRADE_SEPARATION_NAMES[tile.separation.kind].toLowerCase()}${isSeparationJunction(tile) ? "" : " ramp"} (${tile.separation.axis === "north-south" ? "north–south" : "east–west"} road ${tile.separation.kind === "flyover" ? "goes over" : "goes under"})` : null;
+    const separationText = structureLevel ? `${STRUCTURE_NAMES[kindOfLevel(structureLevel)].toLowerCase()}${tile.ramp ? " ramp" : ""}` : null;
     const controlText = [separationText, ...presentControls.map((control) => CONTROL_DESCRIPTIONS[control]), tile.cityGate ? "City Gate" : null, isHighwayConnection(tile) ? "slip roads to the highway" : null].filter(Boolean).join(" · ");
     const parkingText = tile.parking ? `${segmentTiles.reduce((total, entry) => total + parkingBaysOf(roads, entry), 0)} parking bays` : "no parking";
     this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
@@ -398,6 +404,28 @@ export class RoadTools {
         ],
       },
       (actionId) => this.applyInspectorAction(actionId, segment, tile),
+      () => this.closeInspector(),
+    );
+  }
+
+  private showStructureInspector(tile: RoadTile): void {
+    const roads = this.context.simulation().roads;
+    const level = structureLevelOf(tile) ?? 1;
+    const name = STRUCTURE_NAMES[kindOfLevel(level)];
+    const members = structureMembers(roads, tile);
+    const spanCount = members.filter((member) => member.level).length;
+    const flow = this.context.simulation().traffic.flowOnTiles(new Set(members.map((member) => roadKey(member))));
+    const flowText = flow.vehicles === 0 ? `Flow: ${FLOW_DESCRIPTIONS.empty}.` : `Flow: ${FLOW_DESCRIPTIONS[flow.level]} · ${flow.vehicles} vehicle${flow.vehicles === 1 ? "" : "s"}.`;
+    const placeText = level === 1 ? "Passes over roads. Walkers use its pavements." : "Passes under roads and buildings. No walkers inside.";
+    this.context.roadRenderer.showHighlights(roads, [], members);
+    this.context.roadCard.show(
+      {
+        title: `${name} · ${spanCount} tile${spanCount === 1 ? "" : "s"} + ramps`,
+        lines: [`${describeLanes(tile)} · ${placeText}`, flowText],
+        warning: null,
+        actions: [{ id: "remove-structure", label: name, detail: "Remove", enabled: true }],
+      },
+      (actionId) => this.applyInspectorAction(actionId, [{ x: tile.x, z: tile.z }], tile),
       () => this.closeInspector(),
     );
   }
@@ -434,8 +462,7 @@ function inspectorProposal(actionId: string, roads: Simulation["roads"], segment
   const removedControl = TRAFFIC_CONTROLS.find((control) => actionId === `remove-${control}`);
   if (removedControl) return proposeTrafficControlRemoval(roads, tile, removedControl);
   if (actionId === "remove-city-gate") return proposeCityGateRemoval(roads, tile);
-  if (actionId === "remove-separation") return proposeGradeSeparationRemoval(roads, tile);
-  if (actionId === "swap-separation") return proposeGradeSeparationSwap(roads, tile);
+  if (actionId === "remove-structure") return proposeStructureRemoval(roads, tile);
   if (actionId === "one-way") return proposeOneWay(roads, tile);
   return proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
 }
@@ -446,12 +473,11 @@ function firstUseHint(toolId: string): string {
   if (toolId === "roundabout") return "Tap a junction of streets. Cars give way to traffic already on the ring.";
   if (toolId === "u-turn") return "Tap a straight piece of avenue to open its median.";
   if (toolId === "bus-bay") return "Tap a straight road with a pavement. Buses stop here off the lane.";
-  if (toolId === "flyover") return "Tap a busy crossroads. The bigger road rises over it on ramps two tiles long, so through traffic never stops there.";
-  if (toolId === "underpass") return "Tap a busy crossroads. The bigger road dips under it, so through traffic never stops there.";
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
-  if (toolId in UNDERPASS_TOOLS) return "Drag straight across the highway from a road on one side to the other. It copies the road you start from.";
+  if (toolId === "bridge") return "Drag like a road, from a road end or open ground. It rises on 2-tile ramps and passes over roads. Drag across the highway to bridge it.";
+  if (toolId === "tunnel") return "Drag like a road. It dips on 2-tile ramps and passes under roads and buildings. Drag across the highway to tunnel under it.";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";

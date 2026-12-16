@@ -1,7 +1,7 @@
 import { PARKING_BAY_LENGTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import type { Direction } from "../roads/roadTypes";
 import { tunnelVisibilityAt, type UnderpassIndex } from "../roads/underpass";
-import { underpassVisibility } from "../roads/gradeSeparation";
+import { underpassVisibility } from "../roads/structures";
 import type { RandomSource } from "../random";
 import { linkElevationAt, ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS, type CrossingZone, type LaneGraph, type LaneLink } from "./laneGraph";
 import type { LinkLocator } from "./linkLocator";
@@ -160,7 +160,7 @@ export interface TrafficEnvironment {
   time: number;
   crossingStates: CrossingState[];
   signalAspectFor(link: LaneLink): SignalAspect | null;
-  pedestriansNear(x: number, z: number, radius: number): NearbyPedestrian[];
+  pedestriansNear(x: number, z: number, radius: number, elevation?: number): NearbyPedestrian[];
   walkSignalOn(crossing: CrossingZone): boolean;
   mergeAllowed(carriageway: 0 | 1, along: number, speed: number, length: number): boolean;
   highwayLeaderAhead(carriageway: 0 | 1, along: number): { along: number; speed: number; length: number } | null;
@@ -482,7 +482,7 @@ export class VehicleSystem {
     for (const vehicle of this.vehicles) {
       this.place(vehicle, graph);
       if (this.underpasses.tunnelColumns.size > 0 && vehicle.state !== "vanishing" && vehicle.state !== "parked") vehicle.opacity = Math.min(vehicle.opacity, tunnelVisibilityAt(this.underpasses, vehicle.x, vehicle.z));
-      if (vehicle.elevation < 0 && vehicle.state !== "vanishing") vehicle.opacity = Math.min(vehicle.opacity, underpassVisibility(vehicle.elevation));
+      if (vehicle.elevation < 0) vehicle.opacity = Math.min(vehicle.opacity, underpassVisibility(vehicle.elevation));
     }
   }
 
@@ -1316,7 +1316,7 @@ export class VehicleSystem {
     const reach = Math.min(28, (vehicle.speed * vehicle.speed) / 3 + 10);
     const halfWidth = vehicle.width / 2;
     const halfLength = vehicle.length / 2;
-    const nearby = environment.pedestriansNear(vehicle.x, vehicle.z, reach + halfLength + PEDESTRIAN_PASS_CLEARANCE + PEDESTRIAN_PREDICTION_SECONDS * 1.6);
+    const nearby = environment.pedestriansNear(vehicle.x, vehicle.z, reach + halfLength + PEDESTRIAN_PASS_CLEARANCE + PEDESTRIAN_PREDICTION_SECONDS * 1.6, vehicle.elevation);
     if (nearby.length === 0) return;
     const predicted = nearby.map((pedestrian) => {
       const moving = pedestrian.state === "walking" && pedestrian.onAsphalt;

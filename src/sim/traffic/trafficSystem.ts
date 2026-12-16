@@ -11,9 +11,10 @@ import { findHighwayConnections, HIGHWAY_LANES } from "../highway/highwayLayout"
 import { carriagewayAlongOf } from "./vehicles";
 import { parkingLotBays } from "./parkingLotBays";
 import { indexUnderpasses, isUnderground } from "../roads/underpass";
-import { groundLevelTiles } from "../roads/gradeSeparation";
+import { structureLevelOf } from "../roads/structures";
 import type { ParkingSite } from "../buildings/parkingStalls";
 
+const SAME_LEVEL_METRES = 2;
 const GRID_CELL_METRES = 8;
 const SPAWN_INTERVAL_SECONDS = 0.5;
 const WARM_UP_SECONDS = 30;
@@ -76,7 +77,7 @@ export class TrafficSystem {
       time: 0,
       crossingStates: this.crossingStates,
       signalAspectFor: (link) => this.signalAspectFor(link),
-      pedestriansNear: (x, z, radius) => this.pedestriansNear(x, z, radius),
+      pedestriansNear: (x, z, radius, elevation) => this.pedestriansNear(x, z, radius, elevation),
       walkSignalOn: (crossing) => pedestrianWalkAllowed(crossing.armDirection, this.time, this.signalOffset(crossing.junctionKey ?? "")),
       mergeAllowed: (carriageway, along, speed, length) => this.highway.canMerge(carriageway, along, speed, length),
       highwayLeaderAhead: (carriageway, along) => this.highway.leaderAhead(carriageway, along),
@@ -89,7 +90,7 @@ export class TrafficSystem {
     this.graph = buildLaneGraph(network, network.all());
     this.roadBayCount = this.graph.bays.length;
     this.graph.bays.push(...parkingLotBays(this.graph, this.parkingSites, this.roadBayCount));
-    this.walk = buildWalkGraph(network, groundLevelTiles(network, [...network.all()].filter((tile) => !isUnderground(tile))), this.graph);
+    this.walk = buildWalkGraph(network, [...network.all()].filter((tile) => !isUnderground(tile) && structureLevelOf(tile) !== -1), this.graph);
     this.vehicles.underpasses = indexUnderpasses(network.all());
     this.locator = new LinkLocator(this.graph);
     this.signalOffsets.clear();
@@ -256,7 +257,7 @@ export class TrafficSystem {
         time: this.time,
         crossingStates: vehicleStates,
         signalOffsetFor: (key) => this.signalOffset(key),
-        vehicleBlocks: (x, z, radius) => this.vehicleBlocks(x, z, radius),
+        vehicleBlocks: (x, z, radius, elevation) => this.vehicleBlocks(x, z, radius, elevation),
       },
       dt,
     );
@@ -329,7 +330,7 @@ export class TrafficSystem {
     }
   }
 
-  private pedestriansNear(x: number, z: number, radius: number): NearbyPedestrian[] {
+  private pedestriansNear(x: number, z: number, radius: number, elevation = 0): NearbyPedestrian[] {
     const result: Pedestrian[] = [];
     const minX = Math.floor((x - radius) / GRID_CELL_METRES);
     const maxX = Math.floor((x + radius) / GRID_CELL_METRES);
@@ -338,19 +339,20 @@ export class TrafficSystem {
     for (let cellZ = minZ; cellZ <= maxZ; cellZ++) {
       for (let cellX = minX; cellX <= maxX; cellX++) {
         for (const pedestrian of this.pedestrianGrid.get(`${cellX},${cellZ}`) ?? []) {
-          if (Math.abs(pedestrian.x - x) <= radius && Math.abs(pedestrian.z - z) <= radius) result.push(pedestrian);
+          if (Math.abs(pedestrian.x - x) <= radius && Math.abs(pedestrian.z - z) <= radius && Math.abs(pedestrian.elevation - elevation) < SAME_LEVEL_METRES) result.push(pedestrian);
         }
       }
     }
     return result;
   }
 
-  vehicleBlocks(x: number, z: number, radius: number): boolean {
+  vehicleBlocks(x: number, z: number, radius: number, elevation = 0): boolean {
     const cellX = Math.floor(x / GRID_CELL_METRES);
     const cellZ = Math.floor(z / GRID_CELL_METRES);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         for (const vehicle of this.vehicleGrid.get(`${cellX + dx},${cellZ + dz}`) ?? []) {
+          if (Math.abs(vehicle.elevation - elevation) >= SAME_LEVEL_METRES) continue;
           const offsetX = x - vehicle.x;
           const offsetZ = z - vehicle.z;
           const along = Math.abs(offsetX * vehicle.headingX + offsetZ * vehicle.headingZ);

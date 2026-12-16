@@ -1,7 +1,8 @@
 import { CURRENT_SAVE_VERSION, type SaveFile } from "./saveSchema";
 import { createEmptyCityLifeStatistics, createEmptyServiceCoverage, createEmptyUtilityStatistics, SERVICE_KINDS } from "../sim/worldState";
 import { isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../sim/highway/highwayLayout";
-import { NORTH, SOUTH } from "../sim/roads/roadTypes";
+import { EAST, NORTH, SOUTH, WEST, type RoadTile } from "../sim/roads/roadTypes";
+import { structureIdFor } from "../sim/roads/structures";
 
 export type SaveMigration = (olderSave: Record<string, unknown>) => Record<string, unknown>;
 
@@ -67,6 +68,48 @@ function addCapacityServicesAndUtilities(save: Record<string, unknown>): Record<
   return save;
 }
 
+interface OldSeparation {
+  kind: "flyover" | "underpass";
+  axis: "north-south" | "east-west";
+  junctionX: number;
+  junctionZ: number;
+}
+
+function convertJunctionSeparationsToStructures(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { roads?: Array<RoadTile & { separation?: OldSeparation }> };
+  const roads = world.roads ?? [];
+  const spans: RoadTile[] = [];
+  const separated = roads.filter((tile) => tile.separation);
+  const separations = new Map(separated.map((tile) => [tile, tile.separation!]));
+  for (const tile of roads) {
+    const separation = separations.get(tile);
+    delete tile.separation;
+    if (!separation) continue;
+    const level = separation.kind === "flyover" ? 1 : -1;
+    const structureId = structureIdFor(separation.junctionX, separation.junctionZ, level);
+    const axisMask = separation.axis === "north-south" ? NORTH | SOUTH : EAST | WEST;
+    const offset = separation.axis === "north-south" ? tile.z - separation.junctionZ : tile.x - separation.junctionX;
+    if (offset === 0) {
+      const rampNeighbour = separated.find((other) => other !== tile && Math.abs(other.x - tile.x) + Math.abs(other.z - tile.z) === 1);
+      const profile = rampNeighbour ?? tile;
+      spans.push({ x: tile.x, z: tile.z, level, structureId, connections: axisMask, kind: profile.kind, lanesPerDirection: profile.lanesPerDirection, pavement: level === 1 ? profile.pavement : false, parking: false });
+      tile.connections &= ~axisMask;
+      const crossNeighbour = roads.find((other) => !separations.has(other) && Math.abs(other.x - tile.x) + Math.abs(other.z - tile.z) === 1);
+      if (crossNeighbour) Object.assign(tile, { kind: crossNeighbour.kind, lanesPerDirection: crossNeighbour.lanesPerDirection, pavement: crossNeighbour.pavement, parking: crossNeighbour.parking });
+      delete tile.trafficLights;
+      delete tile.roundabout;
+      continue;
+    }
+    const towardsJunction = separation.axis === "north-south" ? (offset > 0 ? NORTH : SOUTH) : offset > 0 ? WEST : EAST;
+    tile.ramp = { towards: towardsJunction, level, step: Math.abs(offset) === 1 ? 1 : 2 };
+    tile.structureId = structureId;
+    tile.parking = false;
+    if (level === -1) tile.pavement = false;
+  }
+  world.roads = [...roads.filter((tile) => tile.connections !== 0 || tile.ramp), ...spans];
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -75,6 +118,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   5: addBuildings,
   6: addCityLife,
   7: addCapacityServicesAndUtilities,
+  8: convertJunctionSeparationsToStructures,
 };
 
 export class SaveTooNewError extends Error {

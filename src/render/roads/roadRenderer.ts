@@ -1,8 +1,9 @@
+import { tileElevationAt } from "../../sim/roads/structures";
 import { BoxGeometry, Color, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, Scene, Vector3, type BufferGeometry } from "three";
 import { roadFootprint } from "../../sim/roads/roadFootprint";
 import type { RoadView } from "../../sim/roads/roadLayout";
 import { OverlayRoadView, type RoadChanges } from "../../sim/roads/roadNetwork";
-import { DIRECTION_STEP, DIRECTIONS, tileKey, type RoadTile } from "../../sim/roads/roadTypes";
+import { DIRECTION_STEP, DIRECTIONS, parseRoadKey, roadKey, tileCentre, type RoadTile } from "../../sim/roads/roadTypes";
 import { buildRoadSurface, type StreetFurniturePlacement } from "./roadGeometryBuilder";
 import { buildLampGeometry, buildSignFaceMesh, buildSignPoleGeometry } from "./streetFurnitureModels";
 
@@ -123,7 +124,7 @@ export class RoadRenderer {
       if (existing) this.disposeMesh(existing);
       this.chunkMeshes.delete(key);
       this.chunkFurniture.delete(key);
-      this.buildChunk(view, key, chunkTiles.filter((tile) => !this.hiddenTiles.has(tileKey(tile.x, tile.z))));
+      this.buildChunk(view, key, chunkTiles.filter((tile) => !this.hiddenTiles.has(roadKey(tile))));
     }
     this.refreshFurniture();
   }
@@ -184,7 +185,9 @@ export class RoadRenderer {
         nowHidden.add(key);
         for (const direction of DIRECTIONS) {
           const step = DIRECTION_STEP[direction];
-          if (network.get(x + step.dx, z + step.dz)) nowHidden.add(tileKey(x + step.dx, z + step.dz));
+          for (const neighbour of [network.get(x + step.dx, z + step.dz), network.getAt?.(x + step.dx, z + step.dz, 1), network.getAt?.(x + step.dx, z + step.dz, -1)]) {
+            if (neighbour) nowHidden.add(roadKey(neighbour));
+          }
         }
       }
     }
@@ -205,8 +208,8 @@ export class RoadRenderer {
     const proposed = new OverlayRoadView(network, changes);
     const ghostTiles: RoadTile[] = [];
     for (const key of nowHidden) {
-      const [x, z] = key.split(",").map(Number);
-      const tile = proposed.get(x, z);
+      const { x, z, level } = parseRoadKey(key);
+      const tile = proposed.getAt(x, z, level);
       if (tile) ghostTiles.push(tile);
     }
     const output = buildRoadSurface(proposed, ghostTiles);
@@ -224,7 +227,7 @@ export class RoadRenderer {
       for (const rectangle of roadFootprint(view, tile)) {
         const box = new Mesh(this.highlightBox, material);
         box.scale.set(rectangle.maxX - rectangle.minX + 0.3, 0.5, rectangle.maxZ - rectangle.minZ + 0.3);
-        box.position.set((rectangle.minX + rectangle.maxX) / 2, 0.25, (rectangle.minZ + rectangle.maxZ) / 2);
+        box.position.set((rectangle.minX + rectangle.maxX) / 2, 0.25 + Math.max(0, tileElevationAt(tile, tileCentre(tile.x), tileCentre(tile.z))), (rectangle.minZ + rectangle.maxZ) / 2);
         box.renderOrder = 3;
         this.highlightGroup.add(box);
       }

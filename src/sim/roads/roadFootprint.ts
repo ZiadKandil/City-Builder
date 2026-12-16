@@ -1,5 +1,5 @@
-import { layoutTile, type RoadView } from "./roadLayout";
-import { armDirections, DIRECTION_STEP, HALF_TILE, isVertical, reachInTiles, tileCentre, type RoadTile } from "./roadTypes";
+import { layoutTile, neighbourOf, type RoadView } from "./roadLayout";
+import { armDirections, DIRECTION_STEP, HALF_TILE, roadKey, isVertical, reachInTiles, tileCentre, type RoadTile } from "./roadTypes";
 
 export interface Rectangle {
   minX: number;
@@ -44,16 +44,15 @@ export function footprintsOverlap(first: Rectangle[], second: Rectangle[]): bool
 }
 
 export function tilesWithinConnectionSteps(view: RoadView, tile: RoadTile, maxSteps: number): Set<string> {
-  const reached = new Set<string>([`${tile.x},${tile.z}`]);
+  const reached = new Set<string>([roadKey(tile)]);
   let frontier: RoadTile[] = [tile];
   for (let step = 0; step < maxSteps; step++) {
     const next: RoadTile[] = [];
     for (const current of frontier) {
       for (const direction of armDirections(current.connections)) {
-        const offset = DIRECTION_STEP[direction];
-        const neighbour = view.get(current.x + offset.dx, current.z + offset.dz);
+        const neighbour = neighbourOf(view, current, direction);
         if (!neighbour) continue;
-        const key = `${neighbour.x},${neighbour.z}`;
+        const key = roadKey(neighbour);
         if (reached.has(key)) continue;
         reached.add(key);
         next.push(neighbour);

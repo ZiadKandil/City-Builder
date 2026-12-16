@@ -17,11 +17,12 @@ import {
   SPEED_LIMIT_METRES_PER_SECOND,
   tileCentre,
   tileKey,
+  roadKey,
   type CrossSection,
   type Direction,
   type RoadTile,
 } from "../roads/roadTypes";
-import { crossAxis, isAlongAxis, isSeparationJunction, roadAlongAxis, separationHeightAt } from "../roads/gradeSeparation";
+import { tileElevationAt } from "../roads/structures";
 import { PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import { findHighwayConnections, rampSegments, type Carriageway, type RampRole } from "../highway/highwayLayout";
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
@@ -151,6 +152,7 @@ export interface LaneGraph {
 }
 
 const CONNECTION_TOLERANCE_METRES = 0.6;
+const LEVEL_MATCH_METRES = 1;
 const LOOSE_CONNECTION_TOLERANCE_METRES = 4.2;
 export const CROSSING_HALF_WIDTH_METRES = 1.5;
 export const STOP_LINE_SETBACK_METRES = 2.2;
@@ -276,7 +278,7 @@ class LaneGraphBuilder {
     if (path.length < 0.3) return null;
     const link: LaneLink = {
       id: this.links.length,
-      tileKey: tileKey(tile.x, tile.z),
+      tileKey: roadKey(tile),
       path,
       speedLimit: curveSpeedLimit(path, roadLimit),
       next: [],
@@ -327,22 +329,15 @@ class LaneGraphBuilder {
   private buildTile(tile: RoadTile): void {
     const firstLink = this.links.length;
     this.buildTileLinks(tile);
-    const separation = tile.separation;
-    if (!separation) return;
+    if (!tile.level && !tile.ramp) return;
     for (let index = firstLink; index < this.links.length; index++) {
       const link = this.links[index];
-      const heading = link.path.startHeading();
-      if (!isAlongAxis(separation.axis, heading.x, heading.z)) continue;
-      link.grade = { start: separationHeightAt(separation, link.path.start.x, link.path.start.z), end: separationHeightAt(separation, link.path.end.x, link.path.end.z) };
+      link.grade = { start: tileElevationAt(tile, link.path.start.x, link.path.start.z), end: tileElevationAt(tile, link.path.end.x, link.path.end.z) };
     }
   }
 
   private buildTileLinks(tile: RoadTile): void {
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
-    if (tile.separation && isSeparationJunction(tile)) {
-      for (const axis of [tile.separation.axis, crossAxis(tile.separation.axis)]) this.buildStraight(layoutTile(this.view, roadAlongAxis(this.view, tile, axis)), centre);
-      return;
-    }
     const layout = layoutTile(this.view, tile);
     if (layout.shape === "straight" && tile.uTurn && layout.section.medianHalf > 0) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
@@ -378,7 +373,7 @@ class LaneGraphBuilder {
       const upstream = this.upstreamSection(tile, travel);
       const ownCount = travelLaneCount(own);
       const upstreamCount = travelLaneCount(upstream);
-      const groupKey = `${tileKey(tile.x, tile.z)}:${travel}`;
+      const groupKey = `${roadKey(tile)}:${travel}`;
       const created: LaneLink[] = [];
       const pairs: Array<{ entry: number; lane: number }> = [];
       if (upstreamCount >= ownCount) for (let entry = 0; entry < upstreamCount; entry++) pairs.push({ entry, lane: Math.max(0, ownCount - 1 - Math.min(upstreamCount - 1 - entry, ownCount - 1)) });
@@ -409,7 +404,7 @@ class LaneGraphBuilder {
 
   private buildUTurnGap(layout: TileLayout, centre: PathPoint): void {
     const tile = layout.tile;
-    const key = tileKey(tile.x, tile.z);
+    const key = roadKey(tile);
     const junction: JunctionInfo = { key, x: centre.x, z: centre.z, signalised: false, links: [], approaches: layout.arms.map((arm) => arm.direction) };
     this.junctions.set(key, junction);
     const speed = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
@@ -528,7 +523,7 @@ class LaneGraphBuilder {
       const exitVector = stepVector(exitArm);
       const pivot = { x: centre.x + (entryVector.x + exitVector.x) * radius, z: centre.z + (entryVector.z + exitVector.z) * radius };
       const travelIn = { x: -entryVector.x, z: -entryVector.z };
-      const groupKey = `${tileKey(tile.x, tile.z)}:${entryArm}`;
+      const groupKey = `${roadKey(tile)}:${entryArm}`;
       const created: LaneLink[] = [];
       for (let lane = 0; lane < travelLaneCount(section); lane++) {
         const offset = laneOffset(section, lane);
@@ -562,13 +557,13 @@ class LaneGraphBuilder {
       appendPoints(points, arcPoints(loopCentre, points[1], deepest, ARC_SEGMENTS / 2));
       appendPoints(points, arcPoints(loopCentre, deepest, offsetPoint(centre, outward, loopStart, rightOf(outward), offset), ARC_SEGMENTS / 2));
       appendPoints(points, [offsetPoint(centre, outward, outerEnd, rightOf(outward), offset)]);
-      this.addLink(tile, points, Math.min(speed, 4), lane, section.lanesPerDirection, "u-turn", `${tileKey(tile.x, tile.z)}:dead-end:${lane}`, null);
+      this.addLink(tile, points, Math.min(speed, 4), lane, section.lanesPerDirection, "u-turn", `${roadKey(tile)}:dead-end:${lane}`, null);
     }
   }
 
   private buildJunction(layout: TileLayout, centre: PathPoint): void {
     const tile = layout.tile;
-    const key = tileKey(tile.x, tile.z);
+    const key = roadKey(tile);
     const junction: JunctionInfo = { key, x: centre.x, z: centre.z, signalised: !!tile.trafficLights, links: [], approaches: layout.arms.map((arm) => arm.direction) };
     this.junctions.set(key, junction);
     const armInfo = new Map<Direction, { section: CrossSection; trim: number; outer: number; crossingDistance: number; rank: number }>();
@@ -674,6 +669,7 @@ class LaneGraphBuilder {
         for (let dx = -1; dx <= 1; dx++) {
           for (const other of starts.get(`${cell(end.x) + dx},${cell(end.z) + dz}`) ?? []) {
             if (other.tileKey === link.tileKey) continue;
+            if (Math.abs(linkElevationAt(link, link.path.length) - linkElevationAt(other, 0)) > LEVEL_MATCH_METRES) continue;
             const otherHeading = other.path.startHeading();
             if (otherHeading.x * heading.x + otherHeading.z * heading.z < 0.85) continue;
             const distance = Math.hypot(other.path.start.x - end.x, other.path.start.z - end.z);
@@ -703,7 +699,7 @@ class LaneGraphBuilder {
       this.crossings.push({
         id: this.crossings.length,
         kind: "zebra",
-        tileKey: tileKey(tile.x, tile.z),
+        tileKey: roadKey(tile),
         junctionKey: null,
         armDirection: axis,
         centre,

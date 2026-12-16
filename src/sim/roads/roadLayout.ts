@@ -20,6 +20,7 @@ import {
 
 export interface RoadView {
   get(x: number, z: number): RoadTile | undefined;
+  getAt?(x: number, z: number, level: number): RoadTile | undefined;
   widestCorridorHalf?(): number;
   buildingsBlocking?(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[];
 }
@@ -50,7 +51,16 @@ export function cornerCentrelineRadius(section: CrossSection): number {
 
 export function neighbourOf(view: RoadView, tile: RoadTile, direction: Direction): RoadTile | undefined {
   const step = DIRECTION_STEP[direction];
-  return view.get(tile.x + step.dx, tile.z + step.dz);
+  const x = tile.x + step.dx;
+  const z = tile.z + step.dz;
+  if (tile.level) {
+    const sameLevel = view.getAt?.(x, z, tile.level);
+    if (sameLevel) return sameLevel;
+    const ground = view.get(x, z);
+    return ground?.ramp && ground.ramp.level === tile.level && ground.ramp.step === 1 && ground.ramp.towards === oppositeDirection(direction) ? ground : undefined;
+  }
+  if (tile.ramp && tile.ramp.step === 1 && direction === tile.ramp.towards) return view.getAt?.(x, z, tile.ramp.level);
+  return view.get(x, z);
 }
 
 export function shapeOf(tile: RoadTile): TileShape {
@@ -69,7 +79,6 @@ export function armSection(view: RoadView, tile: RoadTile, direction: Direction)
 }
 
 export function armTrim(view: RoadView, tile: RoadTile, direction: Direction): number {
-  if (tile.separation) return 0;
   const shape = shapeOf(tile);
   if (shape === "straight" || shape === "dead-end") return 0;
   if (shape === "arc-corner") return cornerCentrelineRadius(crossSectionOf(tile));
@@ -122,7 +131,7 @@ function hasParkingBeyond(view: RoadView, tile: RoadTile, direction: Direction):
 }
 
 export function parkingBaysOf(view: RoadView, tile: RoadTile): number {
-  if (!tile.parking || tile.crossing || tile.busBay || tile.separation || !isStraight(tile.connections)) return 0;
+  if (!tile.parking || tile.crossing || tile.busBay || tile.ramp || tile.level || !isStraight(tile.connections)) return 0;
   let bays = 0;
   for (const direction of armDirections(tile.connections)) if (hasParkingBeyond(view, tile, direction)) bays += PARKING_BAYS_PER_SIDE_PER_TILE;
   return bays;

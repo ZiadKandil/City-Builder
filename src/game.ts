@@ -4,8 +4,8 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeGradeSeparation, proposeGradeSeparationRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
-import type { GradeSeparationKind } from "./sim/roads/gradeSeparation";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
+import { topmostTileAt, type StructureKind } from "./sim/roads/structures";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -228,7 +228,7 @@ export class Game {
       summary: traffic.summary(),
       time: traffic.time,
       vehicles: traffic.vehicles.vehicles.map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, state: vehicle.state, x: vehicle.x, z: vehicle.z, speed: vehicle.speed, braking: vehicle.braking, indicator: vehicle.indicator, elevation: vehicle.elevation })),
-      pedestrians: traffic.pedestrians.pedestrians.map((pedestrian) => ({ id: pedestrian.id, state: pedestrian.state, x: pedestrian.x, z: pedestrian.z })),
+      pedestrians: traffic.pedestrians.pedestrians.map((pedestrian) => ({ id: pedestrian.id, state: pedestrian.state, x: pedestrian.x, z: pedestrian.z, elevation: pedestrian.elevation })),
     };
   }
 
@@ -267,9 +267,24 @@ export class Game {
     return { valid: proposal.valid, reason: proposal.reason };
   }
 
-  debugSetGradeSeparation(tileX: number, tileZ: number, kind: GradeSeparationKind | null): { valid: boolean; reason: string | null } {
+  debugBuildStructure(from: [number, number], to: [number, number], kind: StructureKind, roadKind: RoadBuildSpec["kind"] = "street"): { valid: boolean; reason: string | null } {
     const roads = this.simulation.roads;
-    const proposal = kind ? proposeGradeSeparation(roads, { x: tileX, z: tileZ }, kind) : proposeGradeSeparationRemoval(roads, { x: tileX, z: tileZ });
+    const path = planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] });
+    const startTile = roads.get(from[0], from[1]);
+    const spec: RoadBuildSpec = startTile && startTile.structureId === undefined ? { kind: startTile.kind, lanesPerDirection: startTile.lanesPerDirection, pavement: startTile.pavement, parking: false, costPerTileUsd: 0 } : { kind: roadKind, parking: false, costPerTileUsd: 0 };
+    const proposal = proposeStructure(roads, path, spec, kind, 0);
+    if (proposal.valid) {
+      this.simulation.applyRoadChanges(proposal.changes, proposal.title);
+      this.handleRoadsChanged(proposal.changes.keys());
+    }
+    return { valid: proposal.valid, reason: proposal.reason };
+  }
+
+  debugRemoveStructure(tileX: number, tileZ: number): { valid: boolean; reason: string | null } {
+    const roads = this.simulation.roads;
+    const tile = topmostTileAt(roads, tileX, tileZ);
+    if (!tile) return { valid: false, reason: "No road here." };
+    const proposal = proposeStructureRemoval(roads, tile);
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
       this.handleRoadsChanged(proposal.changes.keys());

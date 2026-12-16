@@ -1,6 +1,7 @@
 import { layoutTile, cornerCentrelineRadius, type RoadView, type TileLayout } from "../roads/roadLayout";
-import { armDirections, crossSectionOf, DIRECTION_STEP, isVertical, oppositeDirection, tileCentre, tileKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
+import { armDirections, crossSectionOf, DIRECTION_STEP, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
 import { arcPoints, type PathPoint } from "./pathGeometry";
+import { tileElevationAt } from "../roads/structures";
 import { walkLateral, type LaneGraph } from "./laneGraph";
 
 export type WalkEdgeKind = "pavement" | "road-edge" | "crossing";
@@ -9,6 +10,7 @@ export interface WalkNode {
   id: number;
   x: number;
   z: number;
+  elevation: number;
   edges: number[];
 }
 
@@ -28,6 +30,7 @@ export interface WalkGraph {
 }
 
 const MERGE_GRID_METRES = 0.25;
+const ELEVATION_MERGE_METRES = 1;
 
 function stepVector(direction: Direction): PathPoint {
   const step = DIRECTION_STEP[direction];
@@ -49,12 +52,15 @@ class WalkGraphBuilder {
 
   constructor(private readonly view: RoadView, private readonly lanes: LaneGraph) {}
 
+  private currentTile: RoadTile | null = null;
+
   node(point: PathPoint): number {
-    const key = `${Math.round(point.x / MERGE_GRID_METRES)},${Math.round(point.z / MERGE_GRID_METRES)}`;
+    const elevation = this.currentTile ? tileElevationAt(this.currentTile, point.x, point.z) : 0;
+    const key = `${Math.round(point.x / MERGE_GRID_METRES)},${Math.round(point.z / MERGE_GRID_METRES)},${Math.round(elevation / ELEVATION_MERGE_METRES)}`;
     const existing = this.nodeIndex.get(key);
     if (existing !== undefined) return existing;
     const id = this.nodes.length;
-    this.nodes.push({ id, x: point.x, z: point.z, edges: [] });
+    this.nodes.push({ id, x: point.x, z: point.z, elevation, edges: [] });
     this.nodeIndex.set(key, id);
     return id;
   }
@@ -77,6 +83,7 @@ class WalkGraphBuilder {
 
   build(tiles: Iterable<RoadTile>): WalkGraph {
     for (const tile of tiles) {
+      this.currentTile = tile;
       const layout = layoutTile(this.view, tile);
       const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
       if (layout.shape === "straight") this.straight(layout, centre);
@@ -149,7 +156,7 @@ class WalkGraphBuilder {
   }
 
   private junction(layout: TileLayout, centre: PathPoint): void {
-    const key = tileKey(layout.tile.x, layout.tile.z);
+    const key = roadKey(layout.tile);
     const present = new Set(layout.arms.map((arm) => arm.direction));
     const lateralOf = new Map<Direction, number>();
     const kindOf = new Map<Direction, WalkEdgeKind>();

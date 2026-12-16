@@ -32,6 +32,8 @@ export interface Pedestrian {
   previousZ: number;
   previousHeadingX: number;
   previousHeadingZ: number;
+  elevation: number;
+  previousElevation: number;
 }
 
 export interface PedestrianEnvironment {
@@ -40,7 +42,7 @@ export interface PedestrianEnvironment {
   time: number;
   crossingStates: CrossingState[];
   signalOffsetFor(junctionKey: string): number;
-  vehicleBlocks(x: number, z: number, radius: number): boolean;
+  vehicleBlocks(x: number, z: number, radius: number, elevation?: number): boolean;
 }
 
 const TURN_BACK_AFTER_BLOCKED_SECONDS = 3;
@@ -92,6 +94,7 @@ export class PedestrianSystem {
   capturePreviousPoses(): void {
     for (const pedestrian of this.pedestrians) {
       pedestrian.previousX = pedestrian.x;
+      pedestrian.previousElevation = pedestrian.elevation;
       pedestrian.previousZ = pedestrian.z;
       pedestrian.previousHeadingX = pedestrian.headingX;
       pedestrian.previousHeadingZ = pedestrian.headingZ;
@@ -147,7 +150,7 @@ export class PedestrianSystem {
     const nextProgress = pedestrian.progress + pedestrian.speed * dt;
     if (edge.kind !== "pavement") {
       const probe = this.positionOn(walk, edge, pedestrian.fromNode, Math.min(edge.length, nextProgress + 0.4));
-      if (environment.vehicleBlocks(probe.x, probe.z, 0.35) && !environment.vehicleBlocks(pedestrian.x, pedestrian.z, 0.05)) {
+      if (environment.vehicleBlocks(probe.x, probe.z, 0.35, pedestrian.elevation) && !environment.vehicleBlocks(pedestrian.x, pedestrian.z, 0.05, pedestrian.elevation)) {
         pedestrian.waitingSeconds += dt;
         const patience = edge.kind === "crossing" ? STEP_BACK_FROM_CROSSING_AFTER_BLOCKED_SECONDS : TURN_BACK_AFTER_BLOCKED_SECONDS;
         if (pedestrian.waitingSeconds > patience) this.turnBack(pedestrian, edge.length);
@@ -229,7 +232,7 @@ export class PedestrianSystem {
     return undefined;
   }
 
-  private positionOn(walk: WalkGraph, edge: WalkEdge, fromNode: number, progress: number): { x: number; z: number; headingX: number; headingZ: number } {
+  private positionOn(walk: WalkGraph, edge: WalkEdge, fromNode: number, progress: number): { x: number; z: number; headingX: number; headingZ: number; elevation: number } {
     const from = walk.nodes[fromNode];
     const to = walk.nodes[fromNode === edge.from ? edge.to : edge.from];
     const length = edge.length || 1;
@@ -237,7 +240,7 @@ export class PedestrianSystem {
     const headingX = (to.x - from.x) / length;
     const headingZ = (to.z - from.z) / length;
     const keepRight = edge.kind === "road-edge" ? 0 : KEEP_RIGHT_METRES;
-    return { x: from.x + (to.x - from.x) * t - headingZ * keepRight, z: from.z + (to.z - from.z) * t + headingX * keepRight, headingX, headingZ };
+    return { x: from.x + (to.x - from.x) * t - headingZ * keepRight, z: from.z + (to.z - from.z) * t + headingX * keepRight, headingX, headingZ, elevation: from.elevation + (to.elevation - from.elevation) * t };
   }
 
   private place(pedestrian: Pedestrian, walk: WalkGraph): void {
@@ -245,6 +248,7 @@ export class PedestrianSystem {
     if (!edge) return;
     const position = this.positionOn(walk, edge, pedestrian.fromNode, pedestrian.progress);
     pedestrian.x = position.x;
+    pedestrian.elevation = position.elevation;
     pedestrian.z = position.z;
     if (Math.abs(position.headingX) + Math.abs(position.headingZ) > 0.01) {
       pedestrian.headingX = position.headingX;
@@ -326,6 +330,8 @@ export class PedestrianSystem {
         headingX: 1,
         headingZ: 0,
         previousX: 0,
+        elevation: 0,
+        previousElevation: 0,
         previousZ: 0,
         previousHeadingX: 1,
         previousHeadingZ: 0,
@@ -333,6 +339,8 @@ export class PedestrianSystem {
       this.choosePath(pedestrian, walk, pedestrian.toNode);
       this.place(pedestrian, walk);
       pedestrian.previousX = pedestrian.x;
+    pedestrian.previousElevation = pedestrian.elevation;
+      pedestrian.previousElevation = pedestrian.elevation;
       pedestrian.previousZ = pedestrian.z;
       pedestrian.previousHeadingX = pedestrian.headingX;
       pedestrian.previousHeadingZ = pedestrian.headingZ;
@@ -394,6 +402,8 @@ export class PedestrianSystem {
       headingX: 1,
       headingZ: 0,
       previousX: 0,
+      elevation: 0,
+      previousElevation: 0,
       previousZ: 0,
       previousHeadingX: 1,
       previousHeadingZ: 0,
@@ -402,6 +412,7 @@ export class PedestrianSystem {
     else this.choosePath(pedestrian, walk, pedestrian.toNode);
     this.place(pedestrian, walk);
     pedestrian.previousX = pedestrian.x;
+    pedestrian.previousElevation = pedestrian.elevation;
     pedestrian.previousZ = pedestrian.z;
     pedestrian.previousHeadingX = pedestrian.headingX;
     pedestrian.previousHeadingZ = pedestrian.headingZ;

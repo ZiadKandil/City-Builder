@@ -2,7 +2,7 @@ import type { RoadView } from "./roadLayout";
 import type { Rectangle } from "./roadFootprint";
 
 export type BuildingBlockLookup = (rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>) => number[];
-import { crossSectionOf, tileKey, type RoadTile } from "./roadTypes";
+import { crossSectionOf, layerKey, roadKey, tileKey, type RoadTile } from "./roadTypes";
 
 export type RoadChanges = Map<string, RoadTile | null>;
 
@@ -13,11 +13,15 @@ export class RoadNetwork implements RoadView {
   private widestCache = { version: -1, value: 0 };
 
   constructor(initial: RoadTile[] = []) {
-    for (const tile of initial) this.tiles.set(tileKey(tile.x, tile.z), { ...tile });
+    for (const tile of initial) this.tiles.set(roadKey(tile), { ...tile });
   }
 
   get(x: number, z: number): RoadTile | undefined {
     return this.tiles.get(tileKey(x, z));
+  }
+
+  getAt(x: number, z: number, level: number): RoadTile | undefined {
+    return this.tiles.get(layerKey(x, z, level));
   }
 
   widestCorridorHalf(): number {
@@ -58,7 +62,7 @@ export class RoadNetwork implements RoadView {
   }
 
   serialise(): RoadTile[] {
-    return [...this.tiles.values()].map((tile) => ({ ...tile })).sort((first, second) => first.z - second.z || first.x - second.x);
+    return [...this.tiles.values()].map((tile) => ({ ...tile })).sort((first, second) => first.z - second.z || first.x - second.x || (first.level ?? 0) - (second.level ?? 0));
   }
 }
 
@@ -69,6 +73,13 @@ export class OverlayRoadView implements RoadView {
     const key = tileKey(x, z);
     if (this.changes.has(key)) return this.changes.get(key) ?? undefined;
     return this.base.get(x, z);
+  }
+
+  getAt(x: number, z: number, level: number): RoadTile | undefined {
+    if (!level) return this.get(x, z);
+    const key = layerKey(x, z, level);
+    if (this.changes.has(key)) return this.changes.get(key) ?? undefined;
+    return this.base.getAt?.(x, z, level);
   }
 
   widestCorridorHalf(): number {

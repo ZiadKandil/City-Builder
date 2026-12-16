@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { proposeGradeSeparation, proposeGradeSeparationRemoval, proposeGradeSeparationSwap, proposeDemolish, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
+import { planPath, proposeDemolish, proposeStructure, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
+import type { StructureKind } from "../src/sim/roads/structures";
+import { NORTH, SOUTH, EAST, WEST } from "../src/sim/roads/roadTypes";
+import { migrateSave } from "../src/save/migrations";
 import type { RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
-import { testCity } from "./support/testCity";
+import { AVENUE, build, STREET, testCity } from "./support/testCity";
 import { overlappingVehiclePairs } from "./support/trafficChecks";
 
 function addControl(network: RoadNetwork, x: number, z: number, control: TrafficControl) {
@@ -132,72 +135,92 @@ describe("bus bays", () => {
   }, 120000);
 });
 
-describe("flyovers and underpasses", () => {
-  it("lift the bigger road over a crossroads and refuse places without room for ramps", () => {
+function proposeDrawn(network: RoadNetwork, from: [number, number], to: [number, number], kind: StructureKind, spec = STREET) {
+  return proposeStructure(network, planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] }), spec, kind, 38000);
+}
+
+function draw(network: RoadNetwork, from: [number, number], to: [number, number], kind: StructureKind, spec = STREET) {
+  const proposal = proposeDrawn(network, from, to, kind, spec);
+  if (proposal.valid) network.apply(proposal.changes);
+  return proposal;
+}
+
+describe("bridges and tunnels drawn like roads", () => {
+  it("lift a road over a crossroads on ramps and refuse joins part-way", () => {
     const network = testCity();
-    expect(proposeGradeSeparation(network, { x: 2, z: -8 }, "flyover").reason).toContain("four roads");
-    expect(proposeGradeSeparation(network, { x: 5, z: 0 }, "flyover").reason).toContain("four roads");
-    const proposal = proposeGradeSeparation(network, { x: 2, z: 0 }, "flyover");
-    expect(proposal.valid).toBe(true);
-    network.apply(proposal.changes);
-    for (const x of [0, 1, 2, 3, 4]) expect(network.get(x, 0)!.separation).toEqual({ kind: "flyover", axis: "east-west", junctionX: 2, junctionZ: 0 });
-    expect(network.get(-1, 0)!.separation).toBeUndefined();
-    expect(proposeGradeSeparation(network, { x: 2, z: 0 }, "underpass").reason).toContain("already");
+    expect(proposeDrawn(network, [5, -3], [5, -1], "bridge").reason).toContain("at least 5 tiles");
+    expect(draw(network, [-1, 0], [5, 0], "bridge", AVENUE).valid).toBe(true);
+    expect(network.get(0, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 2 });
+    expect(network.get(1, 0)!.ramp).toEqual({ towards: EAST, level: 1, step: 1 });
+    expect(network.get(3, 0)!.ramp).toEqual({ towards: WEST, level: 1, step: 1 });
+    expect(network.get(2, 0)!.connections).toBe(NORTH | SOUTH);
+    expect(network.getAt(2, 0, 1)!.connections).toBe(EAST | WEST);
+    expect(network.getAt(2, 0, 1)!.kind).toBe("avenue");
     expect(addControl(network, 1, 0, "crosswalk").valid).toBe(false);
-    const swap = proposeGradeSeparationSwap(network, { x: 2, z: 0 });
-    expect(swap.valid).toBe(true);
-    network.apply(swap.changes);
-    for (const x of [0, 1, 3, 4]) expect(network.get(x, 0)!.separation).toBeUndefined();
-    for (const z of [-2, -1, 0, 1, 2]) expect(network.get(2, z)!.separation?.axis).toBe("north-south");
+    expect(build(network, [3, 0], [3, -3]).reason).toContain("part-way");
+    expect(proposeDrawn(network, [1, -3], [1, 3], "bridge").valid).toBe(false);
   });
 
-  it("carry traffic over and under the junction with no turning conflicts, overlaps or jams", () => {
+  it("carry traffic and walkers over roads and under them with no overlaps or jams", () => {
     const network = testCity();
-    for (const [x, kind] of [[2, "flyover"], [8, "underpass"]] as const) {
-      const proposal = proposeGradeSeparation(network, { x, z: 0 }, kind);
-      expect(proposal.valid).toBe(true);
-      network.apply(proposal.changes);
-    }
+    expect(draw(network, [-4, -8], [-4, 6], "bridge").valid).toBe(true);
+    expect(draw(network, [11, -8], [11, 6], "tunnel").valid).toBe(true);
+    expect(draw(network, [-1, 0], [5, 0], "bridge", AVENUE).valid).toBe(true);
     const traffic = new TrafficSystem(3);
     traffic.sync(network);
     expect(traffic.graph.junctions.has("2,0")).toBe(false);
-    const flyoverLinks = traffic.graph.links.filter((link) => link.tileKey === "2,0");
-    expect(flyoverLinks.every((link) => link.junction === null && link.turn === "straight")).toBe(true);
-    const deck = flyoverLinks.filter((link) => link.grade);
-    expect(deck.length).toBe(4);
+    const deck = traffic.graph.links.filter((link) => link.tileKey === "-4,0,1");
+    expect(deck.length).toBeGreaterThan(0);
     expect(deck.every((link) => link.grade!.start === 6.5 && link.grade!.end === 6.5)).toBe(true);
-    const underpassDeck = traffic.graph.links.filter((link) => link.tileKey === "8,0" && link.grade);
-    expect(underpassDeck.every((link) => link.grade!.start === -6.5)).toBe(true);
-    const ramp = traffic.graph.links.find((link) => link.tileKey === "0,0" && link.grade)!;
-    expect(Math.max(ramp.grade!.start, ramp.grade!.end)).toBeCloseTo(6.5 / 2, 1);
+    expect(traffic.graph.links.filter((link) => link.tileKey === "11,0,-1").every((link) => link.grade!.start === -7)).toBe(true);
     let seenHigh = 0;
-    let seenUnderneath = 0;
+    let seenLow = 0;
     let hiddenBelow = 0;
+    let walkersHigh = 0;
     const report = run(network, 3, 4000, 0, (current) => {
       for (const vehicle of current.vehicles.vehicles) {
         if (vehicle.elevation > 6) seenHigh++;
-        if (vehicle.elevation === 0 && Math.abs(vehicle.x - 40) < 6 && Math.abs(vehicle.z - 8) < 6) seenUnderneath++;
+        if (vehicle.elevation < -6) seenLow++;
         if (vehicle.elevation < -5 && vehicle.opacity > 0.01) hiddenBelow++;
       }
+      for (const walker of current.pedestrians.pedestrians) if (walker.elevation > 6) walkersHigh++;
     });
     expect(report.overlaps).toBe(0);
     expect(report.longestStop).toBeLessThan(140);
     expect(seenHigh).toBeGreaterThan(0);
-    expect(seenUnderneath).toBeGreaterThan(0);
+    expect(seenLow).toBeGreaterThan(0);
     expect(hiddenBelow).toBe(0);
+    expect(walkersHigh).toBeGreaterThan(0);
   }, 120000);
 
-  it("disappear cleanly when a ramp is bulldozed or the junction stops being a crossroads", () => {
+  it("disappear whole when a ramp is bulldozed or the structure is removed", () => {
     const network = testCity();
-    network.apply(proposeGradeSeparation(network, { x: 2, z: 0 }, "flyover").changes);
+    draw(network, [-1, 0], [5, 0], "bridge", AVENUE);
     const removal = proposeDemolish(network, [{ x: 3, z: 0 }]);
     expect(removal.valid).toBe(true);
     network.apply(removal.changes);
-    for (const x of [0, 1, 2, 4]) expect(network.get(x, 0)?.separation).toBeUndefined();
-    network.apply(proposeGradeSeparation(network, { x: 8, z: 0 }, "underpass").changes);
-    const undo = proposeGradeSeparationRemoval(network, { x: 9, z: 0 });
+    expect(network.getAt(2, 0, 1)).toBeUndefined();
+    expect([...network.all()].some((tile) => tile.structureId !== undefined)).toBe(false);
+    draw(network, [11, -8], [11, 6], "tunnel");
+    const undo = proposeStructureRemoval(network, network.get(11, -6)!);
     expect(undo.valid).toBe(true);
     network.apply(undo.changes);
-    for (const x of [6, 7, 8, 9, 10]) expect(network.get(x, 0)!.separation).toBeUndefined();
+    expect([...network.all()].some((tile) => tile.structureId !== undefined || tile.level)).toBe(false);
+    expect(network.get(11, 0)!.connections).toBe(EAST | WEST);
+  });
+
+  it("convert old crossroads flyovers in saves into drawn bridges", () => {
+    const separation = { kind: "flyover", axis: "north-south", junctionX: 2, junctionZ: 0 };
+    const roads = [-2, -1, 0, 1, 2].map((z) => ({ x: 2, z, kind: "avenue", connections: z === 0 ? NORTH | SOUTH | EAST | WEST : NORTH | SOUTH, pavement: true, parking: false, lanesPerDirection: 2, separation }));
+    roads.push({ x: 1, z: 0, kind: "street", connections: EAST | WEST, pavement: true, parking: false, lanesPerDirection: 1, separation: undefined as never });
+    const migrated = migrateSave({ version: 8, world: { roads } }) as unknown as { version: number; world: { roads: Array<Record<string, unknown>> } };
+    expect(migrated.version).toBe(9);
+    const tiles = migrated.world.roads;
+    expect(tiles.some((tile) => "separation" in tile && tile.separation)).toBe(false);
+    const span = tiles.find((tile) => tile.level === 1)!;
+    expect(span).toMatchObject({ x: 2, z: 0, connections: NORTH | SOUTH, kind: "avenue" });
+    expect(tiles.find((tile) => tile.x === 2 && tile.z === 0 && !tile.level)!.connections).toBe(EAST | WEST);
+    expect(tiles.find((tile) => tile.x === 2 && tile.z === -1)!.ramp).toEqual({ towards: SOUTH, level: 1, step: 1 });
+    expect(tiles.find((tile) => tile.x === 2 && tile.z === 2)!.ramp).toEqual({ towards: NORTH, level: 1, step: 2 });
   });
 });
