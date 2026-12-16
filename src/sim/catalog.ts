@@ -1,4 +1,4 @@
-export type ToolCategory = "roads" | "traffic" | "homes" | "work" | "services" | "fun" | "places";
+export type ToolCategory = "roads" | "traffic" | "homes" | "work" | "services" | "utilities" | "fun" | "places";
 
 export type CostUnit = "tile" | "each" | "lane-tile";
 
@@ -15,6 +15,8 @@ export interface ToolDefinition {
   parkingBays?: number;
   footprintTiles?: { width: number; depth: number };
   influenceRadiusTiles?: number;
+  waterSupplyCubicMetresPerDay?: number;
+  powerSupplyMegawatts?: number;
   unlocked: boolean;
 }
 
@@ -24,11 +26,12 @@ export const CATEGORY_LABELS: Record<ToolCategory, string> = {
   homes: "Homes",
   work: "Work",
   services: "Services",
+  utilities: "Utility",
   fun: "Fun",
   places: "Places",
 };
 
-export const CATEGORY_ORDER: ToolCategory[] = ["roads", "traffic", "homes", "work", "services", "fun", "places"];
+export const CATEGORY_ORDER: ToolCategory[] = ["roads", "traffic", "homes", "work", "services", "utilities", "fun", "places"];
 
 function tool(definition: Omit<ToolDefinition, "unlocked"> & { unlocked?: boolean }): ToolDefinition {
   return { unlocked: false, ...definition };
@@ -59,12 +62,25 @@ export const TOOL_CATALOG: ToolDefinition[] = [
 
   tool({ id: "apartment-building", category: "homes", unlocked: true, name: "Apartment Building", costUsd: 85000, costUnit: "each", upkeepMonthlyUsd: 400, residents: 120, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "apartment-tower", category: "homes", unlocked: true, name: "Apartment Tower", costUsd: 240000, costUnit: "each", upkeepMonthlyUsd: 1100, residents: 320, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "residential-skyscraper", category: "homes", unlocked: true, name: "Residential Skyscraper", costUsd: 780000, costUnit: "each", upkeepMonthlyUsd: 3600, residents: 900, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "villa", category: "homes", unlocked: true, name: "Villa", costUsd: 420000, costUnit: "each", upkeepMonthlyUsd: 300, residents: 6, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "gated-compound", category: "homes", unlocked: true, name: "Gated Compound", costUsd: 3200000, costUnit: "each", upkeepMonthlyUsd: 4200, residents: 160, footprintTiles: { width: 5, depth: 5 } }),
 
   tool({ id: "corner-shops", category: "work", unlocked: true, name: "Corner Shops", costUsd: 38000, costUnit: "each", upkeepMonthlyUsd: 180, jobs: 14, visitors: 90, footprintTiles: { width: 1, depth: 1 } }),
   tool({ id: "supermarket", category: "work", unlocked: true, name: "Supermarket", costUsd: 70000, costUnit: "each", upkeepMonthlyUsd: 320, jobs: 55, visitors: 400, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "office-block", category: "work", unlocked: true, name: "Office Block", costUsd: 180000, costUnit: "each", upkeepMonthlyUsd: 700, jobs: 260, visitors: 30, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "bank", category: "work", unlocked: true, name: "Bank", costUsd: 120000, costUnit: "each", upkeepMonthlyUsd: 500, jobs: 45, visitors: 120, footprintTiles: { width: 2, depth: 1 }, influenceRadiusTiles: 8 }),
+  tool({ id: "office-skyscraper", category: "work", unlocked: true, name: "Office Skyscraper", costUsd: 950000, costUnit: "each", upkeepMonthlyUsd: 3800, jobs: 1600, visitors: 200, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "tech-park", category: "work", unlocked: true, name: "Tech Park", costUsd: 480000, costUnit: "each", upkeepMonthlyUsd: 2000, jobs: 520, visitors: 60, footprintTiles: { width: 3, depth: 2 } }),
   tool({ id: "factory", category: "work", unlocked: true, name: "Factory", costUsd: 160000, costUnit: "each", upkeepMonthlyUsd: 900, jobs: 180, footprintTiles: { width: 3, depth: 3 } }),
+  tool({ id: "workshop", category: "work", unlocked: true, name: "Workshop", costUsd: 45000, costUnit: "each", upkeepMonthlyUsd: 150, jobs: 18, visitors: 20, footprintTiles: { width: 1, depth: 1 } }),
+  tool({ id: "warehouse", category: "work", unlocked: true, name: "Warehouse", costUsd: 90000, costUnit: "each", upkeepMonthlyUsd: 300, jobs: 40, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "logistics-depot", category: "work", unlocked: true, name: "Logistics Depot", costUsd: 210000, costUnit: "each", upkeepMonthlyUsd: 800, jobs: 140, footprintTiles: { width: 3, depth: 2 } }),
+  tool({ id: "food-processing", category: "work", unlocked: true, name: "Food Processing Plant", costUsd: 300000, costUnit: "each", upkeepMonthlyUsd: 1200, jobs: 220, footprintTiles: { width: 3, depth: 3 } }),
+  tool({ id: "recycling-centre", category: "work", unlocked: true, name: "Recycling Centre", costUsd: 120000, costUnit: "each", upkeepMonthlyUsd: 500, jobs: 45, visitors: 40, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "chemical-plant", category: "work", unlocked: true, name: "Chemical Plant", costUsd: 650000, costUnit: "each", upkeepMonthlyUsd: 2600, jobs: 260, footprintTiles: { width: 3, depth: 3 } }),
+  tool({ id: "steel-mill", category: "work", unlocked: true, name: "Steel Mill", costUsd: 900000, costUnit: "each", upkeepMonthlyUsd: 3400, jobs: 450, footprintTiles: { width: 4, depth: 3 } }),
+  tool({ id: "car-plant", category: "work", unlocked: true, name: "Car Assembly Plant", costUsd: 1400000, costUnit: "each", upkeepMonthlyUsd: 5000, jobs: 700, footprintTiles: { width: 4, depth: 4 } }),
 
   tool({ id: "city-hall", category: "services", unlocked: true, name: "City Hall", costUsd: 250000, costUnit: "each", upkeepMonthlyUsd: 1500, jobs: 80, visitors: 150, footprintTiles: { width: 3, depth: 2 }, influenceRadiusTiles: 14 }),
   tool({ id: "police-station", category: "services", unlocked: true, name: "Police Station", costUsd: 110000, costUnit: "each", upkeepMonthlyUsd: 1200, jobs: 50, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 10 }),
@@ -76,6 +92,13 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "train-station", category: "services", name: "Train Station", costUsd: 380000, costUnit: "each", upkeepMonthlyUsd: 2200, jobs: 70, visitors: 900, footprintTiles: { width: 4, depth: 2 }, influenceRadiusTiles: 12 }),
   tool({ id: "airport", category: "services", name: "Airport", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 14000, jobs: 900, visitors: 3000, footprintTiles: { width: 12, depth: 8 } }),
   tool({ id: "port", category: "services", name: "Port", costUsd: 1600000, costUnit: "each", upkeepMonthlyUsd: 9000, jobs: 600, footprintTiles: { width: 8, depth: 6 } }),
+
+  tool({ id: "water-tower", category: "utilities", unlocked: true, name: "Water Tower", costUsd: 60000, costUnit: "each", upkeepMonthlyUsd: 250, jobs: 4, waterSupplyCubicMetresPerDay: 400, footprintTiles: { width: 1, depth: 1 } }),
+  tool({ id: "pumping-station", category: "utilities", unlocked: true, name: "Pumping Station", costUsd: 180000, costUnit: "each", upkeepMonthlyUsd: 700, jobs: 20, waterSupplyCubicMetresPerDay: 2000, footprintTiles: { width: 2, depth: 2 } }),
+  tool({ id: "water-treatment", category: "utilities", unlocked: true, name: "Water Treatment Plant", costUsd: 520000, costUnit: "each", upkeepMonthlyUsd: 2200, jobs: 60, waterSupplyCubicMetresPerDay: 8000, footprintTiles: { width: 3, depth: 3 } }),
+  tool({ id: "wind-turbine", category: "utilities", unlocked: true, name: "Wind Turbine", costUsd: 90000, costUnit: "each", upkeepMonthlyUsd: 150, jobs: 1, powerSupplyMegawatts: 1.5, footprintTiles: { width: 1, depth: 1 } }),
+  tool({ id: "solar-farm", category: "utilities", unlocked: true, name: "Solar Farm", costUsd: 240000, costUnit: "each", upkeepMonthlyUsd: 400, jobs: 6, powerSupplyMegawatts: 5, footprintTiles: { width: 3, depth: 3 } }),
+  tool({ id: "gas-power-plant", category: "utilities", unlocked: true, name: "Gas Power Plant", costUsd: 700000, costUnit: "each", upkeepMonthlyUsd: 3000, jobs: 80, powerSupplyMegawatts: 40, footprintTiles: { width: 3, depth: 3 } }),
 
   tool({ id: "cafe", category: "fun", unlocked: true, name: "Café", costUsd: 28000, costUnit: "each", upkeepMonthlyUsd: 120, jobs: 8, visitors: 60, footprintTiles: { width: 1, depth: 1 }, influenceRadiusTiles: 4 }),
   tool({ id: "bakery", category: "fun", unlocked: true, name: "Bakery", costUsd: 24000, costUnit: "each", upkeepMonthlyUsd: 100, jobs: 6, visitors: 70, footprintTiles: { width: 1, depth: 1 }, influenceRadiusTiles: 4 }),
@@ -127,6 +150,8 @@ export function describePeople(definition: ToolDefinition): string[] {
   if (definition.residents) lines.push(`+${definition.residents} residents`);
   if (definition.jobs) lines.push(`+${definition.jobs} jobs`);
   if (definition.visitors) lines.push(`${definition.visitors} visitors/day`);
+  if (definition.waterSupplyCubicMetresPerDay) lines.push(`${definition.waterSupplyCubicMetresPerDay.toLocaleString("en-US")} m³ water/day`);
+  if (definition.powerSupplyMegawatts) lines.push(`${definition.powerSupplyMegawatts} MW power`);
   if (definition.parkingBays) lines.push(`+${definition.parkingBays} parking${definition.costUnit === "tile" ? "/tile" : ""}`);
   return lines;
 }

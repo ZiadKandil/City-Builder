@@ -17,6 +17,7 @@ const CATEGORY_ICONS: Record<ToolCategory, IconName> = {
   services: "services",
   fun: "fun",
   places: "places",
+  utilities: "utilities",
 };
 
 export class Dock {

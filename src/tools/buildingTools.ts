@@ -1,7 +1,7 @@
 import { describePeople, formatUsd, type ToolDefinition } from "../sim/catalog";
 import { proposeBuilding, type BuildingProposal } from "../sim/buildings/buildingPlacement";
-import { anchorOf, constructionProgress, definitionOf, rotateClockwise, specOf, type Building } from "../sim/buildings/buildingTypes";
-import { influenceSummary, residentsOf, type InfluenceSummary } from "../sim/buildings/serviceCoverage";
+import { anchorOf, constructionProgress, definitionOf, rotateClockwise, type Building } from "../sim/buildings/buildingTypes";
+import { capacitySummary, residentsOf, staffedShare, type CapacitySummary } from "../sim/buildings/serviceCoverage";
 import { METRES_PER_TILE } from "../sim/units";
 import type { Direction } from "../sim/roads/roadTypes";
 import type { TileCoordinate } from "../sim/roads/roadEditing";
@@ -22,6 +22,8 @@ const BLOCKER_WARNINGS: Record<LifeBlocker, string | null> = {
   "no-workers": "Short of workers: build more homes nearby.",
   "no-parking": "No parking nearby: people can't drive here. Add parking lanes within 6 tiles.",
   "no-homes": "No workers yet: nobody lives in the city.",
+  "no-water": "No water: build a water tower, pumping station or treatment plant.",
+  "no-power": "No power: build wind turbines, a solar farm or a gas power plant.",
 };
 
 export interface BuildingToolContext {
@@ -37,25 +39,30 @@ export interface BuildingToolContext {
   onToolChanged: (tool: ToolDefinition | null) => void;
 }
 
-const INFLUENCE_NAMES: Record<string, string> = {
-  police: "police",
-  fire: "fire cover",
-  health: "health care",
-  education: "schooling",
-  parks: "green space",
-  civic: "civic life",
-  entertainment: "entertainment",
-  prosperity: "banking",
-  transport: "transport",
+const SERVICE_NAMES: Record<string, string> = {
+  police: "Police",
+  fire: "Fire service",
+  health: "Health care",
+  education: "Schooling",
+  parks: "Green space",
+  civic: "Civic life",
+  entertainment: "Entertainment",
+  banking: "Banking",
 };
 
-function influenceLines(summary: InfluenceSummary | null): string[] {
+function capacityLines(summary: CapacitySummary | null): string[] {
   if (!summary) return [];
-  const homes = summary.homesInRange.length;
-  const reach = `Reaches ${homes} home${homes === 1 ? "" : "s"} within ${Math.round(summary.radiusMetres / METRES_PER_TILE)} tiles`;
-  const coverage = summary.cityCoveragePercent === null ? "" : ` · ${INFLUENCE_NAMES[summary.kind]} for ${summary.cityCoveragePercent}% of homes`;
-  const capacity = `Serves up to ${summary.servesResidents.toLocaleString("en-US")} people · ${summary.residentsInRange.toLocaleString("en-US")} live in range`;
-  return [`${reach}${coverage}`, capacity];
+  const own = `Handles ${summary.handlesResidents.toLocaleString("en-US")} residents (${summary.fullyStaffedResidents.toLocaleString("en-US")} fully staffed)`;
+  const city = summary.capacityPercent === null ? `${SERVICE_NAMES[summary.kind]}: nobody lives here yet` : `${SERVICE_NAMES[summary.kind]}: ${summary.cityHandlesResidents.toLocaleString("en-US")} of ${summary.cityResidents.toLocaleString("en-US")} residents handled (${summary.capacityPercent}%)`;
+  return [own, city];
+}
+
+function utilityLine(building: Building, staffed: boolean): string | null {
+  const definition = definitionOf(building.typeId);
+  const share = staffed ? staffedShare(building) : 1;
+  if (definition.waterSupplyCubicMetresPerDay) return `Supplies ${Math.round(definition.waterSupplyCubicMetresPerDay * share).toLocaleString("en-US")} m³ of water a day`;
+  if (definition.powerSupplyMegawatts) return `Generates ${(Math.round(definition.powerSupplyMegawatts * share * 10) / 10).toLocaleString("en-US")} MW of power`;
+  return null;
 }
 
 export class BuildingTools {
@@ -173,8 +180,6 @@ export class BuildingTools {
     this.context.buildingRenderer.showGhost(proposal.building, proposal.valid);
     this.context.buildingRenderer.showBlockers(proposal.blockingBuildings);
     this.context.roadRenderer.showHighlights(simulation.roads, proposal.blockingRoads, []);
-    const summary = influenceSummary(proposal.building, simulation.buildings.all(), simulation.world.elapsedGameMinutes);
-    this.context.buildingRenderer.showInfluence(proposal.building, summary);
   }
 
   private showPlacementCard(): void {
@@ -183,15 +188,15 @@ export class BuildingTools {
     if (!proposal || !typeId) return;
     const definition = definitionOf(typeId);
     const simulation = this.context.simulation();
-    const summary = influenceSummary(proposal.building, simulation.buildings.all(), simulation.world.elapsedGameMinutes);
+    const summary = capacitySummary(proposal.building, simulation.buildings.all(), simulation.world.elapsedGameMinutes, simulation.world.statistics.population);
     const people = describePeople(definition).join(" · ");
     const isMove = this.moving !== null;
     this.context.placementCard.show(
       {
         title: isMove ? `Move ${definition.name}` : definition.name,
         costLine: isMove ? "Free · keeps its progress" : `${formatUsd(definition.costUsd)} · upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`,
-        detailLines: proposal.valid ? [people, ...influenceLines(summary).slice(0, 1)].filter(Boolean) : [],
-        warning: null,
+        detailLines: proposal.valid ? [people, capacityLines(summary)[1] ?? ""].filter(Boolean) : [],
+        warning: proposal.warning,
         problem: proposal.valid ? null : proposal.reason,
         confirmLabel: isMove ? "Move here" : "Build",
         canConfirm: proposal.valid,
@@ -241,7 +246,6 @@ export class BuildingTools {
     this.context.placementCard.hide();
     this.context.buildingRenderer.showGhost(null, true);
     this.context.buildingRenderer.showBlockers([]);
-    this.context.buildingRenderer.showInfluence(null, null);
     this.context.roadRenderer.showHighlights(this.context.simulation().roads, [], []);
   }
 
@@ -294,7 +298,6 @@ export class BuildingTools {
     this.inspected = null;
     this.context.buildingCard.hide();
     this.context.buildingRenderer.showSelection(null);
-    this.context.buildingRenderer.showInfluence(null, null);
     this.context.buildingRenderer.showBlockers([]);
   }
 
@@ -315,7 +318,7 @@ export class BuildingTools {
     const definition = definitionOf(building.typeId);
     const elapsed = simulation.world.elapsedGameMinutes;
     const progress = constructionProgress(building, elapsed);
-    const summary = influenceSummary(building, simulation.buildings.all(), elapsed);
+    const summary = capacitySummary(building, simulation.buildings.all(), elapsed, simulation.world.statistics.population);
     const status = progress < 1 ? `Under construction · ${Math.floor(progress * 100)}%` : "Open";
     const lines: string[] = [];
     const residents = residentsOf(building);
@@ -324,10 +327,11 @@ export class BuildingTools {
     if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `${occupants} of ${residents} residents${occupants < (life?.target ?? 0) ? " · moving in" : occupants >= residents ? " · full" : ""}`);
     else if (definition.jobs) lines.push(progress < 1 ? `${definition.jobs} jobs when finished` : `${occupants} of ${definition.jobs} jobs filled${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
     if (life && progress >= 1 && life.parkingDemand > 0) lines.push(life.nearbyBayIds.length === 0 ? "No parking nearby" : `Parking: ${life.nearbyBayIds.length} bays within a short walk`);
-    lines.push(...influenceLines(summary).slice(0, specOf(building.typeId).influence ? 2 : 0));
+    lines.push(...capacityLines(summary));
+    const utility = utilityLine(building, progress >= 1);
+    if (utility) lines.push(utility);
     lines.push(`Upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`);
     this.context.buildingRenderer.showSelection(building);
-    this.context.buildingRenderer.showInfluence(building, summary);
     this.context.buildingCard.show(
       {
         title: `${definition.name} · ${status}`,
@@ -373,6 +377,6 @@ export class BuildingTools {
         this.context.roadRenderer.showHighlights(simulation.roads, proposal.blockingRoads, []);
       }
     }
-    this.context.toaster.show("It can't turn here: the entrance must face a road and nothing may be in the way.");
+    this.context.toaster.show("It can't turn here: something is in the way.");
   }
 }

@@ -17,6 +17,7 @@ export interface BuildingProposal {
   previous: Building | null;
   valid: boolean;
   reason: string | null;
+  warning: string | null;
   blockingBuildings: Building[];
   blockingRoads: RoadTile[];
   costUsd: number;
@@ -54,6 +55,8 @@ function roadTilesNear(world: PlacementWorld, lot: Rectangle): RoadTile[] {
   return tiles;
 }
 
+export const NO_ROAD_WARNING = "No road at the entrance yet. Nobody can use it until a road reaches its front.";
+
 export function placementProblem(world: PlacementWorld, candidate: Building, ignoreId: number | null): PlacementProblem | null {
   const tiles = footprintTiles(candidate);
   if (tiles.some((tile) => isHighwayRow(tile.z))) return { reason: "The highway runs here. Build beside a city road.", blockingBuildings: [], blockingRoads: [] };
@@ -72,7 +75,6 @@ export function placementProblem(world: PlacementWorld, candidate: Building, ign
   if (tooClose.length > 0) return { reason: "Too close to the road. Turn it or leave more space.", blockingBuildings: [], blockingRoads: tooClose };
   const gateBlockers = nearbyRoads.filter((road) => road.cityGate && cityGatePillarRectangles(road).some((pillar) => rectanglesOverlap(pillar, lot)));
   if (gateBlockers.length > 0) return { reason: "The City Gate stands here.", blockingBuildings: [], blockingRoads: gateBlockers };
-  if (roadAccessScore(world, candidate) === 0) return { reason: "The entrance must face a road. Rotate it or build beside a road.", blockingBuildings: [], blockingRoads: [] };
   return null;
 }
 
@@ -117,6 +119,7 @@ export function proposeBuilding(world: PlacementWorld, request: ProposalRequest)
     previous: existing,
     valid: !problem,
     reason: problem?.reason ?? null,
+    warning: !problem && roadAccessScore(world, building) === 0 ? NO_ROAD_WARNING : null,
     blockingBuildings: problem?.blockingBuildings ?? [],
     blockingRoads: problem?.blockingRoads ?? [],
     costUsd: existing ? 0 : definition.costUsd,

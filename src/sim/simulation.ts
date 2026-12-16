@@ -7,9 +7,9 @@ import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
-import { constructionMinutes, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
+import { constructionMinutes, definitionOf, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
 import { buildingsOverlappingRectangles } from "./buildings/buildingPlacement";
-import { computeBuildingTotals } from "./buildings/serviceCoverage";
+import { computeBuildingTotals, serviceCapacities } from "./buildings/serviceCoverage";
 import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, type CityLifeAssessment } from "./life/cityLife";
 import type { TripPlace, TripPlan } from "./traffic/vehicles";
 
@@ -122,7 +122,6 @@ export class Simulation {
     statistics.parkingTotal = totals.parkingBays;
     statistics.housingCapacity = buildingTotals.housingCapacity;
     statistics.jobsTotal = buildingTotals.jobsTotal;
-    statistics.services = buildingTotals.services;
     statistics.entertainmentVarietyCount = buildingTotals.entertainmentVarietyCount;
     statistics.monthlyUpkeepUsd = totals.upkeepUsd + buildingTotals.upkeepUsd;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
@@ -135,8 +134,11 @@ export class Simulation {
 
   refreshLife(hours: number): void {
     const buildings = [...this.buildings.all()];
+    const currentResidents = buildings.reduce((total, building) => total + (definitionOf(building.typeId).residents ? building.occupants ?? 0 : 0), 0);
+    const services = serviceCapacities(buildings, this.world.elapsedGameMinutes, currentResidents);
     const inputs = {
       buildings,
+      services,
       elapsedMinutes: this.world.elapsedGameMinutes,
       hasRoadAt: (x: number, z: number) => !!this.roads.get(x, z),
       bays: this.traffic.graph.bays,
@@ -153,6 +155,11 @@ export class Simulation {
 
   private applyLifeStatistics(life: CityLifeAssessment): void {
     const statistics = this.world.statistics;
+    statistics.services = serviceCapacities(this.buildings.all(), this.world.elapsedGameMinutes, life.population);
+    statistics.waterSupply = life.water.supply;
+    statistics.waterDemand = life.water.demand;
+    statistics.powerSupply = life.power.supply;
+    statistics.powerDemand = life.power.demand;
     statistics.population = life.population;
     statistics.workforce = life.workforce;
     statistics.jobsFilled = life.employed;
@@ -164,7 +171,7 @@ export class Simulation {
     statistics.monthlyIncomeUsd = life.monthlyIncomeUsd;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
     const unemploymentPercent = life.workforce > 0 ? Math.max(0, ((life.workforce - life.employed) / life.workforce) * 100) : 0;
-    const schoolGapPercent = 100 - Math.min(statistics.services.education.coveredHomesPercent, statistics.services.education.capacityPercent);
+    const schoolGapPercent = 100 - Math.min(100, statistics.services.education.capacityPercent);
     statistics.povertyPercent = life.population > 0 ? Math.round(Math.min(100, unemploymentPercent * 0.9 + schoolGapPercent * 0.12)) : 0;
     this.refreshPollution();
     this.refreshHappiness();
@@ -172,7 +179,7 @@ export class Simulation {
 
   private refreshPollution(): void {
     const statistics = this.world.statistics;
-    const industryShare = this.life && statistics.population > 0 ? this.life.factoryWorkers / statistics.population : 0;
+    const industryShare = this.life && statistics.population > 0 ? this.life.industrialPollutionWorkers / statistics.population : 0;
     statistics.pollutionPercent = Math.round(Math.min(100, industryShare * 60 + statistics.trafficCongestionPercent * 0.3));
   }
 

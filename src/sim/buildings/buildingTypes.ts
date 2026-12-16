@@ -17,7 +17,7 @@ export interface Building {
 
 export type BuildingChanges = Map<number, Building | null>;
 
-export type InfluenceKind = ServiceKind | "prosperity" | "transport";
+export type InfluenceKind = ServiceKind | "transport";
 
 export interface BuildingSpec {
   floors: number;
@@ -27,10 +27,13 @@ export interface BuildingSpec {
   servesResidents: number;
   usesCrane: boolean;
   entertainmentVenue: boolean;
+  industry: "light" | "heavy" | null;
+  luxury: boolean;
+  privateParking: boolean;
 }
 
 function spec(floors: number, constructionHours: number, influence: InfluenceKind | null = null, servesResidents = 0, extra: Partial<BuildingSpec> = {}): BuildingSpec {
-  return { floors, heightMetres: floors * FLOOR_HEIGHT_METRES, constructionHours, influence, servesResidents, usesCrane: floors >= 2, entertainmentVenue: false, ...extra };
+  return { floors, heightMetres: floors * FLOOR_HEIGHT_METRES, constructionHours, influence, servesResidents, usesCrane: floors >= 2, entertainmentVenue: false, industry: null, luxury: false, privateParking: false, ...extra };
 }
 
 function venue(floors: number, constructionHours: number, servesResidents: number, extra: Partial<BuildingSpec> = {}): BuildingSpec {
@@ -40,11 +43,30 @@ function venue(floors: number, constructionHours: number, servesResidents: numbe
 export const BUILDING_SPECS: Record<string, BuildingSpec> = {
   "apartment-building": spec(6, 10),
   "apartment-tower": spec(16, 20),
+  "residential-skyscraper": spec(42, 36),
+  villa: spec(2, 8, null, 0, { luxury: true, privateParking: true, usesCrane: false, heightMetres: 7.5 }),
+  "gated-compound": spec(3, 30, null, 0, { luxury: true, privateParking: true, heightMetres: 10 }),
+  "office-skyscraper": spec(48, 40),
+  "tech-park": spec(5, 18),
+  workshop: spec(1, 3, null, 0, { industry: "light", heightMetres: 6, usesCrane: false }),
+  warehouse: spec(2, 5, null, 0, { industry: "light", heightMetres: 9 }),
+  "logistics-depot": spec(2, 8, null, 0, { industry: "light", heightMetres: 10 }),
+  "food-processing": spec(3, 12, null, 0, { industry: "light", heightMetres: 12 }),
+  "recycling-centre": spec(2, 6, null, 0, { industry: "light", heightMetres: 10 }),
+  "chemical-plant": spec(3, 16, null, 0, { industry: "heavy", heightMetres: 26 }),
+  "steel-mill": spec(4, 22, null, 0, { industry: "heavy", heightMetres: 34 }),
+  "car-plant": spec(3, 24, null, 0, { industry: "light", heightMetres: 14 }),
+  "water-tower": spec(1, 5, null, 0, { heightMetres: 22, usesCrane: true }),
+  "pumping-station": spec(2, 8, null, 0, { heightMetres: 8 }),
+  "water-treatment": spec(2, 16, null, 0, { heightMetres: 9 }),
+  "wind-turbine": spec(1, 6, null, 0, { heightMetres: 48, usesCrane: true }),
+  "solar-farm": spec(0, 8, null, 0, { heightMetres: 3, usesCrane: false }),
+  "gas-power-plant": spec(3, 20, null, 0, { industry: "heavy", heightMetres: 40 }),
   "corner-shops": spec(2, 4),
   supermarket: spec(2, 6, null, 0, { heightMetres: 7 }),
   "office-block": spec(10, 16),
-  bank: spec(3, 8, "prosperity", 8000, { heightMetres: 12 }),
-  factory: spec(3, 10, null, 0, { heightMetres: 11 }),
+  bank: spec(3, 8, "banking", 8000, { heightMetres: 12 }),
+  factory: spec(3, 10, null, 0, { heightMetres: 11, industry: "heavy" }),
   "city-hall": spec(3, 16, "civic", 25000, { heightMetres: 22 }),
   "police-station": spec(3, 9, "police", 6000),
   "fire-station": spec(2, 8, "fire", 6000, { heightMetres: 14 }),

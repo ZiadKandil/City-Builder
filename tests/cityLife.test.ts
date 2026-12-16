@@ -3,7 +3,7 @@ import { migrateSave } from "../src/save/migrations";
 import { CURRENT_SAVE_VERSION } from "../src/save/saveSchema";
 import { overlappingVehiclePairs, pedestriansInsideVehicles } from "./support/trafficChecks";
 import { gridCity } from "./support/testCity";
-import { livedInCity, placeFinished, simulationWithRoads } from "./support/livedInCity";
+import { addUtilities, livedInCity, placeFinished, simulationWithRoads } from "./support/livedInCity";
 import type { Simulation } from "../src/sim/simulation";
 
 const STEPS_PER_GAME_HOUR = 100;
@@ -23,7 +23,7 @@ describe("city life", () => {
     expect(simulation.world.statistics.jobsFilled).toBe(0);
   });
 
-  it("keeps homes empty until there are jobs to go to", () => {
+  it("keeps homes empty until there are jobs, water and power", () => {
     const simulation = simulationWithRoads(gridCity(3, 8));
     const homeId = placeFinished(simulation, "apartment-building", [2, 1])!;
     runHours(simulation, 12);
@@ -31,6 +31,12 @@ describe("city life", () => {
     expect(simulation.life.byBuilding.get(homeId)?.blocker).toBe("no-jobs");
     placeFinished(simulation, "office-block", [10, 1]);
     runHours(simulation, 12);
+    expect(simulation.world.statistics.population).toBe(0);
+    expect(simulation.life.byBuilding.get(homeId)?.blocker).toBe("no-water");
+    expect(addUtilities(simulation)).toBe(2);
+    runHours(simulation, 12);
+    expect(simulation.world.statistics.waterSupply).toBeGreaterThan(simulation.world.statistics.waterDemand);
+    expect(simulation.world.statistics.powerSupply).toBeGreaterThan(simulation.world.statistics.powerDemand);
     expect(simulation.world.statistics.population).toBeGreaterThan(40);
     expect(simulation.world.statistics.jobsFilled).toBeGreaterThan(0);
   });

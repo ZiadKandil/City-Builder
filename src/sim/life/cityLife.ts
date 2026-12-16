@@ -1,6 +1,7 @@
-import { buildingCentre, definitionOf, frontTiles, influenceRadiusMetres, isComplete, lotRectangle, specOf, type Building } from "../buildings/buildingTypes";
+import { buildingCentre, definitionOf, frontTiles, isComplete, lotRectangle, specOf, type Building } from "../buildings/buildingTypes";
+import { staffedShare } from "../buildings/serviceCoverage";
 import { EAST, NORTH, SOUTH, WEST } from "../roads/roadTypes";
-import type { ServiceKind } from "../worldState";
+import type { ServiceCoverage, ServiceKind } from "../worldState";
 
 export type LifeRole = "home" | "work" | "none";
 
@@ -15,6 +16,7 @@ export interface LifeInputs {
   elapsedMinutes: number;
   hasRoadAt(x: number, z: number): boolean;
   bays: BayPosition[];
+  services: Record<ServiceKind, ServiceCoverage>;
 }
 
 export interface BuildingLife {
@@ -32,11 +34,16 @@ export interface BuildingLife {
   parkingSupply: number;
   parkingSatisfaction: number;
   visitorsPerDay: number;
-  servicesCovered: ServiceKind[];
+  privateParking: boolean;
   blocker: LifeBlocker | null;
 }
 
-export type LifeBlocker = "construction" | "no-road" | "no-jobs" | "no-workers" | "no-parking" | "no-homes";
+export type LifeBlocker = "construction" | "no-road" | "no-jobs" | "no-workers" | "no-parking" | "no-homes" | "no-water" | "no-power";
+
+export interface UtilityBalance {
+  supply: number;
+  demand: number;
+}
 
 export interface CityLifeAssessment {
   byBuilding: Map<number, BuildingLife>;
@@ -53,7 +60,9 @@ export interface CityLifeAssessment {
   busServiceRunning: boolean;
   commute: { walkPercent: number; carPercent: number; busPercent: number };
   monthlyIncomeUsd: number;
-  factoryWorkers: number;
+  industrialPollutionWorkers: number;
+  water: UtilityBalance;
+  power: UtilityBalance;
 }
 
 export const WALK_TO_PARKING_METRES = 96;
@@ -64,6 +73,12 @@ export const WORKFORCE_SHARE = 0.55;
 export const ALLOWED_UNEMPLOYMENT = 0.08;
 export const BUS_SERVICE_MINIMUM_POPULATION = 150;
 const RESIDENT_TAX_PER_MONTH_USD = 14;
+const LUXURY_RESIDENT_TAX_PER_MONTH_USD = 90;
+const WATER_PER_RESIDENT = 0.2;
+const POWER_PER_RESIDENT = 0.0012;
+const WATER_PER_WORKER = { office: 0.05, light: 0.3, heavy: 0.6 } as const;
+const POWER_PER_WORKER = { office: 0.0015, light: 0.004, heavy: 0.01 } as const;
+const POLLUTION_WEIGHT = { office: 0, light: 0.4, heavy: 1.2 } as const;
 const WORKER_TAX_PER_MONTH_USD = 20;
 const ESSENTIAL_SERVICES: ServiceKind[] = ["police", "fire", "health", "education"];
 const LEISURE_SERVICES: ServiceKind[] = ["entertainment", "parks", "civic"];
@@ -102,16 +117,12 @@ function peakParkingDemand(building: Building, capacity: number): number {
   return people + visitors * CARS_PER_DAILY_VISITOR;
 }
 
-function coveredServices(building: Building, providers: Building[]): ServiceKind[] {
-  const covered = new Set<ServiceKind>();
-  const centre = buildingCentre(building);
-  for (const provider of providers) {
-    const kind = specOf(provider.typeId).influence;
-    if (!kind || kind === "prosperity" || kind === "transport" || covered.has(kind)) continue;
-    const from = buildingCentre(provider);
-    if (Math.hypot(from.x - centre.x, from.z - centre.z) <= influenceRadiusMetres(provider.typeId)) covered.add(kind);
-  }
-  return [...covered];
+function workKind(typeId: string): "office" | "light" | "heavy" {
+  return specOf(typeId).industry ?? "office";
+}
+
+function serviceShare(services: Record<ServiceKind, ServiceCoverage>, kind: ServiceKind): number {
+  return Math.min(1, services[kind].capacityPercent / 100);
 }
 
 function nearbyBays(entrance: { x: number; z: number }, bays: BayPosition[]): number[] {
@@ -122,9 +133,9 @@ function nearbyBays(entrance: { x: number; z: number }, bays: BayPosition[]): nu
     .map((entry) => entry.id);
 }
 
-function homeDesirability(life: BuildingLife): number {
-  const essentials = ESSENTIAL_SERVICES.filter((kind) => life.servicesCovered.includes(kind)).length / ESSENTIAL_SERVICES.length;
-  const leisure = LEISURE_SERVICES.some((kind) => life.servicesCovered.includes(kind)) ? 1 : 0;
+function homeDesirability(life: BuildingLife, services: Record<ServiceKind, ServiceCoverage>): number {
+  const essentials = ESSENTIAL_SERVICES.reduce((total, kind) => total + serviceShare(services, kind), 0) / ESSENTIAL_SERVICES.length;
+  const leisure = Math.max(...LEISURE_SERVICES.map((kind) => serviceShare(services, kind)));
   return 0.4 + 0.25 * life.parkingSatisfaction + 0.25 * essentials + 0.1 * leisure;
 }
 
@@ -134,8 +145,6 @@ function workplaceStaffingShare(life: BuildingLife): number {
 
 export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
   const byBuilding = new Map<number, BuildingLife>();
-  const complete = inputs.buildings.filter((building) => isComplete(building, inputs.elapsedMinutes));
-  const providers = complete.filter((building) => specOf(building.typeId).influence !== null);
   for (const building of inputs.buildings) {
     const role = roleOf(building.typeId);
     const capacity = role === "home" ? residentCapacity(building.typeId) : role === "work" ? jobCapacity(building.typeId) : 0;
@@ -156,7 +165,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
       parkingSupply: 0,
       parkingSatisfaction: 0,
       visitorsPerDay: isDone ? definitionOf(building.typeId).visitors ?? 0 : 0,
-      servicesCovered: role === "home" ? coveredServices(building, providers) : [],
+      privateParking: specOf(building.typeId).privateParking,
       blocker: null,
     });
   }
@@ -166,19 +175,32 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
   const workplaces = [...byBuilding.values()].filter((life) => life.role === "work");
   const jobsTotal = workplaces.filter((life) => life.complete && life.roadAccess).reduce((total, life) => total + life.capacity, 0);
   const populationAllowedByJobs = jobsTotal > 0 ? (jobsTotal / WORKFORCE_SHARE) * (1 + ALLOWED_UNEMPLOYMENT) : 0;
+  const operating = inputs.buildings.filter((building) => isComplete(building, inputs.elapsedMinutes) && byBuilding.get(building.id)!.roadAccess);
+  const water: UtilityBalance = { supply: operating.reduce((total, building) => total + (definitionOf(building.typeId).waterSupplyCubicMetresPerDay ?? 0) * staffedShare(building), 0), demand: 0 };
+  const power: UtilityBalance = { supply: operating.reduce((total, building) => total + (definitionOf(building.typeId).powerSupplyMegawatts ?? 0) * staffedShare(building), 0), demand: 0 };
+  const staffableWorkplaces = workplaces.filter((life) => life.complete && life.roadAccess);
+  const jobMix = (rates: Record<"office" | "light" | "heavy", number>) => (jobsTotal > 0 ? staffableWorkplaces.reduce((total, life) => total + life.capacity * rates[workKind(typeIdOf(inputs, life.buildingId))], 0) / jobsTotal : rates.office);
+  const waterPerResident = WATER_PER_RESIDENT + WORKFORCE_SHARE * jobMix(WATER_PER_WORKER);
+  const powerPerResident = POWER_PER_RESIDENT + WORKFORCE_SHARE * jobMix(POWER_PER_WORKER);
+  const limits: Array<{ blocker: LifeBlocker; allowed: number }> = [
+    { blocker: "no-jobs", allowed: populationAllowedByJobs },
+    { blocker: "no-water", allowed: water.supply / waterPerResident },
+    { blocker: "no-power", allowed: power.supply / powerPerResident },
+  ];
 
   for (const home of homes) {
     if (!home.complete) home.blocker = "construction";
     else if (!home.roadAccess) home.blocker = "no-road";
-    else if (jobsTotal === 0) home.blocker = "no-jobs";
-    home.target = home.blocker ? 0 : home.capacity * homeDesirability(home);
+    else home.blocker = limits.find((limit) => limit.allowed <= 0)?.blocker ?? null;
+    home.target = home.blocker ? 0 : home.capacity * homeDesirability(home, inputs.services);
   }
   const desiredPopulation = homes.reduce((total, home) => total + home.target, 0);
-  const jobsLimitFactor = desiredPopulation > populationAllowedByJobs ? populationAllowedByJobs / desiredPopulation : 1;
+  const binding = limits.reduce((tightest, limit) => (limit.allowed < tightest.allowed ? limit : tightest));
+  const limitFactor = desiredPopulation > binding.allowed ? binding.allowed / desiredPopulation : 1;
   for (const home of homes) {
-    home.target = Math.floor(home.target * jobsLimitFactor);
-    if (!home.blocker && jobsLimitFactor < 0.98 && home.occupants >= home.target) home.blocker = "no-jobs";
-    if (!home.blocker && home.nearbyBayIds.length === 0) home.blocker = "no-parking";
+    home.target = Math.floor(home.target * limitFactor);
+    if (!home.blocker && limitFactor < 0.98 && home.occupants >= home.target) home.blocker = binding.blocker;
+    if (!home.blocker && home.nearbyBayIds.length === 0 && !home.privateParking) home.blocker = "no-parking";
   }
 
   const population = homes.reduce((total, home) => total + home.occupants, 0);
@@ -196,13 +218,24 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     else if (!life.blocker && life.target < life.capacity * 0.95 && fillFactor < 1) life.blocker = "no-workers";
     else if (!life.blocker && life.nearbyBayIds.length === 0) life.blocker = "no-parking";
   });
+  for (const life of byBuilding.values()) {
+    if (life.role === "home") {
+      water.demand += life.occupants * WATER_PER_RESIDENT;
+      power.demand += life.occupants * POWER_PER_RESIDENT;
+    } else if (life.role === "work") {
+      const kind = workKind(typeIdOf(inputs, life.buildingId));
+      water.demand += life.occupants * WATER_PER_WORKER[kind];
+      power.demand += life.occupants * POWER_PER_WORKER[kind];
+    }
+  }
 
   const employed = workplaces.reduce((total, life) => total + life.occupants, 0);
   const parkingDemand = [...byBuilding.values()].reduce((total, life) => total + (life.role === "home" ? life.occupants * CARS_PER_RESIDENT : life.role === "work" ? life.occupants * CARS_PER_WORKER : 0) + life.visitorsPerDay * CARS_PER_DAILY_VISITOR, 0);
-  const residentCarsWithParking = homes.reduce((total, home) => total + Math.min(home.occupants * CARS_PER_RESIDENT, home.parkingSupply), 0);
+  const residentCarsWithParking = homes.reduce((total, home) => total + Math.min(home.occupants * CARS_PER_RESIDENT, home.privateParking ? Infinity : home.parkingSupply), 0);
   const visitorCarsPerHour = [...byBuilding.values()].reduce((total, life) => total + (life.nearbyBayIds.length > 0 ? (life.visitorsPerDay * CARS_PER_DAILY_VISITOR * Math.min(1, population / 400)) / 6 : 0), 0);
   const busServiceRunning = population >= BUS_SERVICE_MINIMUM_POPULATION;
-  const factoryWorkers = inputs.buildings.filter((building) => building.typeId === "factory").reduce((total, building) => total + (byBuilding.get(building.id)?.occupants ?? 0), 0);
+  const industrialPollutionWorkers = workplaces.reduce((total, life) => total + life.occupants * POLLUTION_WEIGHT[workKind(typeIdOf(inputs, life.buildingId))], 0);
+  const luxuryResidents = homes.filter((home) => specOf(typeIdOf(inputs, home.buildingId)).luxury).reduce((total, home) => total + home.occupants, 0);
 
   return {
     byBuilding,
@@ -212,15 +245,21 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     employed,
     jobsTotal: workplaces.filter((life) => life.complete).reduce((total, life) => total + life.capacity, 0),
     parkingDemand: Math.round(parkingDemand),
-    homesWithoutParking: homes.filter((home) => home.complete && home.nearbyBayIds.length === 0).length,
+    homesWithoutParking: homes.filter((home) => home.complete && home.nearbyBayIds.length === 0 && !home.privateParking).length,
     workplacesWithoutParking: workplaces.filter((life) => life.complete && life.nearbyBayIds.length === 0).length,
     residentCarsWithParking: Math.floor(residentCarsWithParking),
     visitorCarsPerHour,
     busServiceRunning,
     commute: commuteShares(homes, workplaces, busServiceRunning),
-    monthlyIncomeUsd: population * RESIDENT_TAX_PER_MONTH_USD + employed * WORKER_TAX_PER_MONTH_USD,
-    factoryWorkers,
+    monthlyIncomeUsd: (population - luxuryResidents) * RESIDENT_TAX_PER_MONTH_USD + luxuryResidents * LUXURY_RESIDENT_TAX_PER_MONTH_USD + employed * WORKER_TAX_PER_MONTH_USD,
+    industrialPollutionWorkers,
+    water: { supply: Math.round(water.supply), demand: Math.round(water.demand) },
+    power: { supply: Math.round(power.supply * 10) / 10, demand: Math.round(power.demand * 10) / 10 },
   };
+}
+
+function typeIdOf(inputs: LifeInputs, buildingId: number): string {
+  return inputs.buildings.find((building) => building.id === buildingId)!.typeId;
 }
 
 function shareBaysByDemand(byBuilding: Map<number, BuildingLife>): void {
@@ -238,6 +277,11 @@ function shareBaysByDemand(byBuilding: Map<number, BuildingLife>): void {
     for (const life of lives) life.parkingSupply += life.parkingDemand / totalDemand;
   }
   for (const life of byBuilding.values()) {
+    if (life.privateParking) {
+      life.parkingSupply = life.parkingDemand;
+      life.parkingSatisfaction = 1;
+      continue;
+    }
     life.parkingSatisfaction = life.parkingDemand > 0 ? Math.min(1, life.parkingSupply / life.parkingDemand) : life.nearbyBayIds.length > 0 ? 1 : 0;
   }
 }

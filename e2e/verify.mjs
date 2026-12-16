@@ -171,25 +171,25 @@ check((await state()).world.cityName === "Test Harbour", "loading a slot works")
 await tap("report-button");
 await page.waitForTimeout(300);
 check(await page.locator('[data-testid="city-report"]').isVisible(), "report button opens the City Report");
-check((await page.locator(".metric-row").count()) === 11, "City Report lists 11 aspects");
+check((await page.locator(".metric-row").count()) === 13, "City Report lists 13 aspects");
 await page.evaluate(() => {
   window.cityGame.debugState.world.speed = 0;
   const statistics = window.cityGame.debugState.world.statistics;
-  Object.assign(statistics, { workforce: 4600, parkingDemand: 2300, population: 8400, housingCapacity: 9600, jobsTotal: 5200, jobsFilled: 4300, parkingTotal: 2600, parkingUsed: 2450, entertainmentVarietyCount: 4, trafficCongestionPercent: 38, pollutionPercent: 22, povertyPercent: 14 });
-  statistics.services.police = { coveredHomesPercent: 82, capacityPercent: 105 };
-  statistics.services.fire = { coveredHomesPercent: 46, capacityPercent: 100 };
-  statistics.services.health = { coveredHomesPercent: 64, capacityPercent: 58 };
-  statistics.services.education = { coveredHomesPercent: 90, capacityPercent: 96 };
-  statistics.services.parks = { coveredHomesPercent: 35, capacityPercent: 100 };
-  statistics.services.civic = { coveredHomesPercent: 18, capacityPercent: 100 };
-  statistics.services.entertainment = { coveredHomesPercent: 55, capacityPercent: 80 };
+  Object.assign(statistics, { workforce: 4600, parkingDemand: 2300, population: 8400, housingCapacity: 9600, jobsTotal: 5200, jobsFilled: 4300, parkingTotal: 2600, parkingUsed: 2450, entertainmentVarietyCount: 4, trafficCongestionPercent: 38, pollutionPercent: 22, povertyPercent: 14, waterSupply: 2400, waterDemand: 2100, powerSupply: 20, powerDemand: 21 });
+  statistics.services.police = { capacity: 8820, capacityPercent: 105 };
+  statistics.services.fire = { capacity: 8400, capacityPercent: 100 };
+  statistics.services.health = { capacity: 4872, capacityPercent: 58 };
+  statistics.services.education = { capacity: 8064, capacityPercent: 96 };
+  statistics.services.parks = { capacity: 8400, capacityPercent: 100 };
+  statistics.services.civic = { capacity: 8400, capacityPercent: 100 };
+  statistics.services.entertainment = { capacity: 6720, capacityPercent: 80 };
 });
 await page.waitForTimeout(500);
 await page.locator('[data-testid="metric-safety"]').click();
 await page.waitForTimeout(300);
 await shot("10-city-report");
 const reportText = await page.locator('[data-testid="city-report"]').textContent();
-check(reportText.includes("Police covers 82% of homes") && reportText.includes("Fire service covers 46% of homes"), "Safety details mirror police and fire coverage");
+check(reportText.includes("The police can handle 8,820 of 8,400 residents (105%)") && reportText.includes("The fire service can handle 8,400 of 8,400 residents (100%)"), `Safety details mirror police and fire capacity (${reportText})`);
 const reportBox = await page.locator('[data-testid="city-report"]').boundingBox();
 check(reportBox.height < 844 * 0.6, `City Report height ${Math.round(reportBox.height)}px stays compact`);
 const reportClipped = await page.evaluate(() => [...document.querySelectorAll(".metric-name, .metric-value, .metric-grade, .report-header span")].filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.textContent));
@@ -210,6 +210,6 @@ console.log("render info", JSON.stringify(current.renderInfo));
 
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
-process.kill(-server.pid);
+try { process.kill(-server.pid); } catch {}
 console.log(failures.length ? `\n${failures.length} FAILED` : "\nALL CHECKS PASSED");
 process.exit(failures.length ? 1 : 0);

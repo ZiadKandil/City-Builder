@@ -26,6 +26,8 @@ export const ICONS = {
   services: svg('<path d="M3.5 9.5 12 4l8.5 5.5"/><path d="M5.5 9.5v9M9.8 9.5v9M14.2 9.5v9M18.5 9.5v9M3.5 20.5h17"/>'),
   fun: svg('<path d="M4 9.5h16l-1.2 3.2a2 2 0 0 0 0 1.6L20 17.5H4l1.2-3.2a2 2 0 0 0 0-1.6z"/><path d="M14.5 9.5v8" stroke-dasharray="1.6 1.8"/>'),
   places: svg('<path d="M4 20.5V10.5a8 8 0 0 1 16 0v10"/><path d="M8 20.5v-8a4 4 0 0 1 8 0v8M2.5 20.5h19"/>'),
+  utilities: svg('<path d="M13 3.5 6 13.5h5l-1 7 7-10h-5z"/>'),
+  water: svg('<path d="M12 3.5c3.2 4.2 5.5 7.4 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2.8 2.3-6 5.5-10.2z"/>'),
   save: svg('<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>'),
   folder: svg('<path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.3l2 2.3H19a1.5 1.5 0 0 1 1.5 1.5v9.7A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5z"/>'),
   home: svg('<path d="M4 11 12 4.5 20 11M6 9.5v10h12v-10"/>'),

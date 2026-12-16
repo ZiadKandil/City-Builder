@@ -10,7 +10,7 @@ describe("world rankings", () => {
 
   it("raises the player when the city is happy", () => {
     const statistics = { ...createEmptyStatistics(), population: 5000, housingCapacity: 5500, jobsTotal: 3000, jobsFilled: 2700, parkingTotal: 2000, parkingUsed: 1200, entertainmentVarietyCount: 9 };
-    for (const kind of SERVICE_KINDS) statistics.services[kind] = { coveredHomesPercent: 98, capacityPercent: 120 };
+    for (const kind of SERVICE_KINDS) statistics.services[kind] = { capacity: 12000, capacityPercent: 120 };
     const table = buildRankingTable("Testville", statistics, 0);
     expect(table.playerOverallRank).toBeLessThan(5);
   });
@@ -23,12 +23,12 @@ describe("world rankings", () => {
 });
 
 describe("safest city ranking", () => {
-  it("drops when police and fire cover few homes", () => {
+  it("drops when police and fire can handle few residents", () => {
     const statistics = { ...createEmptyStatistics(), population: 5000, housingCapacity: 5500 };
-    for (const kind of SERVICE_KINDS) statistics.services[kind] = { coveredHomesPercent: 98, capacityPercent: 120 };
+    for (const kind of SERVICE_KINDS) statistics.services[kind] = { capacity: 12000, capacityPercent: 120 };
     const safe = buildRankingTable("A", statistics, 0).playerSafetyRank;
-    statistics.services.police = { coveredHomesPercent: 10, capacityPercent: 100 };
-    statistics.services.fire = { coveredHomesPercent: 10, capacityPercent: 100 };
+    statistics.services.police = { capacity: 500, capacityPercent: 10 };
+    statistics.services.fire = { capacity: 500, capacityPercent: 10 };
     expect(buildRankingTable("A", statistics, 0).playerSafetyRank).toBeGreaterThan(safe);
   });
 });

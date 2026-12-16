@@ -1,6 +1,9 @@
 import type { BuildingModel } from "./modelKit";
 import { apartmentBuilding, apartmentTower, bank, cornerShops, factory, officeBlock, supermarket } from "./homeAndWorkModels";
 import { cityHall, communityCentre, fireStation, hospital, park, policeStation, school } from "./civicModels";
+import { carPlant, chemicalPlant, foodProcessing, logisticsDepot, recyclingCentre, steelMill, warehouse, workshop } from "./industryModels";
+import { gatedCompound, officeSkyscraper, residentialSkyscraper, techPark, villa } from "./towerAndLuxuryModels";
+import { gasPowerPlant, pumpingStation, solarFarm, waterTower, waterTreatment, windTurbine } from "./utilityModels";
 import { bakery, bowlingArcade, cafe, cinema, clockTower, fountainPlaza, gymSports, museum, observationTower, restaurant, shoppingMall, theatre } from "./leisureModels";
 
 export const MODEL_VARIANTS = 4;
@@ -32,9 +35,28 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "fountain-plaza": () => fountainPlaza(),
   "clock-tower": () => clockTower(),
   "observation-tower": () => observationTower(),
+  "residential-skyscraper": residentialSkyscraper,
+  villa,
+  "gated-compound": () => gatedCompound(),
+  "office-skyscraper": officeSkyscraper,
+  "tech-park": () => techPark(),
+  workshop: () => workshop(),
+  warehouse,
+  "logistics-depot": () => logisticsDepot(),
+  "food-processing": () => foodProcessing(),
+  "recycling-centre": () => recyclingCentre(),
+  "chemical-plant": () => chemicalPlant(),
+  "steel-mill": () => steelMill(),
+  "car-plant": () => carPlant(),
+  "water-tower": () => waterTower(),
+  "pumping-station": () => pumpingStation(),
+  "water-treatment": () => waterTreatment(),
+  "wind-turbine": () => windTurbine(),
+  "solar-farm": () => solarFarm(),
+  "gas-power-plant": () => gasPowerPlant(),
 };
 
-const VARIED_TYPES = new Set(["apartment-building", "apartment-tower", "corner-shops", "supermarket", "office-block", "park", "cafe", "restaurant"]);
+const VARIED_TYPES = new Set(["apartment-building", "apartment-tower", "corner-shops", "supermarket", "office-block", "park", "cafe", "restaurant", "residential-skyscraper", "office-skyscraper", "villa", "warehouse"]);
 const cache = new Map<string, BuildingModel>();
 
 export function modelVariant(typeId: string, variant: number): number {

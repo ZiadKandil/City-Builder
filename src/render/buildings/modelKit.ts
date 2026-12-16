@@ -119,6 +119,14 @@ export class ModelKit {
     this.track(y + depth / 2);
   }
 
+  tiltedBlade(cx: number, cy: number, cz: number, angleRadians: number, length: number, colour: number | Color): void {
+    const geometry = new BoxGeometry(0.9, length, 0.3);
+    geometry.rotateZ(-angleRadians);
+    geometry.translate(cx, cy, cz);
+    this.add(geometry, colour);
+    this.track(cy + length / 2);
+  }
+
   cylinder(cx: number, cz: number, radiusTop: number, radiusBottom: number, bottom: number, height: number, colour: number | Color, segments = 12): void {
     const geometry = new CylinderGeometry(radiusTop, radiusBottom, height, segments);
     geometry.translate(cx, bottom + height / 2, cz);

@@ -14,14 +14,18 @@ function wellRunCity(): CityStatistics {
   statistics.trafficCongestionPercent = 10;
   statistics.pollutionPercent = 12;
   statistics.povertyPercent = 5;
-  for (const kind of SERVICE_KINDS) statistics.services[kind] = { coveredHomesPercent: 95, capacityPercent: 110 };
+  statistics.waterSupply = 3000;
+  statistics.waterDemand = 2400;
+  statistics.powerSupply = 30;
+  statistics.powerDemand = 22;
+  for (const kind of SERVICE_KINDS) statistics.services[kind] = { capacity: 11000, capacityPercent: 110 };
   return statistics;
 }
 
 describe("city metrics", () => {
   it("reports every aspect without scores when nobody lives in the city", () => {
     const metrics = computeCityMetrics(createEmptyStatistics());
-    expect(metrics).toHaveLength(11);
+    expect(metrics).toHaveLength(13);
     expect(metrics.every((entry) => entry.score === null && entry.grade === "none")).toBe(true);
     expect(overallHappiness(metrics)).toBeNull();
   });
@@ -29,27 +33,27 @@ describe("city metrics", () => {
   it("safety mirrors police and fire coverage", () => {
     const statistics = wellRunCity();
     const goodSafety = metricById(computeCityMetrics(statistics), "safety").score!;
-    statistics.services.police = { coveredHomesPercent: 20, capacityPercent: 100 };
+    statistics.services.police = { capacity: 2000, capacityPercent: 20 };
     const noPolice = metricById(computeCityMetrics(statistics), "safety").score!;
-    statistics.services.fire = { coveredHomesPercent: 0, capacityPercent: 0 };
+    statistics.services.fire = { capacity: 0, capacityPercent: 0 };
     const noPoliceOrFire = metricById(computeCityMetrics(statistics), "safety").score!;
     expect(goodSafety).toBeGreaterThanOrEqual(90);
     expect(noPolice).toBeLessThan(goodSafety);
     expect(noPoliceOrFire).toBeLessThan(noPolice);
   });
 
-  it("health mirrors hospital coverage and capacity", () => {
+  it("health mirrors how many residents hospitals can handle", () => {
     const statistics = wellRunCity();
-    statistics.services.health = { coveredHomesPercent: 90, capacityPercent: 40 };
+    statistics.services.health = { capacity: 4000, capacityPercent: 40 };
     const health = metricById(computeCityMetrics(statistics), "health");
     expect(health.score).toBe(40);
     expect(health.grade).toBe("poor");
-    expect(health.details[0]).toContain("40% of needed capacity");
+    expect(health.details[0]).toBe("Hospital care can handle 4,000 of 10,000 residents (40%).");
   });
 
   it("a well-run city is happy, and its weakest aspect is found", () => {
     const statistics = wellRunCity();
-    statistics.services.education = { coveredHomesPercent: 10, capacityPercent: 100 };
+    statistics.services.education = { capacity: 1000, capacityPercent: 10 };
     const metrics = computeCityMetrics(statistics);
     expect(overallHappiness(metrics)!).toBeGreaterThan(70);
     expect(weakestMetric(metrics)!.id).toBe("education");

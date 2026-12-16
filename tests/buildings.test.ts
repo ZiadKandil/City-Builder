@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { proposeBuilding, type BuildingProposal } from "../src/sim/buildings/buildingPlacement";
 import { constructionMinutes, footprintTiles, rotateClockwise, type Building } from "../src/sim/buildings/buildingTypes";
-import { influenceSummary } from "../src/sim/buildings/serviceCoverage";
+import { capacitySummary, MINIMUM_STAFFED_SHARE } from "../src/sim/buildings/serviceCoverage";
 import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade } from "../src/sim/roads/roadEditing";
 import { NORTH, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { Simulation } from "../src/sim/simulation";
@@ -61,10 +61,12 @@ describe("placing buildings", () => {
     expect(north.costUsd).toBe(85_000);
   });
 
-  it("refuses roads, the highway, other buildings and places without a road", () => {
+  it("refuses roads, the highway and other buildings but allows places without a road", () => {
     const simulation = newSimulation();
     expect(propose(simulation, "apartment-building", [0, 0]).reason).toMatch(/road is in the way/);
-    expect(propose(simulation, "apartment-building", [0, 8]).reason).toMatch(/face a road/);
+    const remote = propose(simulation, "apartment-building", [0, 8]);
+    expect(remote.valid).toBe(true);
+    expect(remote.warning).toMatch(/No road/);
     expect(propose(simulation, "park", [0, -14]).reason).toMatch(/highway/);
     place(simulation, "apartment-building", [0, 1]);
     const overlapping = propose(simulation, "office-block", [1, 1]);
@@ -72,11 +74,12 @@ describe("placing buildings", () => {
     expect(overlapping.blockingBuildings).toHaveLength(1);
   });
 
-  it("refuses an entrance turned away from the road", () => {
+  it("allows an entrance turned away from the road but warns about it", () => {
     const simulation = newSimulation();
     const turned = propose(simulation, "apartment-building", [0, 1], { facing: SOUTH });
-    expect(turned.valid).toBe(false);
-    expect(turned.reason).toMatch(/face a road/);
+    expect(turned.valid).toBe(true);
+    expect(turned.warning).toMatch(/No road/);
+    expect(propose(simulation, "apartment-building", [0, 1]).warning).toBeNull();
   });
 
   it("keeps a front yard clear of a wide avenue", () => {
@@ -151,19 +154,17 @@ describe("construction, moving and undo", () => {
   });
 });
 
-describe("influence zones", () => {
-  it("reports homes inside the zone and city coverage", () => {
+describe("service capacity", () => {
+  it("measures how many residents a service can handle, wherever it is", () => {
     const simulation = newSimulation();
-    const near = place(simulation, "apartment-building", [0, 1]);
     buildRoad(simulation, [20, -6], [40, -6]);
-    const far = place(simulation, "apartment-building", [30, -5]);
-    const police = place(simulation, "police-station", [4, 1]);
+    const police = place(simulation, "police-station", [30, -5]);
     finishConstruction(simulation);
-    const summary = influenceSummary(police, simulation.buildings.all(), simulation.world.elapsedGameMinutes)!;
-    expect(summary.homesInRange.map((home) => home.id)).toEqual([near.id]);
-    expect(summary.homesOutOfRange.map((home) => home.id)).toEqual([far.id]);
-    expect(summary.cityCoveragePercent).toBe(50);
-    expect(simulation.world.statistics.services.police.coveredHomesPercent).toBe(50);
+    const summary = capacitySummary(police, simulation.buildings.all(), simulation.world.elapsedGameMinutes, 1000)!;
+    expect(summary.kind).toBe("police");
+    expect(summary.handlesResidents).toBe(Math.round(summary.fullyStaffedResidents * MINIMUM_STAFFED_SHARE));
+    expect(summary.capacityPercent).toBe(Math.round((summary.handlesResidents / 1000) * 100));
+    expect(simulation.world.statistics.services.police.capacity).toBe(summary.handlesResidents);
     expect(simulation.world.statistics.jobsTotal).toBe(50);
   });
 });

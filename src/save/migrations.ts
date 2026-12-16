@@ -1,5 +1,5 @@
 import { CURRENT_SAVE_VERSION, type SaveFile } from "./saveSchema";
-import { createEmptyCityLifeStatistics, createEmptyServiceCoverage } from "../sim/worldState";
+import { createEmptyCityLifeStatistics, createEmptyServiceCoverage, createEmptyUtilityStatistics, SERVICE_KINDS } from "../sim/worldState";
 import { isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../sim/highway/highwayLayout";
 import { NORTH, SOUTH } from "../sim/roads/roadTypes";
 
@@ -58,6 +58,15 @@ function addCityLife(save: Record<string, unknown>): Record<string, unknown> {
   return save;
 }
 
+function addCapacityServicesAndUtilities(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { statistics: Record<string, unknown> };
+  const services = createEmptyServiceCoverage();
+  const older = (world.statistics.services ?? {}) as Record<string, { capacityPercent?: number }>;
+  for (const kind of SERVICE_KINDS) services[kind].capacityPercent = older[kind]?.capacityPercent ?? 0;
+  world.statistics = { ...createEmptyUtilityStatistics(), ...world.statistics, services };
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -65,6 +74,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   4: clearHighwayCorridor,
   5: addBuildings,
   6: addCityLife,
+  7: addCapacityServicesAndUtilities,
 };
 
 export class SaveTooNewError extends Error {

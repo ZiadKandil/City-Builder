@@ -86,13 +86,13 @@ check(await confirmEnabled(), "dragging back beside the road makes it valid agai
 await tap("placement-rotate");
 await pause(200);
 cardText = await textOf("placement-card");
-check(!(await confirmEnabled()) && cardText.includes("entrance must face a road"), `turning the entrance away from the road is refused (${cardText})`);
+check((await confirmEnabled()) && cardText.includes("No road at the entrance"), `turning the entrance away from the road is allowed with a warning (${cardText})`);
 await shot("b04-rotated-away");
 for (let turn = 0; turn < 3; turn++) {
   await tap("placement-rotate");
   await pause(150);
 }
-check(await confirmEnabled(), "turning back to the road is allowed");
+check((await confirmEnabled()) && !(await textOf("placement-card")).includes("No road"), "turning back to the road clears the warning");
 
 await tap("placement-confirm");
 await pause(300);
@@ -150,10 +150,10 @@ await tap("tool-police-station");
 await pause(200);
 await tapTile(35, 5);
 cardText = await textOf("placement-card");
-check(cardText.includes("Reaches 1 home"), `placing a police station shows its reach (${cardText})`);
+check(cardText.includes("Police:"), `placing a police station shows how many residents the police can handle (${cardText})`);
 await lookAt(40 * 16, 8 * 16, 380, 2);
 await pause(300);
-await shot("b08-influence-placing");
+await shot("b08-capacity-placing");
 await lookAt(36 * 16, 6 * 16, 260, 2);
 await pause(300);
 await tap("placement-confirm");
@@ -171,8 +171,8 @@ await tapTile(police.x, police.z);
 await lookAt(44 * 16, 8 * 16, 420, 2);
 await pause(300);
 cardText = await textOf("building-card");
-check(cardText.includes("Police Station") && cardText.includes("Reaches"), `a selected police station shows its reach (${cardText})`);
-await shot("b09-influence-selected");
+check(cardText.includes("Police Station") && cardText.includes("Handles") && cardText.includes("residents"), `a selected police station shows how many residents it handles (${cardText})`);
+await shot("b09-capacity-selected");
 
 await closeCards();
 const firstWiden = await page.evaluate(() => window.cityGame.debugWidenConnectedRoad(36, 4));

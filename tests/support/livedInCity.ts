@@ -28,6 +28,15 @@ export function placeFinished(simulation: Simulation, typeId: string, anchor: [n
   return proposal.building.id;
 }
 
+export const UTILITIES_LAYOUT: Array<[string, [number, number]]> = [
+  ["pumping-station", [0, -2]],
+  ["solar-farm", [6, -2]],
+];
+
+export function addUtilities(simulation: Simulation): number {
+  return UTILITIES_LAYOUT.filter(([typeId, anchor]) => placeFinished(simulation, typeId, anchor) !== null).length;
+}
+
 export const LIVED_IN_LAYOUT: Array<[string, [number, number]]> = [
   ["apartment-building", [2, 1]],
   ["apartment-building", [5, 1]],
@@ -37,17 +46,17 @@ export const LIVED_IN_LAYOUT: Array<[string, [number, number]]> = [
   ["police-station", [10, 6]],
   ["fire-station", [13, 6]],
   ["school", [19, 2]],
-  ["hospital", [19, 13]],
+  ["hospital", [22, 2]],
   ["cafe", [1, 4]],
-  ["cinema", [3, 10]],
-  ["factory", [11, 11]],
+  ["cinema", [25, 0]],
+  ["factory", [6, 4]],
   ["apartment-building", [2, 14]],
   ["apartment-building", [5, 14]],
 ];
 
 export function livedInCity(seed = 42): { simulation: Simulation; placed: number } {
   const simulation = simulationWithRoads(gridCity(3, 8), seed);
-  let placed = 0;
+  let placed = addUtilities(simulation);
   for (const [typeId, anchor] of LIVED_IN_LAYOUT) if (placeFinished(simulation, typeId, anchor) !== null) placed++;
   return { simulation, placed };
 }

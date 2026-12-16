@@ -1,86 +1,86 @@
 import { SERVICE_KINDS, type ServiceCoverage, type ServiceKind } from "../worldState";
-import { buildingCentre, definitionOf, influenceRadiusMetres, isComplete, specOf, type Building, type InfluenceKind } from "./buildingTypes";
+import { definitionOf, isComplete, specOf, type Building, type InfluenceKind } from "./buildingTypes";
 
 export interface BuildingTotals {
   housingCapacity: number;
   jobsTotal: number;
   upkeepUsd: number;
-  services: Record<ServiceKind, ServiceCoverage>;
   entertainmentVarietyCount: number;
   completedCount: number;
   underConstructionCount: number;
 }
 
-export interface InfluenceSummary {
-  kind: InfluenceKind;
-  radiusMetres: number;
-  homesInRange: Building[];
-  homesOutOfRange: Building[];
-  residentsInRange: number;
-  servesResidents: number;
-  cityCoveragePercent: number | null;
+export interface CapacitySummary {
+  kind: ServiceKind;
+  handlesResidents: number;
+  fullyStaffedResidents: number;
+  cityHandlesResidents: number;
+  cityResidents: number;
+  capacityPercent: number | null;
 }
+
+export const MINIMUM_STAFFED_SHARE = 0.25;
 
 export function residentsOf(building: Building): number {
   return definitionOf(building.typeId).residents ?? 0;
 }
 
-function isHome(building: Building): boolean {
-  return residentsOf(building) > 0;
+export function serviceKindOf(influence: InfluenceKind | null): ServiceKind | null {
+  if (influence === null || influence === "transport") return null;
+  return influence;
 }
 
-function withinReach(service: Pick<Building, "typeId" | "facing" | "x" | "z">, home: Building, radiusMetres: number): boolean {
-  const from = buildingCentre(service);
-  const to = buildingCentre(home);
-  return Math.hypot(from.x - to.x, from.z - to.z) <= radiusMetres;
+export function staffedShare(building: Building): number {
+  const jobs = definitionOf(building.typeId).jobs ?? 0;
+  if (jobs <= 0) return 1;
+  return MINIMUM_STAFFED_SHARE + (1 - MINIMUM_STAFFED_SHARE) * Math.min(1, (building.occupants ?? 0) / jobs);
+}
+
+export function residentsHandled(building: Building): number {
+  return Math.round(specOf(building.typeId).servesResidents * staffedShare(building));
 }
 
 export function computeBuildingTotals(buildings: Iterable<Building>, elapsedMinutes: number): BuildingTotals {
   const all = [...buildings];
   const complete = all.filter((building) => isComplete(building, elapsedMinutes));
-  const homes = complete.filter(isHome);
-  const totalResidents = homes.reduce((total, home) => total + residentsOf(home), 0);
-  const services = {} as Record<ServiceKind, ServiceCoverage>;
-  for (const kind of SERVICE_KINDS) {
-    const providers = complete.filter((building) => specOf(building.typeId).influence === kind);
-    const covered = homes.filter((home) => providers.some((provider) => withinReach(provider, home, influenceRadiusMetres(provider.typeId))));
-    const coveredResidents = covered.reduce((total, home) => total + residentsOf(home), 0);
-    const capacity = providers.reduce((total, provider) => total + specOf(provider.typeId).servesResidents, 0);
-    services[kind] = {
-      coveredHomesPercent: totalResidents > 0 ? (coveredResidents / totalResidents) * 100 : 0,
-      capacityPercent: totalResidents > 0 ? Math.min(100, (capacity / totalResidents) * 100) : providers.length > 0 ? 100 : 0,
-    };
-  }
   const venueKinds = new Set(complete.filter((building) => specOf(building.typeId).entertainmentVenue).map((building) => building.typeId));
   return {
-    housingCapacity: totalResidents,
+    housingCapacity: complete.reduce((total, building) => total + residentsOf(building), 0),
     jobsTotal: complete.reduce((total, building) => total + (definitionOf(building.typeId).jobs ?? 0), 0),
     upkeepUsd: all.reduce((total, building) => total + definitionOf(building.typeId).upkeepMonthlyUsd, 0),
-    services,
     entertainmentVarietyCount: venueKinds.size,
     completedCount: complete.length,
     underConstructionCount: all.length - complete.length,
   };
 }
 
-export function influenceSummary(source: Pick<Building, "id" | "typeId" | "facing" | "x" | "z">, buildings: Iterable<Building>, elapsedMinutes: number): InfluenceSummary | null {
-  const kind = specOf(source.typeId).influence;
-  const radiusMetres = influenceRadiusMetres(source.typeId);
-  if (!kind || radiusMetres <= 0) return null;
-  const all = [...buildings].filter((building) => building.id !== source.id);
-  const homes = all.filter(isHome);
-  const homesInRange = homes.filter((home) => withinReach(source, home, radiusMetres));
-  const otherProviders = all.filter((building) => specOf(building.typeId).influence === kind && isComplete(building, elapsedMinutes));
-  const homesOutOfRange = homes.filter((home) => !homesInRange.includes(home) && !otherProviders.some((provider) => withinReach(provider, home, influenceRadiusMetres(provider.typeId))));
-  const totalResidents = homes.reduce((total, home) => total + residentsOf(home), 0);
-  const coveredResidents = homes.filter((home) => !homesOutOfRange.includes(home)).reduce((total, home) => total + residentsOf(home), 0);
+export function serviceCapacities(buildings: Iterable<Building>, elapsedMinutes: number, residents: number): Record<ServiceKind, ServiceCoverage> {
+  const services = {} as Record<ServiceKind, ServiceCoverage>;
+  for (const kind of SERVICE_KINDS) services[kind] = { capacity: 0, capacityPercent: 0 };
+  for (const building of buildings) {
+    const kind = serviceKindOf(specOf(building.typeId).influence);
+    if (!kind || !isComplete(building, elapsedMinutes)) continue;
+    services[kind].capacity += residentsHandled(building);
+  }
+  for (const kind of SERVICE_KINDS) {
+    const service = services[kind];
+    service.capacityPercent = residents > 0 ? Math.round((service.capacity / residents) * 100) : service.capacity > 0 ? 100 : 0;
+  }
+  return services;
+}
+
+export function capacitySummary(source: Building, buildings: Iterable<Building>, elapsedMinutes: number, residents: number): CapacitySummary | null {
+  const kind = serviceKindOf(specOf(source.typeId).influence);
+  if (!kind) return null;
+  const others = [...buildings].filter((building) => building.id !== source.id);
+  const handles = residentsHandled(source);
+  const cityHandles = serviceCapacities(others, elapsedMinutes, residents)[kind].capacity + handles;
   return {
     kind,
-    radiusMetres,
-    homesInRange,
-    homesOutOfRange,
-    residentsInRange: homesInRange.reduce((total, home) => total + residentsOf(home), 0),
-    servesResidents: specOf(source.typeId).servesResidents,
-    cityCoveragePercent: totalResidents > 0 ? Math.round((coveredResidents / totalResidents) * 100) : null,
+    handlesResidents: handles,
+    fullyStaffedResidents: specOf(source.typeId).servesResidents,
+    cityHandlesResidents: cityHandles,
+    cityResidents: residents,
+    capacityPercent: residents > 0 ? Math.round((cityHandles / residents) * 100) : null,
   };
 }

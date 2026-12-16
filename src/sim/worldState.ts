@@ -11,12 +11,12 @@ export interface CameraState {
   rotationQuarterTurns: number;
 }
 
-export type ServiceKind = "police" | "fire" | "health" | "education" | "parks" | "civic" | "entertainment";
+export type ServiceKind = "police" | "fire" | "health" | "education" | "parks" | "civic" | "entertainment" | "banking";
 
-export const SERVICE_KINDS: ServiceKind[] = ["police", "fire", "health", "education", "parks", "civic", "entertainment"];
+export const SERVICE_KINDS: ServiceKind[] = ["police", "fire", "health", "education", "parks", "civic", "entertainment", "banking"];
 
 export interface ServiceCoverage {
-  coveredHomesPercent: number;
+  capacity: number;
   capacityPercent: number;
 }
 
@@ -43,6 +43,10 @@ export interface CityStatistics {
   commuteWalkPercent: number;
   commuteCarPercent: number;
   commuteBusPercent: number;
+  waterSupply: number;
+  waterDemand: number;
+  powerSupply: number;
+  powerDemand: number;
 }
 
 export interface WorldState {
@@ -76,6 +80,7 @@ export function createEmptyStatistics(): CityStatistics {
     pollutionPercent: 0,
     povertyPercent: 0,
     ...createEmptyCityLifeStatistics(),
+    ...createEmptyUtilityStatistics(),
   };
 }
 
@@ -83,9 +88,13 @@ export function createEmptyCityLifeStatistics(): Pick<CityStatistics, "workforce
   return { workforce: 0, parkingDemand: 0, circlingDrivers: 0, homesWithoutParking: 0, commuteWalkPercent: 0, commuteCarPercent: 0, commuteBusPercent: 0 };
 }
 
+export function createEmptyUtilityStatistics(): Pick<CityStatistics, "waterSupply" | "waterDemand" | "powerSupply" | "powerDemand"> {
+  return { waterSupply: 0, waterDemand: 0, powerSupply: 0, powerDemand: 0 };
+}
+
 export function createEmptyServiceCoverage(): Record<ServiceKind, ServiceCoverage> {
   const services = {} as Record<ServiceKind, ServiceCoverage>;
-  for (const kind of SERVICE_KINDS) services[kind] = { coveredHomesPercent: 0, capacityPercent: 0 };
+  for (const kind of SERVICE_KINDS) services[kind] = { capacity: 0, capacityPercent: 0 };
   return services;
 }
 

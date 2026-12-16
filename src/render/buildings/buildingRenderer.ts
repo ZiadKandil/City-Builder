@@ -1,6 +1,5 @@
-import { BoxGeometry, CircleGeometry, Color, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, RingGeometry, type Scene } from "three";
+import { BoxGeometry, Color, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, type Scene } from "three";
 import { buildingCentre, constructionProgress, footprintSize, lotRectangle, solidRectangle, specOf, type Building, type InfluenceKind } from "../../sim/buildings/buildingTypes";
-import type { InfluenceSummary } from "../../sim/buildings/serviceCoverage";
 import { EAST, NORTH, WEST, type Direction } from "../../sim/roads/roadTypes";
 import { buildingModel, hasModel, modelKey } from "./buildingModels";
 import { ConstructionSite } from "./constructionSite";
@@ -15,7 +14,7 @@ export const INFLUENCE_COLOURS: Record<InfluenceKind, number> = {
   parks: 0x3f9b4a,
   civic: 0x8a5cc9,
   entertainment: 0xd6449a,
-  prosperity: 0xc9a227,
+  banking: 0xc9a227,
   transport: 0x3a8fa6,
 };
 
@@ -63,7 +62,6 @@ export class BuildingRenderer {
   private ghost: Group | null = null;
   private selection: Group | null = null;
   private blockers: Group | null = null;
-  private influence: Group | null = null;
 
   constructor(scene: Scene) {
     this.root.name = "buildings";
@@ -262,28 +260,4 @@ export class BuildingRenderer {
     this.overlayRoot.add(group);
   }
 
-  showInfluence(source: Building | null, summary: InfluenceSummary | null): void {
-    this.influence = this.clearOverlay(this.influence);
-    if (!source || !summary) return;
-    const group = new Group();
-    const colour = INFLUENCE_COLOURS[summary.kind];
-    const centre = buildingCentre(source);
-    const fill = new Mesh(new CircleGeometry(summary.radiusMetres, 72), new MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.13, depthWrite: false, side: DoubleSide }));
-    fill.rotation.x = -Math.PI / 2;
-    fill.position.set(centre.x, 0.2, centre.z);
-    fill.renderOrder = 3;
-    const ring = new Mesh(new RingGeometry(summary.radiusMetres - 1.1, summary.radiusMetres, 96), new MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.85, depthWrite: false, side: DoubleSide }));
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(centre.x, 0.22, centre.z);
-    ring.renderOrder = 3;
-    for (const mesh of [fill, ring]) {
-      mesh.userData.ownsGeometry = true;
-      mesh.userData.ownsMaterial = true;
-      group.add(mesh);
-    }
-    for (const home of summary.homesInRange) group.add(this.outline(home, 0x35c46a, 0.18));
-    for (const home of summary.homesOutOfRange) group.add(this.outline(home, 0xe8473a, 0.18));
-    this.influence = group;
-    this.overlayRoot.add(group);
-  }
 }
