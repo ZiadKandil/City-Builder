@@ -1,6 +1,6 @@
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rectangle } from "./roadFootprint";
 import { cityGatePillarRectangles } from "./cityGateLayout";
-import { junctionSpacingProblem, parkingBaysOf, type RoadView } from "./roadLayout";
+import { junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
 import { findTool } from "../catalog";
@@ -89,7 +89,23 @@ export function defaultPavementFor(kind: RoadKind): boolean {
   return kind !== "small-street";
 }
 
-export type TrafficControl = "traffic-light" | "crosswalk";
+export type TrafficControl = "traffic-light" | "crosswalk" | "roundabout" | "u-turn" | "bus-bay";
+
+export const TRAFFIC_CONTROL_NAMES: Record<TrafficControl, string> = {
+  "traffic-light": "Traffic Lights",
+  crosswalk: "Crosswalk",
+  roundabout: "Roundabout",
+  "u-turn": "U-Turn",
+  "bus-bay": "Bus Bay",
+};
+
+const TRAFFIC_CONTROL_SUMMARIES: Record<TrafficControl, string> = {
+  "traffic-light": "Signals for cars",
+  crosswalk: "Pedestrians get priority; cars stop for anyone waiting",
+  roundabout: "Cars circle anticlockwise and give way to traffic already on the ring",
+  "u-turn": "A gap in the median lets cars turn back after giving way",
+  "bus-bay": "Buses pull in off the lane here so traffic keeps moving",
+};
 
 function trafficControlTool(control: TrafficControl): { costUsd: number; upkeepMonthlyUsd: number } {
   const tool = findTool(control);
@@ -101,14 +117,75 @@ function catalogPrice(toolId: string): { costUsd: number; upkeepMonthlyUsd: numb
   return { costUsd: tool?.costUsd ?? 0, upkeepMonthlyUsd: tool?.upkeepMonthlyUsd ?? 0 };
 }
 
+export function hasTrafficControl(tile: RoadTile, control: TrafficControl): boolean {
+  if (control === "traffic-light") return !!tile.trafficLights;
+  if (control === "crosswalk") return !!tile.crossing;
+  if (control === "roundabout") return !!tile.roundabout;
+  if (control === "u-turn") return !!tile.uTurn;
+  return !!tile.busBay;
+}
+
+function withTrafficControl(tile: RoadTile, control: TrafficControl, present: boolean): RoadTile {
+  if (control === "traffic-light") return { ...tile, trafficLights: present };
+  if (control === "crosswalk") return { ...tile, crossing: present };
+  if (control === "roundabout") return { ...tile, roundabout: present, trafficLights: present ? false : tile.trafficLights };
+  if (control === "u-turn") return { ...tile, uTurn: present };
+  return { ...tile, busBay: present };
+}
+
+export const TRAFFIC_CONTROLS: TrafficControl[] = ["traffic-light", "crosswalk", "roundabout", "u-turn", "bus-bay"];
+
 export function tileUpkeepUsd(tile: RoadTile): number {
-  const controls =
-    (tile.trafficLights ? trafficControlTool("traffic-light").upkeepMonthlyUsd : 0) +
-    (tile.crossing ? trafficControlTool("crosswalk").upkeepMonthlyUsd : 0) +
+  let controls =
     (tile.cityGate ? catalogPrice("city-gate").upkeepMonthlyUsd : 0) +
     (isHighwayConnection(tile) ? catalogPrice("slip-roads").upkeepMonthlyUsd : 0) +
     (tile.underpass ? catalogPrice(tile.underpass).upkeepMonthlyUsd : 0);
+  for (const control of TRAFFIC_CONTROLS) if (hasTrafficControl(tile, control)) controls += trafficControlTool(control).upkeepMonthlyUsd;
   return BASE_UPKEEP_USD[tile.kind] + (tile.pavement ? 1 : 0) + (tile.parking ? 3 : 0) + (tile.lanesPerDirection - MIN_LANES_PER_DIRECTION[tile.kind]) * 3 + controls;
+}
+
+function straightTileProblem(tile: RoadTile): string | null {
+  if (tile.underpass) return "Not on a bridge or in a tunnel.";
+  if (isHighwayConnection(tile)) return "Not on the slip roads to the highway.";
+  return null;
+}
+
+const ROUNDABOUT_MINIMUM_SPACING_TILES = 3;
+
+function roundaboutProblem(view: RoadView, tile: RoadTile | undefined): string | null {
+  if (!tile || armDirections(tile.connections).length < 3) return "Roundabouts go on a junction. Tap where three or four roads meet.";
+  if (tile.roundabout) return "This junction is already a roundabout.";
+  const tooWide = tile.kind === "avenue" || tile.lanesPerDirection > 1 || armDirections(tile.connections).some((direction) => {
+    const neighbour = neighbourOf(view, tile, direction);
+    return !!neighbour && (neighbour.kind === "avenue" || neighbour.lanesPerDirection > 1);
+  });
+  if (tooWide) return "Roundabouts fit junctions of streets with one lane each way. Avenues and widened roads need traffic lights.";
+  for (let dz = -ROUNDABOUT_MINIMUM_SPACING_TILES + 1; dz < ROUNDABOUT_MINIMUM_SPACING_TILES; dz++) {
+    for (let dx = -ROUNDABOUT_MINIMUM_SPACING_TILES + 1; dx < ROUNDABOUT_MINIMUM_SPACING_TILES; dx++) {
+      if ((dx !== 0 || dz !== 0) && view.get(tile.x + dx, tile.z + dz)?.roundabout) return `Too close to another roundabout. Leave ${ROUNDABOUT_MINIMUM_SPACING_TILES} tiles between them so queues do not lock up.`;
+    }
+  }
+  return null;
+}
+
+function uTurnProblem(view: RoadView, tile: RoadTile | undefined): string | null {
+  if (!tile || !isStraight(tile.connections) || tile.kind !== "avenue") return "U-turns go on a straight piece of avenue, through its median.";
+  if (tile.uTurn) return "There is already a U-turn here.";
+  if (tile.crossing || tile.cityGate || tile.busBay) return "Keep U-turns away from crosswalks, bus bays and the City Gate.";
+  const unevenNeighbour = armDirections(tile.connections).some((direction) => {
+    const neighbour = neighbourOf(view, tile, direction);
+    return !!neighbour && isStraight(neighbour.connections) && (neighbour.kind !== "avenue" || neighbour.lanesPerDirection !== tile.lanesPerDirection);
+  });
+  if (unevenNeighbour) return "Put the U-turn where the avenue keeps the same width on both sides.";
+  return straightTileProblem(tile);
+}
+
+function busBayProblem(tile: RoadTile | undefined): string | null {
+  if (!tile || !isStraight(tile.connections)) return "Bus bays go on a straight piece of road, away from junctions and bends.";
+  if (tile.busBay) return "There is already a bus bay here.";
+  if (!tile.pavement) return "Bus bays need a pavement so passengers can wait.";
+  if (tile.crossing || tile.cityGate || tile.uTurn) return "Keep bus bays away from crosswalks, U-turns and the City Gate.";
+  return straightTileProblem(tile);
 }
 
 export function trafficControlProblem(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): string | null {
@@ -116,20 +193,25 @@ export function trafficControlProblem(view: RoadView, coordinate: TileCoordinate
   if (control === "traffic-light") {
     if (!tile || armDirections(tile.connections).length < 3) return "Traffic lights go on a junction. Tap where three or four roads meet.";
     if (tile.trafficLights) return "This junction already has traffic lights.";
+    if (tile.roundabout) return "This junction is a roundabout. Remove it first from the road card.";
     return null;
   }
+  if (control === "roundabout") return roundaboutProblem(view, tile);
+  if (control === "u-turn") return uTurnProblem(view, tile);
+  if (control === "bus-bay") return busBayProblem(tile);
   if (!tile || !isStraight(tile.connections)) return "Crosswalks go on a straight piece of road, away from junctions and bends.";
   if (tile.crossing) return "There is already a crosswalk here.";
+  if (tile.busBay || tile.uTurn) return "Keep crosswalks away from bus bays and U-turns.";
   return null;
 }
 
 export function proposeTrafficControl(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): RoadProposal {
   const problem = trafficControlProblem(view, coordinate, control);
-  const title = control === "traffic-light" ? "Traffic Lights" : "Crosswalk";
+  const title = TRAFFIC_CONTROL_NAMES[control];
   const tile = view.get(coordinate.x, coordinate.z);
   const changes: RoadChanges = new Map();
-  if (tile && !problem) changes.set(tileKey(tile.x, tile.z), control === "traffic-light" ? { ...tile, trafficLights: true } : { ...tile, crossing: true });
-  const summary = control === "traffic-light" ? (tile?.pavement ? "Signals for cars plus a walk phase for pedestrians" : "Signals for cars") : "Pedestrians get priority; cars stop for anyone waiting";
+  if (tile && !problem) changes.set(tileKey(tile.x, tile.z), withTrafficControl(tile, control, true));
+  const summary = control === "traffic-light" && tile?.pavement ? "Signals for cars plus a walk phase for pedestrians" : TRAFFIC_CONTROL_SUMMARIES[control];
   const proposal = finishProposal(view, changes, problem ? 0 : trafficControlTool(control).costUsd, problem ? 0 : 1, title, summary, problem ?? "Tap a road.");
   if (problem) {
     proposal.valid = false;
@@ -140,11 +222,10 @@ export function proposeTrafficControl(view: RoadView, coordinate: TileCoordinate
 
 export function proposeTrafficControlRemoval(view: RoadView, coordinate: TileCoordinate, control: TrafficControl): RoadProposal {
   const tile = view.get(coordinate.x, coordinate.z);
-  const present = control === "traffic-light" ? !!tile?.trafficLights : !!tile?.crossing;
+  const present = !!tile && hasTrafficControl(tile, control);
   const changes: RoadChanges = new Map();
-  if (tile && present) changes.set(tileKey(tile.x, tile.z), control === "traffic-light" ? { ...tile, trafficLights: false } : { ...tile, crossing: false });
-  const title = control === "traffic-light" ? "Remove Traffic Lights" : "Remove Crosswalk";
-  return finishProposal(view, changes, 0, present ? 1 : 0, title, "", "Nothing to remove here.");
+  if (tile && present) changes.set(tileKey(tile.x, tile.z), withTrafficControl(tile, control, false));
+  return finishProposal(view, changes, 0, present ? 1 : 0, `Remove ${TRAFFIC_CONTROL_NAMES[control]}`, "", "Nothing to remove here.");
 }
 
 export function slipRoadPath(coordinate: TileCoordinate): TileCoordinate[] | null {
@@ -236,7 +317,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass && !!first.roundabout === !!second.roundabout && !!first.uTurn === !!second.uTurn && !!first.busBay === !!second.busBay;
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -329,7 +410,20 @@ function dropStaleTrafficControls(changes: RoadChanges): void {
     const staleCrossing = tile.crossing && !isStraight(tile.connections);
     const staleLights = tile.trafficLights && armDirections(tile.connections).length < 3;
     const staleGate = tile.cityGate && !isStraight(tile.connections);
-    if (staleCrossing || staleLights || staleGate) changes.set(key, { ...tile, crossing: staleCrossing ? false : tile.crossing, trafficLights: staleLights ? false : tile.trafficLights, cityGate: staleGate ? false : tile.cityGate });
+    const staleRoundabout = tile.roundabout && armDirections(tile.connections).length < 3;
+    const staleUTurn = tile.uTurn && (!isStraight(tile.connections) || tile.kind !== "avenue");
+    const staleBusBay = tile.busBay && (!isStraight(tile.connections) || !tile.pavement);
+    if (staleCrossing || staleLights || staleGate || staleRoundabout || staleUTurn || staleBusBay) {
+      changes.set(key, {
+        ...tile,
+        crossing: staleCrossing ? false : tile.crossing,
+        trafficLights: staleLights ? false : tile.trafficLights,
+        cityGate: staleGate ? false : tile.cityGate,
+        roundabout: staleRoundabout ? false : tile.roundabout,
+        uTurn: staleUTurn ? false : tile.uTurn,
+        busBay: staleBusBay ? false : tile.busBay,
+      });
+    }
   }
 }
 

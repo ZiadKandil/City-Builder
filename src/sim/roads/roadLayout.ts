@@ -121,7 +121,7 @@ function hasParkingBeyond(view: RoadView, tile: RoadTile, direction: Direction):
 }
 
 export function parkingBaysOf(view: RoadView, tile: RoadTile): number {
-  if (!tile.parking || tile.crossing || !isStraight(tile.connections)) return 0;
+  if (!tile.parking || tile.crossing || tile.busBay || !isStraight(tile.connections)) return 0;
   let bays = 0;
   for (const direction of armDirections(tile.connections)) if (hasParkingBeyond(view, tile, direction)) bays += PARKING_BAYS_PER_SIDE_PER_TILE;
   return bays;
@@ -133,7 +133,7 @@ export function layoutTile(view: RoadView, tile: RoadTile): TileLayout {
   const arms: ArmLayout[] = [];
   for (const direction of armDirections(tile.connections)) {
     const section = armSection(view, tile, direction);
-    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: section.parkingWidth > 0 && !hasParkingBeyond(view, tile, direction) });
+    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: section.parkingWidth > 0 && !tile.busBay && !hasParkingBeyond(view, tile, direction) });
   }
   const coreExtent = { 1: 0, 2: 0, 4: 0, 8: 0 } as Record<Direction, number>;
   if (shape === "junction") {

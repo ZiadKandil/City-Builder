@@ -43,7 +43,7 @@ function emptyCrossingState(): CrossingState {
 }
 
 export class TrafficSystem {
-  graph: LaneGraph = { links: [], junctions: new Map(), crossings: [], bays: [], totalLaneLength: 0 };
+  graph: LaneGraph = { links: [], junctions: new Map(), crossings: [], bays: [], busBays: [], totalLaneLength: 0 };
   walk: WalkGraph = { nodes: [], edges: [], totalLength: 0 };
   locator = new LinkLocator(this.graph);
   readonly vehicles: VehicleSystem;
@@ -146,7 +146,7 @@ export class TrafficSystem {
 
   private chooseBusStops(plan: TripPlan): BusStop[] {
     const candidates = this.graph.links.filter((link) => !link.junction && link.highway === null && link.turn === "straight" && link.path.length >= 14 && link.crossings.length === 0 && link.laneIndex === link.laneCount - 1);
-    const stops: BusStop[] = [];
+    const stops: BusStop[] = this.graph.busBays.slice(0, MAXIMUM_BUS_STOPS).map((bay) => ({ linkId: bay.linkId, along: bay.along, x: bay.x, z: bay.z, pullIn: bay.sideOffset }));
     const places = [...plan.places].sort((first, second) => second.weight - first.weight);
     const sample = { x: 0, z: 0, headingX: 1, headingZ: 0 };
     for (const place of places) {
@@ -156,7 +156,7 @@ export class TrafficSystem {
         const point = link.path.sample(link.path.length / 2, sample);
         const distance = Math.hypot(point.x - place.entranceX, point.z - place.entranceZ);
         if (distance > BUS_STOP_SEARCH_METRES || (best && distance >= best.distance)) continue;
-        best = { stop: { linkId: link.id, along: link.path.length / 2, x: point.x, z: point.z }, distance };
+        best = { stop: { linkId: link.id, along: link.path.length / 2, x: point.x, z: point.z, pullIn: 0 }, distance };
       }
       if (!best) continue;
       const chosen = best.stop;

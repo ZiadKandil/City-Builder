@@ -4,7 +4,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "./sim/roads/roadEditing";
 import { Vector3 } from "three";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
@@ -257,7 +257,7 @@ export class Game {
     };
   }
 
-  debugSetTrafficControl(tileX: number, tileZ: number, control: "traffic-light" | "crosswalk"): { valid: boolean; reason: string | null } {
+  debugSetTrafficControl(tileX: number, tileZ: number, control: TrafficControl): { valid: boolean; reason: string | null } {
     const proposal = proposeTrafficControl(this.simulation.roads, { x: tileX, z: tileZ }, control);
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);

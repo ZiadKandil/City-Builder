@@ -97,6 +97,9 @@ describe("city life", () => {
     let walkersToEntrances = 0;
     const servedStops = { "school-bus": new Set<string>(), ambulance: new Set<string>() };
     let serviceStopsFarFromEntrance = 0;
+    const errandEntrances = new Set<string>();
+    const errandKinds = new Set<string>();
+    let mostErrandVehicles = 0;
     runHours(simulation, 48, (current, step) => {
       const vehicles = current.traffic.vehicles.vehicles;
       for (const vehicle of vehicles) {
@@ -104,6 +107,12 @@ describe("city life", () => {
         if ((vehicle.kind === "school-bus" || vehicle.kind === "ambulance") && vehicle.dwellUntil > 0) {
           const stop = vehicle.serviceStops[vehicle.serviceStopIndex];
           servedStops[vehicle.kind].add(`${vehicle.id}:${vehicle.serviceStopIndex}:${stop.role}`);
+          if (Math.hypot(vehicle.x - stop.entranceX, vehicle.z - stop.entranceZ) > 55) serviceStopsFarFromEntrance++;
+        }
+        if (vehicle.errand && vehicle.dwellUntil > 0) {
+          const stop = vehicle.serviceStops[vehicle.serviceStopIndex];
+          errandEntrances.add(`${stop.entranceX.toFixed(1)},${stop.entranceZ.toFixed(1)}`);
+          errandKinds.add(`${vehicle.errand}:${vehicle.kind}`);
           if (Math.hypot(vehicle.x - stop.entranceX, vehicle.z - stop.entranceZ) > 55) serviceStopsFarFromEntrance++;
         }
         if (vehicle.dwellUntil > 0) busDwellSamples++;
@@ -115,6 +124,7 @@ describe("city life", () => {
       for (const pedestrian of current.traffic.pedestrians.pedestrians) if (pedestrian.errand) walkersToEntrances++;
       if (step % 5 === 0) {
         overlapSamples += overlappingVehiclePairs(vehicles).length;
+        mostErrandVehicles = Math.max(mostErrandVehicles, current.traffic.vehicles.errandVehicles().length);
         pedestrianHits += pedestriansInsideVehicles(vehicles, current.traffic.pedestrians.pedestrians).length;
       }
     });
@@ -131,6 +141,10 @@ describe("city life", () => {
     expect(roles("school-bus")).toEqual(new Set(["home", "school"]));
     expect(roles("ambulance")).toEqual(new Set(["home", "hospital"]));
     expect(serviceStopsFarFromEntrance).toBe(0);
+    expect(errandEntrances.size).toBeGreaterThanOrEqual(4);
+    expect([...errandKinds].some((kind) => kind.startsWith("delivery:"))).toBe(true);
+    expect([...errandKinds].some((kind) => kind.startsWith("drop-off:"))).toBe(true);
+    expect(mostErrandVehicles).toBeLessThanOrEqual(simulation.traffic.vehicles.tripPlan!.errandCount);
   }, 180000);
 
   it("makes homes beside heavy industry less wanted and homes beside green space more wanted", () => {

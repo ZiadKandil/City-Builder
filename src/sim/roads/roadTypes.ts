@@ -15,6 +15,9 @@ export interface RoadTile {
   cityGate?: boolean;
   oneWayFrom?: Direction;
   underpass?: "tunnel" | "bridge";
+  roundabout?: boolean;
+  uTurn?: boolean;
+  busBay?: boolean;
 }
 
 export type Direction = 1 | 2 | 4 | 8;
@@ -42,6 +45,10 @@ export const SPEED_LIMIT_METRES_PER_SECOND: Record<RoadKind, number> = { "small-
 export const MIN_LANES_PER_DIRECTION: Record<RoadKind, number> = { "small-street": 1, street: 1, avenue: 2 };
 export const MEDIAN_WIDTH_METRES = 2;
 export const KERB_RETURN_RADIUS_METRES = 3;
+export const ROUNDABOUT_RING_RADIUS_METRES = 4.5;
+export const ROUNDABOUT_ISLAND_RADIUS_METRES = 2.5;
+export const ROUNDABOUT_OUTER_RADIUS_METRES = 6.4;
+export const U_TURN_GAP_HALF_METRES = 2.6;
 export const CORNER_CENTRELINE_RADIUS_METRES = METRES_PER_TILE / 2;
 export const HALF_TILE = METRES_PER_TILE / 2;
 export const PARKING_BAYS_PER_SIDE_PER_TILE = 2;
@@ -94,9 +101,9 @@ export interface CrossSection {
   oneWay: boolean;
 }
 
-export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections" | "oneWayFrom">): CrossSection {
+export function crossSectionOf(tile: Pick<RoadTile, "kind" | "lanesPerDirection" | "pavement" | "parking" | "connections" | "oneWayFrom" | "busBay">): CrossSection {
   const medianHalf = tile.kind === "avenue" ? MEDIAN_WIDTH_METRES / 2 : 0;
-  const parkingAllowedHere = tile.parking && isStraight(tile.connections);
+  const parkingAllowedHere = (tile.parking || !!tile.busBay) && isStraight(tile.connections);
   const parkingWidth = parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;
   const buildOutWidth = tile.parking && !parkingAllowedHere ? PARKING_LANE_WIDTH_METRES : 0;
   const pavementWidth = tile.pavement ? PAVEMENT_WIDTH_METRES + buildOutWidth : 0;

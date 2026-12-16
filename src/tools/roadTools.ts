@@ -1,5 +1,5 @@
 import { findTool, formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
 import { armDirections, describeLanes, ROAD_KIND_LABELS, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
@@ -32,6 +32,25 @@ const UPGRADE_TOOLS: Record<string, "pavement" | "parking" | "widen"> = {
 const TRAFFIC_CONTROL_TOOLS: Record<string, TrafficControl> = {
   "traffic-light": "traffic-light",
   crosswalk: "crosswalk",
+  roundabout: "roundabout",
+  "u-turn": "u-turn",
+  "bus-bay": "bus-bay",
+};
+
+const CONTROL_DESCRIPTIONS: Record<TrafficControl, string> = {
+  "traffic-light": "traffic lights",
+  crosswalk: "zebra crosswalk",
+  roundabout: "roundabout",
+  "u-turn": "U-turn through the median",
+  "bus-bay": "bus bay",
+};
+
+const CONTROL_ACTION_LABELS: Record<TrafficControl, string> = {
+  "traffic-light": "Lights",
+  crosswalk: "Crosswalk",
+  roundabout: "Roundabout",
+  "u-turn": "U-turn",
+  "bus-bay": "Bus bay",
 };
 
 const EXTEND_TOOL_ID = "extend-road";
@@ -348,12 +367,12 @@ export class RoadTools {
     const pavementText = tile.pavement ? "pavement both sides" : "no pavement";
     const flow = this.context.simulation().traffic.flowOnTiles(new Set(segment.map((coordinate) => tileKey(coordinate.x, coordinate.z))));
     const flowText = flow.vehicles === 0 ? `Flow: ${FLOW_DESCRIPTIONS.empty}.` : `Flow: ${FLOW_DESCRIPTIONS[flow.level]} · ${flow.vehicles} vehicle${flow.vehicles === 1 ? "" : "s"}.`;
+    const presentControls = TRAFFIC_CONTROLS.filter((control) => hasTrafficControl(tile, control));
     const controlActions = [
-      ...(tile.trafficLights ? [{ id: "remove-traffic-light", label: "Lights", detail: "Remove", enabled: true }] : []),
-      ...(tile.crossing ? [{ id: "remove-crosswalk", label: "Crosswalk", detail: "Remove", enabled: true }] : []),
+      ...presentControls.map((control) => ({ id: `remove-${control}`, label: CONTROL_ACTION_LABELS[control], detail: "Remove", enabled: true })),
       ...(tile.cityGate ? [{ id: "remove-city-gate", label: "Gate", detail: "Remove", enabled: true }] : []),
     ];
-    const controlText = [tile.trafficLights ? "traffic lights" : null, tile.crossing ? "zebra crosswalk" : null, tile.cityGate ? "City Gate" : null, isHighwayConnection(tile) ? "slip roads to the highway" : null].filter(Boolean).join(" · ");
+    const controlText = [...presentControls.map((control) => CONTROL_DESCRIPTIONS[control]), tile.cityGate ? "City Gate" : null, isHighwayConnection(tile) ? "slip roads to the highway" : null].filter(Boolean).join(" · ");
     const parkingText = tile.parking ? `${segmentTiles.reduce((total, entry) => total + parkingBaysOf(roads, entry), 0)} parking bays` : "no parking";
     this.context.roadRenderer.showHighlights(roads, [], segmentTiles);
     this.context.roadCard.show(
@@ -405,8 +424,8 @@ function extendToolFor(tile: RoadTile, costPerTileUsd: number): ToolDefinition {
 
 function inspectorProposal(actionId: string, roads: Simulation["roads"], segment: TileCoordinate[], tile: RoadTile): RoadProposal {
   if (actionId === "remove") return proposeDemolish(roads, segment);
-  if (actionId === "remove-traffic-light") return proposeTrafficControlRemoval(roads, tile, "traffic-light");
-  if (actionId === "remove-crosswalk") return proposeTrafficControlRemoval(roads, tile, "crosswalk");
+  const removedControl = TRAFFIC_CONTROLS.find((control) => actionId === `remove-${control}`);
+  if (removedControl) return proposeTrafficControlRemoval(roads, tile, removedControl);
   if (actionId === "remove-city-gate") return proposeCityGateRemoval(roads, tile);
   if (actionId === "one-way") return proposeOneWay(roads, tile);
   return proposeUpgrade(roads, segment, actionId as "pavement" | "parking" | "widen");
@@ -415,6 +434,9 @@ function inspectorProposal(actionId: string, roads: Simulation["roads"], segment
 function firstUseHint(toolId: string): string {
   if (toolId === "traffic-light") return "Tap a junction where three or four roads meet.";
   if (toolId === "crosswalk") return "Tap a straight piece of road.";
+  if (toolId === "roundabout") return "Tap a junction of streets. Cars give way to traffic already on the ring.";
+  if (toolId === "u-turn") return "Tap a straight piece of avenue to open its median.";
+  if (toolId === "bus-bay") return "Tap a straight road with a pavement. Buses stop here off the lane.";
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";

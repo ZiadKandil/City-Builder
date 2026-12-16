@@ -5,6 +5,9 @@ import {
   isStraight,
   KERB_RETURN_RADIUS_METRES,
   oppositeDirection,
+  ROUNDABOUT_ISLAND_RADIUS_METRES,
+  ROUNDABOUT_OUTER_RADIUS_METRES,
+  U_TURN_GAP_HALF_METRES,
   tileCentre,
   type CrossSection,
   type Direction,
@@ -52,6 +55,13 @@ const TUNNEL_OPENING_HEIGHT = 5;
 const TUNNEL_PORTAL_HEIGHT = 6.4;
 const BRIDGE_COLOURS = { deck: 0x9a968d, parapet: 0xc4bfb4, pier: 0xb3ada2, tunnelDark: 0x121416 } as const;
 const ONE_WAY_ARROW_HEAD_LENGTH = 1.5;
+const ROUNDABOUT_SEGMENTS = 40;
+const ROUNDABOUT_PLANTER_HEIGHT = 0.55;
+const ROUNDABOUT_PLANTER_COLOUR = 0x3f6b2a;
+const BUS_SHELTER_HALF_LENGTH = 2.2;
+const BUS_SHELTER_DEPTH = 1.3;
+const BUS_SHELTER_HEIGHT = 2.4;
+const BUS_SHELTER_COLOURS = { glass: 0x9ec3d1, frame: 0x3b4045, roof: 0x2f6f8f } as const;
 
 export interface StreetFurniturePlacement {
   x: number;
@@ -176,9 +186,39 @@ class RoadSurfaceWriter {
     }
     for (const arm of layout.arms) this.writeArm(layout, arm, centre);
     if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
+    if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(centre);
+    if (layout.shape === "straight" && tile.busBay) this.writeBusShelters(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
     if (layout.shape === "straight" && !tile.underpass) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
+  }
+
+  private writeRoundabout(centre: PlanarPoint): void {
+    const fullCircle = Math.PI * 2;
+    this.surface.ringSector(centre, 0, ROUNDABOUT_OUTER_RADIUS_METRES, 0, fullCircle, ROAD_HEIGHTS.asphalt + 0.003, ROAD_COLOURS.asphalt, ROUNDABOUT_SEGMENTS);
+    this.surface.ringSector(centre, ROUNDABOUT_ISLAND_RADIUS_METRES + 0.35, ROUNDABOUT_ISLAND_RADIUS_METRES + 0.35 + MARKING_WIDTH, 0, fullCircle, ROAD_HEIGHTS.marking, ROAD_COLOURS.marking, ROUNDABOUT_SEGMENTS);
+    this.surface.raisedRingSector(centre, 0, ROUNDABOUT_ISLAND_RADIUS_METRES, 0, fullCircle, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
+    this.surface.raisedRingSector(centre, 0, ROUNDABOUT_ISLAND_RADIUS_METRES * 0.45, 0, fullCircle, ROAD_HEIGHTS.kerbTop, ROUNDABOUT_PLANTER_HEIGHT, ROUNDABOUT_PLANTER_COLOUR, ROAD_COLOURS.kerb, ROUNDABOUT_SEGMENTS);
+  }
+
+  private writeBusShelters(layout: TileLayout, centre: PlanarPoint): void {
+    const arm = layout.arms[0];
+    if (!arm) return;
+    const frame = frameFor(centre, arm.direction);
+    const section = layout.section;
+    for (const side of [1, -1]) {
+      const back = side * (section.corridorHalf - 0.35);
+      const front = side * (section.corridorHalf - 0.35 - BUS_SHELTER_DEPTH);
+      const lateralRange = (from: number, to: number): [number, number] => [Math.min(from, to), Math.max(from, to)];
+      const box = (alongFrom: number, alongTo: number, lateralFrom: number, lateralTo: number, bottom: number, top: number, colour: number) => {
+        const [low, high] = lateralRange(lateralFrom, lateralTo);
+        this.surface.slab(frameRect(frame, alongFrom, alongTo, low, high), bottom, top, colour, colour);
+      };
+      box(-BUS_SHELTER_HALF_LENGTH, BUS_SHELTER_HALF_LENGTH, back, back - side * 0.08, ROAD_HEIGHTS.kerbTop, BUS_SHELTER_HEIGHT, BUS_SHELTER_COLOURS.glass);
+      for (const end of [-1, 1]) box(end * BUS_SHELTER_HALF_LENGTH - 0.06, end * BUS_SHELTER_HALF_LENGTH + 0.06, back, front, ROAD_HEIGHTS.kerbTop, BUS_SHELTER_HEIGHT, BUS_SHELTER_COLOURS.frame);
+      box(-BUS_SHELTER_HALF_LENGTH - 0.15, BUS_SHELTER_HALF_LENGTH + 0.15, back + side * 0.1, front - side * 0.15, BUS_SHELTER_HEIGHT, BUS_SHELTER_HEIGHT + 0.12, BUS_SHELTER_COLOURS.roof);
+      box(-0.8, 0.8, front + side * 0.2, front + side * 0.55, ROAD_HEIGHTS.kerbTop, ROAD_HEIGHTS.kerbTop + 0.45, BUS_SHELTER_COLOURS.frame);
+    }
   }
 
   private writeZebra(layout: TileLayout, centre: PlanarPoint): void {
@@ -211,7 +251,7 @@ class RoadSurfaceWriter {
       return;
     }
     const highestRank = Math.max(...layout.arms.map((other) => junctionArmGeometry(this.view, tile, other.direction).rank));
-    if (geometry.rank >= highestRank) return;
+    if (!tile.roundabout && geometry.rank >= highestRank) return;
     for (let lateral = approachFrom; lateral + GIVE_WAY_DASH <= approachTo + 0.001; lateral += GIVE_WAY_PERIOD) {
       bar(geometry.stopLineDistance - 0.4, STOP_LINE_WIDTH, lateral, lateral + GIVE_WAY_DASH);
     }
@@ -239,7 +279,7 @@ class RoadSurfaceWriter {
       }
     }
     if (section.medianHalf > 0) {
-      const noseStart = layout.shape === "junction" ? start + MEDIAN_NOSE_SETBACK : start;
+      const noseStart = layout.shape === "junction" ? start + MEDIAN_NOSE_SETBACK : layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start;
       if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
     }
     this.writeArmMarkings(layout, arm, frame);
@@ -260,14 +300,15 @@ class RoadSurfaceWriter {
         this.surface.flatPolygon(frameRect(frame, from - worldOffset, to - worldOffset, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
       }
     };
-    const solid = (lateral: number) => {
-      this.surface.flatPolygon(frameRect(frame, start, end, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+    const solid = (lateral: number, from = start) => {
+      if (end - from < 0.05) return;
+      this.surface.flatPolygon(frameRect(frame, from, end, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
     };
     if (section.oneWay) {
       for (let divider = 1; divider < lanes * 2; divider++) dashed((divider - lanes) * LANE_WIDTH_METRES);
       if (layout.shape === "straight" && arm.direction === oneWayTravel(layout.tile)) this.writeOneWayArrows(frame, lanes, start, end);
     } else if (section.medianHalf > 0) {
-      for (const side of [1, -1]) solid(side * (section.medianHalf + 0.35));
+      for (const side of [1, -1]) solid(side * (section.medianHalf + 0.35), layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start);
     } else if (lanes >= 2) {
       solid(0.12);
       solid(-0.12);
@@ -281,6 +322,10 @@ class RoadSurfaceWriter {
       const parkingInner = section.medianHalf + lanes * LANE_WIDTH_METRES;
       for (const side of [1, -1]) {
         solid(side * parkingInner);
+        if (layout.tile.busBay) {
+          solid(side * (section.carriagewayHalf - 0.35));
+          continue;
+        }
         for (let tick = 0; tick <= HALF_TILE; tick += PARKING_BAY_LENGTH_METRES) {
           if (tick < start || tick > end || layout.tile.crossing) continue;
           const lateralFrom = side * parkingInner;
@@ -506,7 +551,7 @@ class RoadSurfaceWriter {
       return Math.atan2(-towardRoad.z, towardRoad.x);
     };
     if (section.medianHalf >= 0.9) {
-      const spot = point(frame, 0, 0);
+      const spot = point(frame, tile.uTurn ? HALF_TILE - 1 : 0, 0);
       this.lamps.push({ x: spot.x, z: spot.z, rotationY: facing(1), variant: "double" });
     } else if (section.pavementWidth > 0) {
       const spot = point(frame, 0, lampSide * (section.corridorHalf - 0.5));
@@ -514,7 +559,7 @@ class RoadSurfaceWriter {
     }
     const signRoll = (((tile.x * 7 + tile.z * 13) % 3) + 3) % 3;
     const signArm = layout.arms.find((arm) => arm.direction === (direction === 1 ? 4 : 8));
-    if (section.parkingWidth > 0 && section.pavementWidth > 0 && signRoll === 0 && signArm && !signArm.parkingBuildOut && !tile.crossing) {
+    if (section.parkingWidth > 0 && section.pavementWidth > 0 && signRoll === 0 && signArm && !signArm.parkingBuildOut && !tile.crossing && !tile.busBay) {
       const spot = point(frame, -3.5, -lampSide * (section.carriagewayHalf + 0.45));
       this.parkingSigns.push({ x: spot.x, z: spot.z, rotationY: facing(-lampSide), variant: "single" });
     }
