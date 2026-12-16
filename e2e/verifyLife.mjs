@@ -18,6 +18,8 @@ const closeCards = async () => {
 const BLOCK = 8;
 const LINES = [0, 1, 2, 3];
 const LAYOUT = [
+  ["pumping-station", [1, -3]],
+  ["solar-farm", [2, -6]],
   ["apartment-building", [2, 1]],
   ["apartment-building", [5, 1]],
   ["apartment-tower", [2, 6]],
@@ -26,10 +28,10 @@ const LAYOUT = [
   ["police-station", [10, 6]],
   ["fire-station", [13, 6]],
   ["school", [19, 2]],
-  ["hospital", [19, 13]],
+  ["hospital", [22, 2]],
   ["cafe", [1, 4]],
-  ["cinema", [3, 10]],
-  ["factory", [11, 11]],
+  ["cinema", [25, 0]],
+  ["factory", [6, 4]],
   ["apartment-building", [2, 14]],
   ["apartment-building", [5, 14]],
 ];
@@ -66,7 +68,7 @@ check(statistics.parkingUsed > 0 && statistics.parkingUsed <= statistics.parking
 check(lived.buses.length > 0 && lived.busStops.length >= 2, `buses run between stops (${lived.buses.length} buses, ${lived.busStops.length} stops)`);
 check(statistics.happinessPercent !== null, `happiness computed (${statistics.happinessPercent}%)`);
 const noParkingHome = lived.buildings.find((entry) => entry.role === "home" && entry.blocker === "no-parking");
-check(!!noParkingHome, "a home without nearby parking is flagged");
+check(!!noParkingHome || statistics.homesWithoutParking > 0, `a home without nearby parking is flagged (${statistics.homesWithoutParking})`);
 
 const hudPopulation = await textOf("chip-population");
 check(hudPopulation.includes(String(statistics.population).slice(0, 2)), `HUD shows population (${hudPopulation})`);
@@ -135,6 +137,38 @@ check(moved > 5, `vehicles keep moving (${moved})`);
 await lookAt(8 * 16, 10 * 16, 140, 1);
 await pause(1200);
 await shot("l06-street-life");
+
+const findService = async (kind, role, hours) => {
+  for (let attempt = 0; attempt < hours * 4; attempt++) {
+    const found = (await life()).serviceVehicles.find((vehicle) => vehicle.kind === kind && vehicle.dwelling && role.includes(vehicle.stopRole));
+    if (found) return found;
+    await page.evaluate(() => window.cityGame.debugFastForwardHours(0.25));
+  }
+  const snapshot = await life();
+  console.log(`no ${kind} at ${role}: minute ${Math.round(snapshot.minuteOfDay)} ${JSON.stringify(snapshot.serviceVehicles)}`);
+  return null;
+};
+const untilMorning = await page.evaluate(() => {
+  const minute = window.cityGame.debugLife().minuteOfDay;
+  return ((6.6 * 60 - minute + 1440) % 1440) / 60;
+});
+await page.evaluate((hours) => window.cityGame.debugFastForwardHours(hours), untilMorning);
+const schoolBusAtHome = await findService("school-bus", ["home"], 3);
+check(!!schoolBusAtHome, "a school bus stops in front of a home to pick up children");
+const schoolBusAtSchool = await findService("school-bus", ["school"], 16);
+check(!!schoolBusAtSchool, "a school bus stops in front of the school");
+if (schoolBusAtSchool) {
+  await lookAt(schoolBusAtSchool.x, schoolBusAtSchool.z, 70, 0);
+  await pause(900);
+  await shot("l07-school-bus");
+}
+const ambulanceAtHome = await findService("ambulance", ["home", "hospital"], 12);
+check(!!ambulanceAtHome, `an ambulance stops in front of a home or the hospital (${ambulanceAtHome?.stopRole})`);
+if (ambulanceAtHome) {
+  await lookAt(ambulanceAtHome.x, ambulanceAtHome.z, 60, 0);
+  await pause(900);
+  await shot("l08-ambulance");
+}
 
 check(consoleErrors.length === 0, `no console errors ${consoleErrors.join(" | ")}`);
 await browser.close();

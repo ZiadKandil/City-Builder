@@ -27,9 +27,16 @@ const SHAPES: Record<VehicleKind, VehicleShape> = {
   van: { bodyBottom: 0.34, bodyTop: 1.2, cabinTop: 2.15, cabinStart: -0.48, cabinEnd: 0.3, cabinInset: 0.04, wheelRadius: 0.36 },
   truck: { bodyBottom: 0.55, bodyTop: 1.5, cabinTop: 2.9, cabinStart: 0.22, cabinEnd: 0.5, cabinInset: 0.05, wheelRadius: 0.5 },
   bus: { bodyBottom: 0.4, bodyTop: 1.25, cabinTop: 3.0, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.5 },
+  "school-bus": { bodyBottom: 0.45, bodyTop: 1.3, cabinTop: 2.9, cabinStart: -0.5, cabinEnd: 0.38, cabinInset: 0.02, wheelRadius: 0.5 },
+  ambulance: { bodyBottom: 0.4, bodyTop: 1.2, cabinTop: 2.7, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.4 },
 };
 
-const BUS_LIVERY = 0xf2b134;
+export const FIXED_LIVERY_KINDS: readonly VehicleKind[] = ["bus", "school-bus", "ambulance"];
+const BUS_LIVERY = 0x2f6db5;
+const SCHOOL_BUS_YELLOW = 0xf2b134;
+const AMBULANCE_WHITE = 0xf6f6f3;
+const AMBULANCE_STRIPE = 0xd8342c;
+const AMBULANCE_BEACON = 0x3c7df0;
 const BUS_ROOF = 0xf4f4f2;
 
 function box(width: number, height: number, depth: number, x: number, y: number, z: number, colour: number): BufferGeometry {
@@ -62,6 +69,26 @@ export function buildVehicleBodyGeometry(kind: VehicleKind): BufferGeometry {
     parts.push(box(length - 1.6, 0.95, width + 0.02, -0.4, shape.bodyTop + 0.75, 0, GLASS));
     parts.push(box(0.06, 1.2, width - 0.3, length / 2 + 0.005, shape.bodyTop + 0.7, 0, GLASS));
     parts.push(box(length - 0.6, 0.22, width - 0.5, 0, shape.cabinTop + 0.1, 0, BUS_ROOF));
+    parts.push(box(length - 0.2, 0.2, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
+  } else if (kind === "school-bus") {
+    const bodyLength = length * (shape.cabinEnd - shape.cabinStart);
+    const bodyCentre = length * (shape.cabinStart + shape.cabinEnd) / 2;
+    parts.push(box(bodyLength, shape.cabinTop - shape.bodyBottom, width, bodyCentre, (shape.bodyBottom + shape.cabinTop) / 2, 0, SCHOOL_BUS_YELLOW));
+    const bonnetLength = length / 2 - (bodyCentre + bodyLength / 2);
+    parts.push(box(bonnetLength, shape.bodyTop + 0.3 - shape.bodyBottom, width - 0.2, length / 2 - bonnetLength / 2, (shape.bodyBottom + shape.bodyTop + 0.3) / 2, 0, SCHOOL_BUS_YELLOW));
+    parts.push(box(bodyLength - 1.2, 0.8, width + 0.02, bodyCentre - 0.3, shape.bodyTop + 0.75, 0, GLASS));
+    parts.push(box(0.06, 1, width - 0.3, bodyCentre + bodyLength / 2 + 0.005, shape.bodyTop + 0.7, 0, GLASS));
+    parts.push(box(bodyLength - 0.2, 0.12, width + 0.03, bodyCentre, shape.bodyTop - 0.05, 0, TRIM));
+    parts.push(box(length - 0.2, 0.2, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
+  } else if (kind === "ambulance") {
+    const cabLength = 1.6;
+    parts.push(box(length - cabLength, shape.cabinTop - shape.bodyBottom, width, -cabLength / 2, (shape.bodyBottom + shape.cabinTop) / 2, 0, AMBULANCE_WHITE));
+    parts.push(box(cabLength, shape.bodyTop + 0.95 - shape.bodyBottom, width - 0.1, length / 2 - cabLength / 2, (shape.bodyBottom + shape.bodyTop + 0.95) / 2, 0, AMBULANCE_WHITE));
+    parts.push(box(0.5, 0.7, width - 0.2, length / 2 - cabLength + 0.6, shape.bodyTop + 0.4, 0, GLASS));
+    parts.push(box(length - cabLength, 0.32, width + 0.03, -cabLength / 2, shape.bodyTop - 0.1, 0, AMBULANCE_STRIPE));
+    parts.push(box(1.2, 1.2, 0.04, -cabLength / 2, shape.bodyTop + 0.85, width / 2 + 0.01, AMBULANCE_STRIPE));
+    parts.push(box(1.2, 1.2, 0.04, -cabLength / 2, shape.bodyTop + 0.85, -width / 2 - 0.01, AMBULANCE_STRIPE));
+    parts.push(box(0.35, 0.22, width - 0.4, length / 2 - cabLength - 0.3, shape.cabinTop + 0.11, 0, AMBULANCE_BEACON));
     parts.push(box(length - 0.2, 0.2, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
   } else if (kind === "truck") {
     const cabLength = length * (shape.cabinEnd - shape.cabinStart) + 0.4;
@@ -108,7 +135,7 @@ function mergeLamps(parts: BufferGeometry[]): BufferGeometry {
 export function buildVehicleLampGeometry(kind: VehicleKind): BufferGeometry {
   const { length, width } = VEHICLE_DIMENSIONS[kind];
   const shape = SHAPES[kind];
-  const lampHeight = kind === "truck" ? shape.bodyBottom + 0.2 : shape.bodyTop - 0.18;
+  const lampHeight = kind === "truck" || kind === "school-bus" ? shape.bodyBottom + 0.2 : shape.bodyTop - 0.18;
   const rear = -length / 2 - 0.02;
   const front = length / 2 + 0.02;
   const sideInset = width / 2 - 0.22;
@@ -119,6 +146,15 @@ export function buildVehicleLampGeometry(kind: VehicleKind): BufferGeometry {
     parts.push(lampBox(0.06, 0.12, 0.14, rear, lampHeight + 0.16, side * (sideInset + 0.08), indicatorRole));
     parts.push(lampBox(0.06, 0.1, 0.14, front, lampHeight + 0.02, side * (sideInset + 0.08), indicatorRole));
     parts.push(lampBox(0.06, 0.14, 0.32, front, lampHeight - 0.02, side * (sideInset - 0.14), LAMP_ROLE.headlight));
+  }
+  if (kind === "ambulance" || kind === "school-bus") {
+    const roofY = shape.cabinTop + (kind === "ambulance" ? 0.3 : 0.05);
+    const roofFront = kind === "ambulance" ? length / 2 - 1.6 - 0.3 : length * shape.cabinEnd - 0.4;
+    for (const side of [1, -1]) {
+      const role = side > 0 ? LAMP_ROLE.rightIndicator : LAMP_ROLE.leftIndicator;
+      parts.push(lampBox(0.3, 0.2, 0.3, roofFront, roofY, side * (width / 2 - 0.35), role));
+      parts.push(lampBox(0.3, 0.2, 0.3, -length / 2 + 0.3, roofY, side * (width / 2 - 0.35), role));
+    }
   }
   return mergeLamps(parts);
 }

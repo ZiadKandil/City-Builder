@@ -238,6 +238,8 @@ export class Game {
       buses: simulation.traffic.vehicles.buses().map((bus) => ({ id: bus.id, x: bus.x, z: bus.z, dwelling: bus.dwellUntil > 0 })),
       busStops: simulation.traffic.vehicles.busStops.map((stop) => ({ x: stop.x, z: stop.z })),
       walkersToDoors: simulation.traffic.pedestrians.pedestrians.filter((pedestrian) => pedestrian.errand).length,
+      minuteOfDay: simulation.traffic.vehicles.minuteOfDay,
+      serviceVehicles: simulation.traffic.vehicles.vehicles.filter((vehicle) => vehicle.serviceStops.length > 0).map((vehicle) => ({ id: vehicle.id, kind: vehicle.kind, x: vehicle.x, z: vehicle.z, dwelling: vehicle.dwellUntil > 0, stopRole: vehicle.serviceStops[vehicle.serviceStopIndex]?.role ?? null })),
       buildings: [...simulation.life.byBuilding.values()].map((life) => ({ id: life.buildingId, role: life.role, occupants: life.occupants, capacity: life.capacity, bays: life.nearbyBayIds.length, blocker: life.blocker })),
     };
   }

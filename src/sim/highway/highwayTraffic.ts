@@ -77,6 +77,8 @@ const PROFILES: Record<VehicleKind, Profile> = {
   van: { maxAcceleration: 1.1, comfortableBraking: 2.0 },
   truck: { maxAcceleration: 0.7, comfortableBraking: 1.8 },
   bus: { maxAcceleration: 0.8, comfortableBraking: 1.8 },
+  "school-bus": { maxAcceleration: 0.8, comfortableBraking: 1.8 },
+  ambulance: { maxAcceleration: 1.5, comfortableBraking: 2.2 },
 };
 
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.5], ["suv", 0.24], ["van", 0.11], ["truck", 0.15]];
@@ -422,7 +424,11 @@ export class HighwayTraffic {
 
   private laneIsSafe(vehicle: HighwayVehicle, lane: number): boolean {
     const leader = this.leaderIn(vehicle.carriageway, lane, vehicle.along, vehicle);
-    if (leader && leader.along - leader.length / 2 - (vehicle.along + vehicle.length / 2) < MINIMUM_GAP_METRES + vehicle.speed * 0.5) return false;
+    if (leader) {
+      const closingSpeed = Math.max(0, vehicle.speed - leader.speed);
+      const neededGap = MINIMUM_GAP_METRES + vehicle.speed * 0.5 + (closingSpeed * closingSpeed) / (2 * SAFE_FOLLOWER_DECELERATION);
+      if (leader.along - leader.length / 2 - (vehicle.along + vehicle.length / 2) < neededGap) return false;
+    }
     const follower = this.followerIn(vehicle.carriageway, lane, vehicle.along, vehicle);
     if (!follower) return true;
     const gap = vehicle.along - vehicle.length / 2 - (follower.along + follower.length / 2);

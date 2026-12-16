@@ -6,9 +6,11 @@ import { rightOf, type PathSample } from "./pathGeometry";
 import { planRoute } from "./routing";
 import type { SignalAspect } from "./signals";
 
-export type VehicleKind = "sedan" | "suv" | "van" | "truck" | "bus";
+export type VehicleKind = "sedan" | "suv" | "van" | "truck" | "bus" | "school-bus" | "ambulance";
+export type ServiceVehicleKind = "school-bus" | "ambulance";
+export type ServiceRole = "home" | "school" | "hospital";
 export type VehicleState = "driving" | "appearing" | "vanishing" | "parking" | "parked" | "leaving" | "merged";
-type DestinationMode = "wander" | "park" | "leave" | "bus-stop";
+type DestinationMode = "wander" | "park" | "leave" | "bus-stop" | "service-stop";
 
 export type TripRole = "home" | "work" | "visit";
 
@@ -22,10 +24,32 @@ export interface TripPlace {
   entranceZ: number;
 }
 
+export interface ServicePlace {
+  buildingId: number;
+  role: ServiceRole;
+  weight: number;
+  entranceX: number;
+  entranceZ: number;
+}
+
 export interface TripPlan {
   places: TripPlace[];
   fleetTarget: number;
   busCount: number;
+  servicePlaces: ServicePlace[];
+  schoolBusCount: number;
+  ambulanceCount: number;
+}
+
+export interface ServiceStop {
+  linkId: number;
+  along: number;
+  x: number;
+  z: number;
+  entranceX: number;
+  entranceZ: number;
+  role: ServiceRole;
+  dwellSeconds: number;
 }
 
 export interface BusStop {
@@ -78,10 +102,12 @@ export interface Vehicle {
   parkedFor: TripPlace | null;
   previousRole: TripRole | null;
   busStopIndex: number;
+  serviceStops: ServiceStop[];
+  serviceStopIndex: number;
   dwellUntil: number;
   opacity: number;
   braking: boolean;
-  indicator: -1 | 0 | 1;
+  indicator: -1 | 0 | 1 | 2;
   x: number;
   z: number;
   headingX: number;
@@ -151,6 +177,8 @@ interface ApproachRecord {
   distanceToStop: number;
   speed: number;
   ready: boolean;
+  waitedSeconds: number;
+  heldOnlyByJunction: boolean;
 }
 
 interface Profile {
@@ -165,7 +193,30 @@ const PROFILES: Record<VehicleKind, Profile> = {
   van: { maxAcceleration: 1.3, comfortableBraking: 2.1, speedFactor: 0.95 },
   truck: { maxAcceleration: 0.9, comfortableBraking: 1.9, speedFactor: 0.85 },
   bus: { maxAcceleration: 0.9, comfortableBraking: 1.8, speedFactor: 0.85 },
+  "school-bus": { maxAcceleration: 0.9, comfortableBraking: 1.8, speedFactor: 0.85 },
+  ambulance: { maxAcceleration: 1.7, comfortableBraking: 2.4, speedFactor: 1.05 },
 };
+
+const SERVICE_KINDS: readonly VehicleKind[] = ["school-bus", "ambulance"];
+const SCHOOL_BUS_HOME_STOPS = 2;
+const SCHOOL_CATCHMENT_METRES = 120;
+const SCHOOL_BUS_HOME_DWELL_SECONDS = 10;
+const SCHOOL_BUS_SCHOOL_DWELL_SECONDS = 20;
+const AMBULANCE_PATIENT_DWELL_SECONDS = 25;
+const AMBULANCE_HOSPITAL_DWELL_SECONDS = 12;
+const SERVICE_STOP_SEARCH_METRES = 48;
+const SERVICE_STOP_CROSSING_CLEARANCE_METRES = 8;
+const SERVICE_SPAWN_BACKOFF_METRES = 14;
+const SERVICE_MINIMUM_APPROACH_METRES = 6;
+
+export function isServiceVehicle(kind: VehicleKind): boolean {
+  return SERVICE_KINDS.includes(kind);
+}
+
+export function schoolBusesRunAt(minuteOfDay: number): boolean {
+  const hour = minuteOfDay / 60;
+  return (hour >= 6.5 && hour < 10) || (hour >= 14 && hour < 17.5);
+}
 
 const MINIMUM_GAP_METRES = 2;
 const TIME_HEADWAY_SECONDS = 1.2;
@@ -197,6 +248,8 @@ const BEND_STANDING_CLEARANCE_METRES = 2;
 const PEDESTRIAN_PREDICTION_SECONDS = 2.5;
 const ASSERTIVE_AFTER_WAITING_SECONDS = 20;
 const ASSERTIVE_IGNORES_SLOWER_THAN = 3.5;
+const COURTESY_AFTER_WAITING_SECONDS = 30;
+const COURTESY_WAIT_MARGIN_SECONDS = 5;
 const MAXIMUM_MANOEUVRE_YAW = 0.3;
 const DRIVING_METRES_PER_VEHICLE = 110;
 const FREE_FLOWING_EXIT_SPEED = 5;
@@ -297,7 +350,7 @@ export class VehicleSystem {
 
   carCount(): number {
     let count = 0;
-    for (const vehicle of this.vehicles) if (vehicle.kind !== "bus") count++;
+    for (const vehicle of this.vehicles) if (vehicle.kind !== "bus" && !isServiceVehicle(vehicle.kind)) count++;
     return count;
   }
 
@@ -334,6 +387,7 @@ export class VehicleSystem {
     }
     this.circlingVehicles = 0;
     for (const vehicle of this.vehicles) {
+      if (vehicle.state === "vanishing" && vehicle.opacity <= 0) this.releaseCommitment(vehicle);
       if (vehicle.state === "merged") this.mergedOut.push(vehicle);
       if (vehicle.trip && vehicle.trip.circlingAttempts > 0 && vehicle.state !== "parked") this.circlingVehicles++;
     }
@@ -463,11 +517,20 @@ export class VehicleSystem {
       vehicle.speed = 0;
       vehicle.acceleration = 0;
       vehicle.braking = true;
-      vehicle.indicator = 1;
+      vehicle.indicator = isServiceVehicle(vehicle.kind) ? 2 : 1;
       vehicle.stoppedSeconds = 0;
       if (environment.time < vehicle.dwellUntil) return;
       vehicle.dwellUntil = 0;
       vehicle.indicator = -1;
+      if (isServiceVehicle(vehicle.kind)) {
+        vehicle.serviceStopIndex++;
+        if (vehicle.serviceStopIndex >= vehicle.serviceStops.length) {
+          vehicle.state = "vanishing";
+          return;
+        }
+        this.chooseDestination(vehicle, graph);
+        return;
+      }
       vehicle.busStopIndex = (vehicle.busStopIndex + 1) % Math.max(1, this.busStops.length);
       if (this.buses().length > (this.tripPlan?.busCount ?? 0) || this.busStops.length < 2) {
         vehicle.state = "vanishing";
@@ -577,6 +640,19 @@ export class VehicleSystem {
         vehicle.route = [];
       } else if (vehicle.distance > destination.along + 1.5) {
         if (destination.bayId !== null) this.bayOccupant.delete(destination.bayId);
+        vehicle.destination = null;
+        this.chooseDestination(vehicle, graph);
+      }
+      return;
+    }
+    if (destination.mode === "service-stop") {
+      if (Math.abs(vehicle.distance - destination.along) < 1.2 && vehicle.speed < 0.6) {
+        const stop = vehicle.serviceStops[vehicle.serviceStopIndex];
+        vehicle.dwellUntil = this.now + (stop?.dwellSeconds ?? BUS_DWELL_SECONDS);
+        vehicle.destination = null;
+        vehicle.route = [];
+        if (stop) this.serviceWalk(vehicle, stop);
+      } else if (vehicle.distance > destination.along + 1.5) {
         vehicle.destination = null;
         this.chooseDestination(vehicle, graph);
       }
@@ -743,7 +819,7 @@ export class VehicleSystem {
       }
       if (link.highway?.role === "merge") this.handleMerge(vehicle, link, currentLink, offset, environment, profile, obstacle, stopAt);
       const destination = vehicle.destination;
-      if (destination && (destination.mode === "park" || destination.mode === "bus-stop") && destination.linkId === link.id && offset + destination.along > -1) {
+      if (destination && (destination.mode === "park" || destination.mode === "bus-stop" || destination.mode === "service-stop") && destination.linkId === link.id && offset + destination.along > -1) {
         obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, 0);
         if (offset + destination.along < 25) vehicle.indicator = 1;
       }
@@ -877,13 +953,17 @@ export class VehicleSystem {
     const centreToStop = offset + movement.stopDistance - vehicle.length / 2;
     const secondsToStop = centreToStop / Math.max(vehicle.speed, 0.5);
     const records = this.nextApproaches.get(link.id);
-    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop, distanceToStop: centreToStop, speed: vehicle.speed, ready: true };
+    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop, distanceToStop: centreToStop, speed: vehicle.speed, ready: true, waitedSeconds: vehicle.stoppedSeconds, heldOnlyByJunction: false };
     if (records) records.push(record);
     else this.nextApproaches.set(link.id, [record]);
     if (centreToStop > 60) return;
-    record.ready = this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
-    const permitted = record.ready && this.noPriorityTraffic(vehicle, link, environment);
+    const junctionClear = this.conflictingOccupantsCleared(vehicle, link, environment.graph);
+    const roomToEnter = junctionClear && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
     const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
+    const courteous = vehicle.committedLinkId !== link.id && centreToStop > brakingDistance + 1 && this.someoneWaitedTooLong(vehicle, link);
+    record.ready = roomToEnter && !courteous;
+    record.heldOnlyByJunction = !junctionClear && !courteous && vehicle.stoppedSeconds > COURTESY_AFTER_WAITING_SECONDS && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
+    const permitted = record.ready && this.noPriorityTraffic(vehicle, link, environment);
     if (permitted) {
       if (centreToStop <= Math.max(2.5, brakingDistance + 3)) this.commit(vehicle, link);
       return;
@@ -902,17 +982,6 @@ export class VehicleSystem {
     if (aspect === "red") return false;
     if (aspect === "amber" && centreToStop > (vehicle.speed * vehicle.speed) / (2 * HARD_BRAKING) + 1) return false;
     const occupants = this.junctionOccupants.get(movement.junctionKey);
-    if (occupants) {
-      for (const [occupantId, occupiedLink] of occupants) {
-        if (occupantId === vehicle.id) continue;
-        const occupant = this.vehicleById.get(occupantId);
-        const eitherLarge = vehicle.length > LARGE_VEHICLE_LENGTH_METRES || (occupant !== undefined && occupant.length > LARGE_VEHICLE_LENGTH_METRES);
-        if (!movement.conflicts.includes(occupiedLink) && !(eitherLarge && movement.largeVehicleConflicts.includes(occupiedLink))) continue;
-        const clearedAlong = graph.links[occupiedLink].junction?.conflictClearedAlong.get(link.id);
-        const occupantCleared = occupant !== undefined && clearedAlong !== undefined && occupant.linkId === occupiedLink && occupant.distance - occupant.length / 2 > clearedAlong + 0.5;
-        if (!occupantCleared) return false;
-      }
-    }
     if (exitLinkId === undefined) return true;
     const exitLink = graph.links[exitLinkId];
     let crossingToClear = 0;
@@ -931,6 +1000,22 @@ export class VehicleSystem {
         if (occupantId !== vehicle.id && graph.links[occupiedLink].next.includes(exitLinkId)) sameExit += 7;
       }
       if (sameExit > 0 && this.freeSpaceAfterJunction(vehicle, exitLinkId, graph) < sameExit + vehicle.length + 2 * EXIT_SPACE_MARGIN_METRES) return false;
+    }
+    return true;
+  }
+
+  private conflictingOccupantsCleared(vehicle: Vehicle, link: LaneLink, graph: LaneGraph): boolean {
+    const movement = link.junction!;
+    const occupants = this.junctionOccupants.get(movement.junctionKey);
+    if (!occupants) return true;
+    for (const [occupantId, occupiedLink] of occupants) {
+      if (occupantId === vehicle.id) continue;
+      const occupant = this.vehicleById.get(occupantId);
+      const eitherLarge = vehicle.length > LARGE_VEHICLE_LENGTH_METRES || (occupant !== undefined && occupant.length > LARGE_VEHICLE_LENGTH_METRES);
+      if (!movement.conflicts.includes(occupiedLink) && !(eitherLarge && movement.largeVehicleConflicts.includes(occupiedLink))) continue;
+      const clearedAlong = graph.links[occupiedLink].junction?.conflictClearedAlong.get(link.id);
+      const occupantCleared = occupant !== undefined && clearedAlong !== undefined && occupant.linkId === occupiedLink && occupant.distance - occupant.length / 2 > clearedAlong + 0.5;
+      if (!occupantCleared) return false;
     }
     return true;
   }
@@ -977,6 +1062,16 @@ export class VehicleSystem {
       }
     }
     return true;
+  }
+
+  private someoneWaitedTooLong(vehicle: Vehicle, link: LaneLink): boolean {
+    for (const conflictId of link.junction!.conflicts) {
+      for (const approach of this.approaches.get(conflictId) ?? []) {
+        if (approach.vehicleId === vehicle.id || !(approach.ready || approach.heldOnlyByJunction) || approach.speed > 1 || approach.distanceToStop > 4) continue;
+        if (approach.waitedSeconds > COURTESY_AFTER_WAITING_SECONDS && approach.waitedSeconds > vehicle.stoppedSeconds + COURTESY_WAIT_MARGIN_SECONDS) return true;
+      }
+    }
+    return false;
   }
 
   private hasPriority(other: LaneLink, mine: LaneLink): boolean {
@@ -1154,7 +1249,9 @@ export class VehicleSystem {
         return;
       }
       if (vehicle.kind === "bus") vehicle.busStopIndex = (vehicle.busStopIndex + 1) % Math.max(1, this.busStops.length);
+      if (isServiceVehicle(vehicle.kind)) vehicle.serviceStopIndex++;
     }
+    if (isServiceVehicle(vehicle.kind) && vehicle.state !== "vanishing") vehicle.state = "vanishing";
   }
 
   private replanFrom(vehicle: Vehicle, graph: LaneGraph, allowLaneChange: boolean): void {
@@ -1184,6 +1281,10 @@ export class VehicleSystem {
     const links = graph.links;
     if (links.length === 0) return null;
     if (vehicle.kind === "bus") return this.nextBusStop(vehicle);
+    if (isServiceVehicle(vehicle.kind)) {
+      const stop = vehicle.serviceStops[vehicle.serviceStopIndex];
+      return stop ? { mode: "service-stop", linkId: stop.linkId, along: stop.along, bayId: null } : null;
+    }
     const excess = this.carCount() > this.fleetTarget + 3;
     if (this.tripPlan && this.tripPlan.places.length > 0 && !excess && vehicle.length <= PARKING_BAY_LENGTH_METRES - 1) {
       const destination = this.tripDestination(vehicle, graph);
@@ -1384,6 +1485,119 @@ export class VehicleSystem {
       this.chooseDestination(vehicle, graph);
     }
     this.spawnBuses(graph);
+    this.spawnServiceVehicles(graph);
+  }
+
+  serviceVehicles(kind: ServiceVehicleKind): Vehicle[] {
+    return this.vehicles.filter((vehicle) => vehicle.kind === kind && vehicle.state !== "vanishing");
+  }
+
+  private serviceStopCache = new Map<number, ServiceStop | null>();
+
+  private serviceStopFor(place: ServicePlace, graph: LaneGraph, vehicleLength: number): ServiceStop | null {
+    const cached = this.serviceStopCache.get(place.buildingId);
+    if (cached !== undefined) return cached && cached.role === place.role ? cached : null;
+    const sample = { x: 0, z: 0, headingX: 1, headingZ: 0 };
+    let best: { stop: ServiceStop; distance: number } | null = null;
+    for (const link of graph.links) {
+      if (link.junction || link.highway !== null || link.turn !== "straight" || link.laneIndex !== link.laneCount - 1 || link.path.length < vehicleLength + 4) continue;
+      for (let along = vehicleLength / 2 + 1; along <= link.path.length - vehicleLength / 2 - 1; along += 2) {
+        const point = link.path.sample(along, sample);
+        const distance = Math.hypot(point.x - place.entranceX, point.z - place.entranceZ);
+        if (distance > SERVICE_STOP_SEARCH_METRES || (best && distance >= best.distance)) continue;
+        if (link.crossings.some((crossing) => along + vehicleLength / 2 + SERVICE_STOP_CROSSING_CLEARANCE_METRES > crossing.enter && along - vehicleLength / 2 - SERVICE_STOP_CROSSING_CLEARANCE_METRES < crossing.exit)) continue;
+        best = { stop: { linkId: link.id, along, x: point.x, z: point.z, entranceX: place.entranceX, entranceZ: place.entranceZ, role: place.role, dwellSeconds: 0 }, distance };
+      }
+    }
+    const stop = best?.stop ?? null;
+    this.serviceStopCache.set(place.buildingId, stop);
+    return stop;
+  }
+
+  private pickServicePlaces(role: ServiceRole, count: number, near: ServicePlace | null = null): ServicePlace[] {
+    const candidates = (this.tripPlan?.servicePlaces ?? []).filter((place) => place.role === role);
+    const weightOf = (place: ServicePlace) => (near ? place.weight / (1 + (Math.hypot(place.entranceX - near.entranceX, place.entranceZ - near.entranceZ) / SCHOOL_CATCHMENT_METRES) ** 2) : place.weight);
+    const chosen: ServicePlace[] = [];
+    for (let attempt = 0; attempt < count * 4 && chosen.length < count && candidates.length > 0; attempt++) {
+      const total = candidates.reduce((sum, place) => sum + weightOf(place), 0);
+      let roll = this.random() * total;
+      const place = candidates.find((candidate) => (roll -= weightOf(candidate)) < 0) ?? candidates[candidates.length - 1];
+      if (!chosen.includes(place)) chosen.push(place);
+    }
+    return chosen;
+  }
+
+  private serviceRoute(kind: ServiceVehicleKind, graph: LaneGraph): ServiceStop[] | null {
+    const length = VEHICLE_DIMENSIONS[kind].length;
+    const withDwell = (place: ServicePlace, dwellSeconds: number) => {
+      const stop = this.serviceStopFor(place, graph, length);
+      return stop ? { ...stop, dwellSeconds } : null;
+    };
+    if (kind === "school-bus") {
+      const [school] = this.pickServicePlaces("school", 1);
+      if (!school) return null;
+      const homes = this.pickServicePlaces("home", SCHOOL_BUS_HOME_STOPS, school).map((home) => withDwell(home, SCHOOL_BUS_HOME_DWELL_SECONDS)).filter((stop): stop is ServiceStop => stop !== null);
+      const schoolStop = withDwell(school, SCHOOL_BUS_SCHOOL_DWELL_SECONDS);
+      if (!schoolStop || homes.length === 0) return null;
+      homes.sort((first, second) => Math.hypot(second.x - schoolStop.x, second.z - schoolStop.z) - Math.hypot(first.x - schoolStop.x, first.z - schoolStop.z));
+      return periodOfDay(this.minuteOfDay) === "morning" ? [...homes, schoolStop] : [{ ...schoolStop, dwellSeconds: SCHOOL_BUS_HOME_DWELL_SECONDS }, ...homes.reverse()];
+    }
+    const [hospital] = this.pickServicePlaces("hospital", 1);
+    const [home] = this.pickServicePlaces("home", 1);
+    if (!hospital || !home) return null;
+    const hospitalStop = withDwell(hospital, AMBULANCE_HOSPITAL_DWELL_SECONDS);
+    const patientStop = withDwell(home, AMBULANCE_PATIENT_DWELL_SECONDS);
+    if (!hospitalStop || !patientStop) return null;
+    return [patientStop, hospitalStop];
+  }
+
+  private spawnServiceVehicles(graph: LaneGraph): void {
+    const plan = this.tripPlan;
+    if (!plan) return;
+    const wanted: Array<[ServiceVehicleKind, number]> = [
+      ["school-bus", schoolBusesRunAt(this.minuteOfDay) ? plan.schoolBusCount : 0],
+      ["ambulance", plan.ambulanceCount],
+    ];
+    for (const [kind, count] of wanted) {
+      if (this.serviceVehicles(kind).length >= count) continue;
+      const stops = this.serviceRoute(kind, graph);
+      if (!stops) continue;
+      const first = stops[0];
+      const link = graph.links[first.linkId];
+      if (!link) continue;
+      const backedOff = Math.max(VEHICLE_DIMENSIONS[kind].length / 2 + 0.5, first.along - SERVICE_SPAWN_BACKOFF_METRES);
+      const startsAtStop = first.along - backedOff < SERVICE_MINIMUM_APPROACH_METRES;
+      const along = startsAtStop ? first.along : backedOff;
+      if (!this.spotIsFree(graph, link, along)) continue;
+      const vehicle = this.createVehicle(link.id, along, [kind]);
+      vehicle.serviceStops = stops;
+      vehicle.serviceStopIndex = 0;
+      vehicle.state = "appearing";
+      vehicle.opacity = 0;
+      this.place(vehicle, graph);
+      this.settlePrevious(vehicle);
+      this.vehicles.push(vehicle);
+      if (startsAtStop) {
+        vehicle.dwellUntil = this.now + first.dwellSeconds;
+        this.serviceWalk(vehicle, first);
+      } else this.chooseDestination(vehicle, graph);
+    }
+  }
+
+  private serviceWalk(vehicle: Vehicle, stop: ServiceStop): void {
+    vehicle.indicator = 2;
+    const toBuilding = { fromX: vehicle.x, fromZ: vehicle.z, toX: stop.entranceX, toZ: stop.entranceZ };
+    const toVehicle = { fromX: stop.entranceX, fromZ: stop.entranceZ, toX: vehicle.x, toZ: vehicle.z };
+    if (vehicle.kind === "ambulance") {
+      if (stop.role === "home") this.walkRequests.push(toBuilding);
+      return;
+    }
+    const morning = periodOfDay(this.minuteOfDay) === "morning";
+    const riders = stop.role === "school" ? 4 : 2;
+    for (let rider = 0; rider < riders; rider++) {
+      if (stop.role === "school") this.walkRequests.push(morning ? toBuilding : toVehicle);
+      else this.walkRequests.push(morning ? toVehicle : toBuilding);
+    }
   }
 
   private spawnBuses(graph: LaneGraph): void {
@@ -1470,6 +1684,8 @@ export class VehicleSystem {
       parkedFor: null,
       previousRole: null,
       busStopIndex: 0,
+      serviceStops: [],
+      serviceStopIndex: 0,
       dwellUntil: 0,
       opacity: 1,
       braking: false,
@@ -1493,6 +1709,7 @@ export class VehicleSystem {
   }
 
   remapToGraph(graph: LaneGraph, locator: LinkLocator): void {
+    this.serviceStopCache.clear();
     this.junctionOccupants.clear();
     this.approaches.clear();
     this.nextApproaches.clear();
@@ -1505,6 +1722,7 @@ export class VehicleSystem {
       vehicle.trip = null;
       vehicle.parkedFor = null;
       vehicle.dwellUntil = 0;
+      if (isServiceVehicle(vehicle.kind)) continue;
       if (vehicle.state === "parked") {
         const bay = graph.bays.find((candidate) => Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
         if (bay) {

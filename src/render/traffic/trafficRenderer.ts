@@ -19,9 +19,10 @@ import type { TrafficSystem } from "../../sim/traffic/trafficSystem";
 import type { Vehicle, VehicleKind } from "../../sim/traffic/vehicles";
 import type { Pedestrian } from "../../sim/traffic/pedestrians";
 import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
-import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry } from "./trafficModels";
+import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry, FIXED_LIVERY_KINDS } from "./trafficModels";
 
-const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus"];
+const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus", "school-bus", "ambulance"];
+const FIXED_LIVERY_COLOUR = new Color(0xffffff);
 const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;
@@ -198,11 +199,11 @@ export class TrafficRenderer {
       this.matrix.compose(this.position, this.rotation, this.scale);
       body.mesh.setMatrixAt(index, this.matrix);
       lamp.mesh.setMatrixAt(index, this.matrix);
-      body.mesh.setColorAt(index, paletteColour(PAINT_COLOURS, vehicle.colourSeed, this.colour));
+      body.mesh.setColorAt(index, FIXED_LIVERY_KINDS.includes(vehicle.kind) ? FIXED_LIVERY_COLOUR : paletteColour(PAINT_COLOURS, vehicle.colourSeed, this.colour));
       body.opacity.setX(index, vehicle.opacity);
       lamp.opacity.setX(index, vehicle.opacity);
       const braking = vehicle.braking && vehicle.state !== "parked" ? 1 : 0;
-      lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 ? blinkOn : 0, vehicle.indicator === 1 ? blinkOn : 0, 0);
+      lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 || vehicle.indicator === 2 ? blinkOn : 0, vehicle.indicator === 1 || vehicle.indicator === 2 ? blinkOn : 0, 0);
     }
     for (const kind of VEHICLE_KINDS) {
       const count = counts.get(kind)!;

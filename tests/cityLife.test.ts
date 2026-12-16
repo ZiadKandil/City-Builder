@@ -94,10 +94,17 @@ describe("city life", () => {
     let parkedFarFromDestination = 0;
     let busDwellSamples = 0;
     let walkersToEntrances = 0;
+    const servedStops = { "school-bus": new Set<string>(), ambulance: new Set<string>() };
+    let serviceStopsFarFromEntrance = 0;
     runHours(simulation, 48, (current, step) => {
       const vehicles = current.traffic.vehicles.vehicles;
       for (const vehicle of vehicles) {
         longestStop = Math.max(longestStop, vehicle.stoppedSeconds);
+        if ((vehicle.kind === "school-bus" || vehicle.kind === "ambulance") && vehicle.dwellUntil > 0) {
+          const stop = vehicle.serviceStops[vehicle.serviceStopIndex];
+          servedStops[vehicle.kind].add(`${vehicle.id}:${vehicle.serviceStopIndex}:${stop.role}`);
+          if (Math.hypot(vehicle.x - stop.entranceX, vehicle.z - stop.entranceZ) > 55) serviceStopsFarFromEntrance++;
+        }
         if (vehicle.dwellUntil > 0) busDwellSamples++;
         if (vehicle.state === "parked" && vehicle.parkedFor) {
           const bay = current.traffic.graph.bays[vehicle.bayId!];
@@ -119,7 +126,11 @@ describe("city life", () => {
     expect(simulation.traffic.vehicles.busStops.length).toBeGreaterThanOrEqual(2);
     expect(busDwellSamples).toBeGreaterThan(0);
     expect(walkersToEntrances).toBeGreaterThan(0);
-  }, 120000);
+    const roles = (kind: "school-bus" | "ambulance") => new Set([...servedStops[kind]].map((key) => key.split(":")[2]));
+    expect(roles("school-bus")).toEqual(new Set(["home", "school"]));
+    expect(roles("ambulance")).toEqual(new Set(["home", "hospital"]));
+    expect(serviceStopsFarFromEntrance).toBe(0);
+  }, 180000);
 
   it("upgrades a version-6 save with empty city-life figures and empty buildings", () => {
     const upgraded = migrateSave({ version: 6, world: { statistics: { population: 0 }, buildings: [{ id: 1, typeId: "cafe", x: 0, z: 0, facing: 4, constructionStartMinutes: 0, variant: 1 }] } }) as unknown as { version: number; world: { statistics: Record<string, number>; buildings: Array<{ occupants: number }> } };
