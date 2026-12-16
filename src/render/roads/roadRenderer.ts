@@ -35,9 +35,11 @@ function createSurfaceMaterial(): MeshStandardMaterial {
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        float grainFade = clamp(1.0 - length(fwidth(vRoadWorldPosition.xz)) * 2.0, 0.0, 1.0);
-        float grain = roadGrain(floor(vRoadWorldPosition.xz * 6.0));
-        float surfacePatch = roadGrain(floor(vRoadWorldPosition.xz * 0.35));
+        vec3 faceNormal = abs(normalize(cross(dFdx(vRoadWorldPosition), dFdy(vRoadWorldPosition))));
+        vec2 grainPlane = faceNormal.y > 0.7 ? vRoadWorldPosition.xz : (faceNormal.x > faceNormal.z ? vRoadWorldPosition.zy : vRoadWorldPosition.xy);
+        float grainFade = clamp(1.0 - length(fwidth(grainPlane)) * 2.0, 0.0, 1.0);
+        float grain = roadGrain(floor(grainPlane * 6.0));
+        float surfacePatch = roadGrain(floor(grainPlane * 0.35));
         diffuseColor.rgb *= 1.0 + ((grain - 0.5) * 0.09 * grainFade) + (surfacePatch - 0.5) * 0.05;`,
       );
   };

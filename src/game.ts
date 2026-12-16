@@ -323,9 +323,23 @@ export class Game {
     this.view.cameraRig.restore({ targetX: x, targetZ: z, viewHeightMetres, rotationQuarterTurns });
   }
 
+  private readonly frameTimings = { simulationMs: 0, sceneUpdateMs: 0, renderMs: 0, frameGapMs: 0 };
+
+  private recordTiming(name: keyof Game["frameTimings"], milliseconds: number): void {
+    this.frameTimings[name] += (milliseconds - this.frameTimings[name]) * 0.05;
+  }
+
+  debugPerformance() {
+    const info = this.view.renderer.info;
+    return { ...this.frameTimings, pixelRatio: this.view.quality.pixelRatio, drawCalls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures, vehicles: this.simulation.traffic.vehicles.vehicles.length, pedestrians: this.simulation.traffic.pedestrians.pedestrians.length };
+  }
+
   private frame = (now: number): void => {
     const deltaSeconds = Math.min(0.1, (now - this.lastFrameTime) / 1000);
+    const frameGapMs = now - this.lastFrameTime;
+    this.recordTiming("frameGapMs", frameGapMs);
     this.lastFrameTime = now;
+    const simulationStart = performance.now();
     if (this.playing) {
       this.simulation.advance(deltaSeconds);
       this.roadTools.update(deltaSeconds);
@@ -337,12 +351,17 @@ export class Game {
     } else if (this.menu.isOpen && !this.simulation.world.cityName) {
       this.view.cameraRig.target.x += MENU_BACKDROP_DRIFT_METRES_PER_SECOND * deltaSeconds;
     }
+    const sceneUpdateStart = performance.now();
+    this.recordTiming("simulationMs", sceneUpdateStart - simulationStart);
     const visible = this.view.cameraRig.visibleGroundBounds(20);
     this.refreshStaticWorld();
     this.view.highway.update(visible.minX, visible.maxX, visible.minZ, visible.maxZ);
     this.view.buildings.update(this.simulation.buildings.all(), this.simulation.world.elapsedGameMinutes, now / 1000, this.buildingTools.hiddenBuildingId);
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
-    this.view.render(deltaSeconds);
+    const renderStart = performance.now();
+    this.recordTiming("sceneUpdateMs", renderStart - sceneUpdateStart);
+    this.view.render(deltaSeconds, frameGapMs);
+    this.recordTiming("renderMs", performance.now() - renderStart);
     this.framesRendered++;
     requestAnimationFrame(this.frame);
   };

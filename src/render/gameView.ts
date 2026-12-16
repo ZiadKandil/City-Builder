@@ -8,8 +8,8 @@ import { TrafficRenderer } from "./traffic/trafficRenderer";
 import { HighwayRenderer } from "./highway/highwayRenderer";
 import { CityGateRenderer } from "./cityGateRenderer";
 import { BuildingRenderer } from "./buildings/buildingRenderer";
+import { QualityGovernor } from "./qualityGovernor";
 
-const MAX_PIXEL_RATIO = 2;
 
 export class GameView {
   readonly renderer: WebGLRenderer;
@@ -22,11 +22,15 @@ export class GameView {
   readonly highway: HighwayRenderer;
   readonly cityGate: CityGateRenderer;
   readonly buildings: BuildingRenderer;
+  readonly quality: QualityGovernor;
   private readonly ground: Mesh;
 
   constructor(readonly canvas: HTMLCanvasElement, seed: number) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    this.quality = new QualityGovernor(window.devicePixelRatio || 1, (pixelRatio) => {
+      this.renderer.setPixelRatio(pixelRatio);
+      this.resize();
+    });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.toneMappingExposure = 0.95;
@@ -56,7 +60,8 @@ export class GameView {
     this.cameraRig.setViewport(width, height);
   }
 
-  render(deltaSeconds: number): void {
+  render(deltaSeconds: number, frameGapMs: number): void {
+    this.quality.recordFrame(frameGapMs);
     const rig = this.cameraRig;
     rig.update(deltaSeconds);
     followTarget(this.ground, rig.target);

@@ -955,7 +955,7 @@ export class VehicleSystem {
       if (link.junction && !junctionHandled && vehicle.committedLinkId !== link.id) {
         junctionHandled = true;
         const exitLinkId = vehicle.route[routeIndex + 1] ?? link.next[0];
-        this.handleJunction(vehicle, link, exitLinkId, offset, environment, profile, stopAt);
+        this.handleJunction(vehicle, link, exitLinkId, vehicle.route[routeIndex + 2], offset, environment, profile, stopAt);
       } else if (link.junction) {
         junctionHandled = true;
       }
@@ -1096,7 +1096,7 @@ export class VehicleSystem {
     return this.linkLengthLookup ? this.linkLengthLookup(id) : 0;
   }
 
-  private handleJunction(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, offset: number, environment: TrafficEnvironment, profile: Profile, stopAt: (distance: number) => void): void {
+  private handleJunction(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, linkAfterExitId: number | undefined, offset: number, environment: TrafficEnvironment, profile: Profile, stopAt: (distance: number) => void): void {
     const movement = link.junction!;
     const centreToStop = offset + movement.stopDistance - vehicle.length / 2;
     const waitingSpot = vehicle.committedLinkId === link.id ? null : this.crossingTooCloseToStopLine(vehicle, link, environment.graph);
@@ -1108,8 +1108,9 @@ export class VehicleSystem {
     if (records) records.push(record);
     else this.nextApproaches.set(link.id, [record]);
     if (centreToStop > 60) return;
+    this.announceAdjacentApproach(vehicle, link, exitLinkId, centreToStop, environment.graph);
     const junctionClear = this.conflictingOccupantsCleared(vehicle, link, environment.graph);
-    const roomToEnter = junctionClear && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment);
+    const roomToEnter = junctionClear && this.hasRoomToEnter(vehicle, link, exitLinkId, centreToStop, environment) && this.adjacentJunctionClear(vehicle, exitLinkId, linkAfterExitId, environment);
     const brakingDistance = (vehicle.speed * vehicle.speed) / (2 * profile.comfortableBraking);
     const stoppingMargin = vehicle.speed < CREEPING_SPEED ? 0 : 1;
     const courteous = vehicle.committedLinkId !== link.id && centreToWaitingSpot > brakingDistance + stoppingMargin && this.someoneWaitedTooLong(vehicle, link);
@@ -1121,11 +1122,29 @@ export class VehicleSystem {
       return;
     }
     if (centreToStop < -1.5) {
+      record.ready = true;
       this.commit(vehicle, link);
       return;
     }
     const canWaitBeforeCrossing = waitingSpot !== null && centreToStop - waitingSpot.centreToStopAtEntry > brakingDistance + 0.3;
     stopAt((canWaitBeforeCrossing ? centreToStop - waitingSpot.centreToStopAtEntry : centreToStop) + vehicle.length / 2);
+  }
+
+  private announceAdjacentApproach(vehicle: Vehicle, link: LaneLink, exitLinkId: number | undefined, centreToStop: number, graph: LaneGraph): void {
+    if (exitLinkId === undefined || !graph.links[exitLinkId]?.junction) return;
+    const distanceToStop = centreToStop + link.path.length;
+    const record: ApproachRecord = { vehicleId: vehicle.id, secondsToStop: distanceToStop / Math.max(vehicle.speed, 0.5), distanceToStop, speed: Math.max(vehicle.speed, 1.1), ready: true, waitedSeconds: vehicle.stoppedSeconds, heldOnlyByJunction: false };
+    const records = this.nextApproaches.get(exitLinkId);
+    if (records) records.push(record);
+    else this.nextApproaches.set(exitLinkId, [record]);
+  }
+
+  private adjacentJunctionClear(vehicle: Vehicle, exitLinkId: number | undefined, linkAfterExitId: number | undefined, environment: TrafficEnvironment): boolean {
+    if (exitLinkId === undefined) return true;
+    const exitLink = environment.graph.links[exitLinkId];
+    if (!exitLink?.junction || vehicle.committedLinkId === exitLinkId) return true;
+    const afterExit = linkAfterExitId !== undefined && exitLink.next.includes(linkAfterExitId) ? linkAfterExitId : exitLink.next[0];
+    return this.conflictingOccupantsCleared(vehicle, exitLink, environment.graph) && this.hasRoomToEnter(vehicle, exitLink, afterExit, 0, environment) && this.noPriorityTraffic(vehicle, exitLink, environment);
   }
 
   private crossingTooCloseToStopLine(vehicle: Vehicle, junctionLink: LaneLink, graph: LaneGraph): { centreToStopAtEntry: number } | null {

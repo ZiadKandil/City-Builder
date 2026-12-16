@@ -16,6 +16,11 @@ import type { ParkingSite } from "../buildings/parkingStalls";
 
 const SAME_LEVEL_METRES = 2;
 const GRID_CELL_METRES = 8;
+const PEDESTRIAN_CELL_METRES = 16;
+
+function gridKey(cellX: number, cellZ: number): number {
+  return (cellX + 50000) * 100000 + (cellZ + 50000);
+}
 const SPAWN_INTERVAL_SECONDS = 0.5;
 const WARM_UP_SECONDS = 30;
 const WARM_UP_STEP_SECONDS = 0.1;
@@ -61,8 +66,8 @@ export class TrafficSystem {
   private roadBayCount = 0;
   private crossingStates: CrossingState[] = [];
   private spawnTimer = 0;
-  private pedestrianGrid = new Map<string, Pedestrian[]>();
-  private vehicleGrid = new Map<string, Vehicle[]>();
+  private pedestrianGrid = new Map<number, Pedestrian[]>();
+  private vehicleGrid = new Map<number, Vehicle[]>();
   private readonly signalOffsets = new Map<string, number>();
   private readonly environment: TrafficEnvironment;
 
@@ -313,7 +318,7 @@ export class TrafficSystem {
     this.pedestrianGrid.clear();
     for (const pedestrian of this.pedestrians.pedestrians) {
       if (!pedestrian.onAsphalt || pedestrian.state === "waiting") continue;
-      const key = `${Math.floor(pedestrian.x / GRID_CELL_METRES)},${Math.floor(pedestrian.z / GRID_CELL_METRES)}`;
+      const key = gridKey(Math.floor(pedestrian.x / PEDESTRIAN_CELL_METRES), Math.floor(pedestrian.z / PEDESTRIAN_CELL_METRES));
       const bucket = this.pedestrianGrid.get(key);
       if (bucket) bucket.push(pedestrian);
       else this.pedestrianGrid.set(key, [pedestrian]);
@@ -323,7 +328,7 @@ export class TrafficSystem {
   private rebuildVehicleGrid(): void {
     this.vehicleGrid.clear();
     for (const vehicle of this.vehicles.vehicles) {
-      const key = `${Math.floor(vehicle.x / GRID_CELL_METRES)},${Math.floor(vehicle.z / GRID_CELL_METRES)}`;
+      const key = gridKey(Math.floor(vehicle.x / GRID_CELL_METRES), Math.floor(vehicle.z / GRID_CELL_METRES));
       const bucket = this.vehicleGrid.get(key);
       if (bucket) bucket.push(vehicle);
       else this.vehicleGrid.set(key, [vehicle]);
@@ -332,13 +337,16 @@ export class TrafficSystem {
 
   private pedestriansNear(x: number, z: number, radius: number, elevation = 0): NearbyPedestrian[] {
     const result: Pedestrian[] = [];
-    const minX = Math.floor((x - radius) / GRID_CELL_METRES);
-    const maxX = Math.floor((x + radius) / GRID_CELL_METRES);
-    const minZ = Math.floor((z - radius) / GRID_CELL_METRES);
-    const maxZ = Math.floor((z + radius) / GRID_CELL_METRES);
+    if (this.pedestrianGrid.size === 0) return result;
+    const minX = Math.floor((x - radius) / PEDESTRIAN_CELL_METRES);
+    const maxX = Math.floor((x + radius) / PEDESTRIAN_CELL_METRES);
+    const minZ = Math.floor((z - radius) / PEDESTRIAN_CELL_METRES);
+    const maxZ = Math.floor((z + radius) / PEDESTRIAN_CELL_METRES);
     for (let cellZ = minZ; cellZ <= maxZ; cellZ++) {
       for (let cellX = minX; cellX <= maxX; cellX++) {
-        for (const pedestrian of this.pedestrianGrid.get(`${cellX},${cellZ}`) ?? []) {
+        const bucket = this.pedestrianGrid.get(gridKey(cellX, cellZ));
+        if (!bucket) continue;
+        for (const pedestrian of bucket) {
           if (Math.abs(pedestrian.x - x) <= radius && Math.abs(pedestrian.z - z) <= radius && Math.abs(pedestrian.elevation - elevation) < SAME_LEVEL_METRES) result.push(pedestrian);
         }
       }
@@ -351,7 +359,9 @@ export class TrafficSystem {
     const cellZ = Math.floor(z / GRID_CELL_METRES);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        for (const vehicle of this.vehicleGrid.get(`${cellX + dx},${cellZ + dz}`) ?? []) {
+        const bucket = this.vehicleGrid.get(gridKey(cellX + dx, cellZ + dz));
+        if (!bucket) continue;
+        for (const vehicle of bucket) {
           if (Math.abs(vehicle.elevation - elevation) >= SAME_LEVEL_METRES) continue;
           const offsetX = x - vehicle.x;
           const offsetZ = z - vehicle.z;
