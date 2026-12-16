@@ -92,6 +92,21 @@ describe("highway traffic", () => {
     expect(summary.merges).toBeGreaterThan(0);
   }, 120000);
 
+  it("runs closely spaced slip roads on both sides without collisions", () => {
+    const network = connectedTestCity();
+    build(network, [2, -6], [40, -6], AVENUE);
+    for (const x of [17, 32]) build(network, [x, -6], [x, -12], AVENUE);
+    build(network, [0, -32], [40, -32], AVENUE);
+    for (const x of [6, 21, 36]) build(network, [x, -32], [x, -15], AVENUE);
+    const connections = findHighwayConnections(network.all());
+    expect(connections.filter((connection) => connection.carriageway === 0)).toHaveLength(3);
+    expect(connections.filter((connection) => connection.carriageway === 1)).toHaveLength(3);
+    const summary = runTraffic(network, 4000);
+    expect(summary.overlaps).toBe(0);
+    expect(summary.arrivals).toBeGreaterThan(0);
+    expect(summary.merges).toBeGreaterThan(0);
+  }, 180000);
+
   it("serves connections on the north side of the highway", () => {
     const network = new RoadNetwork();
     build(network, [0, -30], [20, -30], AVENUE);
@@ -126,13 +141,13 @@ describe("building next to the highway", () => {
     expect(network.get(4, SOUTH_CONNECTION_ROW)!.connections & NORTH).toBe(NORTH);
   });
 
-  it("keeps slip roads at least 24 tiles apart on the same side", () => {
+  it("keeps slip roads at least 15 tiles apart on the same side", () => {
     const network = new RoadNetwork();
     build(network, [0, -4], [0, -12], AVENUE);
-    const tooClose = proposeSlipRoads(network, { x: 10, z: -13 });
+    const tooClose = proposeSlipRoads(network, { x: 8, z: -13 });
     expect(tooClose.valid).toBe(false);
-    expect(tooClose.reason).toMatch(/24 tiles/);
-    const farEnough = proposeSlipRoads(network, { x: 30, z: -13 });
+    expect(tooClose.reason).toMatch(/15 tiles/);
+    const farEnough = proposeSlipRoads(network, { x: 16, z: -13 });
     expect(farEnough.valid).toBe(true);
     const otherSide = proposeSlipRoads(network, { x: 10, z: -15 });
     expect(otherSide.valid).toBe(true);

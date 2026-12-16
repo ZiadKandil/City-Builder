@@ -16,7 +16,7 @@ export const HIGHWAY_SHOULDER_EDGE_LATERAL = HIGHWAY_LANES_EDGE_LATERAL + 3;
 export const HIGHWAY_GUARDRAIL_LATERAL = HIGHWAY_SHOULDER_EDGE_LATERAL + 1.1;
 export const HIGHWAY_SPEED_LIMIT = 100 / 3.6;
 export const HIGHWAY_AUXILIARY_LANE = HIGHWAY_LANES;
-export const HIGHWAY_CONNECTION_SPACING_TILES = 24;
+export const HIGHWAY_CONNECTION_SPACING_TILES = 15;
 export const SOUTH_CONNECTION_ROW = HIGHWAY_LAST_ROW + 1;
 export const NORTH_CONNECTION_ROW = HIGHWAY_FIRST_ROW - 1;
 
@@ -25,13 +25,13 @@ export const CARRIAGEWAYS: readonly Carriageway[] = [0, 1];
 export const CARRIAGEWAY_DIRECTION: Record<Carriageway, 1 | -1> = { 0: 1, 1: -1 };
 
 export const RAMP_PROFILE = {
-  divergeStart: -185,
-  divergeEnd: -135,
-  decelerationMiddle: -90,
-  curveStart: -45,
-  curveEnd: 45,
-  accelerationEnd: 130,
-  mergeEnd: 180,
+  divergeStart: -115,
+  divergeEnd: -85,
+  decelerationMiddle: -60,
+  curveStart: -36,
+  curveEnd: 36,
+  accelerationEnd: 80,
+  mergeEnd: 112,
 } as const;
 
 export const RAMP_SPEED_LIMITS = {

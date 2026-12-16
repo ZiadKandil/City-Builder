@@ -74,6 +74,18 @@ describe("city life", () => {
     expect(simulation.world.statistics.homesWithoutParking).toBe(withoutParking.length);
   }, 60000);
 
+  it("lets villas use their own driveway instead of street parking", () => {
+    const { simulation } = livedInCity();
+    const villaId = [[18, 6], [5, 6], [22, 9], [9, 9]].map((anchor) => placeFinished(simulation, "villa", anchor as [number, number])).find((id) => id !== null)!;
+    expect(villaId).toBeDefined();
+    runHours(simulation, 24);
+    const villa = simulation.life.byBuilding.get(villaId)!;
+    expect(villa.privateParking).toBe(true);
+    expect(villa.parkingSatisfaction).toBe(1);
+    expect(villa.blocker).not.toBe("no-parking");
+    expect(villa.occupants).toBeGreaterThan(0);
+  }, 60000);
+
   it.each([42, 7, 5])("parks cars in real bays near their destination and keeps everyone apart (seed %i)", (seed) => {
     const { simulation } = livedInCity(seed);
     let overlapSamples = 0;
