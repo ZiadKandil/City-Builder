@@ -42,6 +42,9 @@ export class RoadCard {
     parent.appendChild(this.element);
   }
 
+  private renderedBody = "";
+  private renderedActions = "";
+
   get isOpen(): boolean {
     return this.element.classList.contains("visible");
   }
@@ -49,17 +52,25 @@ export class RoadCard {
   show(content: RoadCardContent, onAction: (id: string) => void, onClose: () => void): void {
     this.actionHandler = onAction;
     this.closeHandler = onClose;
-    this.body.innerHTML = [
+    const bodyHtml = [
       `<div class="placement-title">${escapeHtml(content.title)}</div>`,
       ...content.lines.map((line) => `<div class="placement-detail">${escapeHtml(line)}</div>`),
       content.warning ? `<div class="placement-warning">${escapeHtml(content.warning)}</div>` : "",
     ].join("");
-    this.actionRow.innerHTML = content.actions
+    if (bodyHtml !== this.renderedBody) {
+      this.body.innerHTML = bodyHtml;
+      this.renderedBody = bodyHtml;
+    }
+    const actionsHtml = content.actions
       .map(
         (action) =>
           `<button class="card-button compact" data-action="${action.id}" data-testid="${this.testPrefix}-action-${action.id}" ${action.enabled ? "" : "disabled"}><span>${escapeHtml(action.label)}</span><small>${escapeHtml(action.detail)}</small></button>`,
       )
       .join("");
+    if (actionsHtml !== this.renderedActions) {
+      this.actionRow.innerHTML = actionsHtml;
+      this.renderedActions = actionsHtml;
+    }
     this.element.classList.add("visible");
     document.body.classList.add("card-open");
   }
