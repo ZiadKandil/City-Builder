@@ -19,7 +19,7 @@ export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
   const behindCentre = layout.shape === "dead-end" ? layout.section.pavementWidth : 0;
   for (const arm of layout.arms) {
     coreHalf = Math.max(coreHalf, arm.section.corridorHalf);
-    const half = arm.section.corridorHalf;
+    const half = Math.max(arm.section.corridorHalf, arm.taper?.corridorHalf ?? 0);
     const step = DIRECTION_STEP[arm.direction];
     const nearX = centreX - step.dx * behindCentre;
     const nearZ = centreZ - step.dz * behindCentre;

@@ -1,3 +1,4 @@
+import { railConflicts, railTilesNear, stripParkingAtLevelCrossings } from "../rail/railEditing";
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rectangle } from "./roadFootprint";
 import { cityGatePillarRectangles } from "./cityGateLayout";
 import { junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
@@ -372,6 +373,8 @@ function buildingsInTheWay(view: RoadView, proposed: RoadView, changes: RoadChan
 }
 
 export function validateChanges(view: RoadView, changes: RoadChanges): { valid: boolean; reason: string | null; blockers: RoadTile[]; blockingBuildingIds: number[] } {
+  const rails = view.railView?.() ?? null;
+  if (rails) stripParkingAtLevelCrossings(rails, changes);
   const proposed = new OverlayRoadView(view, changes);
   const blockers = new Map<string, RoadTile>();
   let reason: string | null = null;
@@ -397,6 +400,12 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
         }
       }
     }
+  }
+  if (rails) {
+    const changedGround = [...changes.values()].filter((tile): tile is RoadTile => tile !== null && !tile.level);
+    const railProblems = railConflicts(proposed, rails, railTilesNear(rails, changedGround));
+    reason ??= railProblems.reason;
+    for (const blocker of railProblems.blockers) blockers.set(roadKey(blocker), blocker);
   }
   const blockingBuildingIds = buildingsInTheWay(view, proposed, changes);
   if (blockingBuildingIds.length > 0) reason ??= BUILDING_IN_THE_WAY;

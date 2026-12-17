@@ -1,4 +1,5 @@
-import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, shapeOf, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { LEVEL_CROSSING_HALF_WIDTH_METRES } from "../rail/railTypes";
+import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, shapeOf, taperSectionToward, type RoadView, type TileLayout } from "../roads/roadLayout";
 import {
   armDirections,
   armFlowOf,
@@ -28,7 +29,7 @@ import { findHighwayConnections, rampSegments, type Carriageway, type RampRole }
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
 
 export type TurnKind = "straight" | "left" | "right" | "u-turn";
-export type CrossingKind = "zebra" | "junction" | "signal";
+export type CrossingKind = "zebra" | "junction" | "signal" | "rail";
 export type SignalGroup = "north-south" | "east-west";
 
 export interface JunctionMovement {
@@ -42,6 +43,7 @@ export interface JunctionMovement {
   approachRank: number;
   signalGroup: SignalGroup;
   roundabout?: boolean;
+  laneDrop?: boolean;
 }
 
 export interface CrossingOnLink {
@@ -85,16 +87,6 @@ export function linkElevationAt(link: LaneLink, along: number): number {
 }
 
 const THROUGH_ROAD_PRIORITY_BONUS = 0.5;
-
-function giveThroughRoadPriority(arms: Map<Direction, { rank: number }>): void {
-  if (arms.size !== 3) return;
-  const stem = [...arms.keys()].find((direction) => !arms.has(oppositeDirection(direction)));
-  if (stem === undefined) return;
-  const stemRank = arms.get(stem)!.rank;
-  for (const [direction, arm] of arms) {
-    if (direction !== stem && arm.rank >= stemRank) arm.rank += THROUGH_ROAD_PRIORITY_BONUS;
-  }
-}
 
 export interface JunctionInfo {
   key: string;
@@ -172,6 +164,8 @@ const U_TURN_MINIMUM_REACH_METRES = 4;
 const ROUNDABOUT_JOIN_SEGMENTS = 6;
 const U_TURN_SPEED_LIMIT = 3;
 const U_TURN_THROUGH_RANK = 1;
+const CONTINUING_LANE_RANK = 2;
+const DROPPED_LANE_RANK = 1;
 const U_TURN_RANK = 0;
 
 function laneOffset(section: CrossSection, laneIndex: number): number {
@@ -223,8 +217,24 @@ export function junctionArmGeometry(view: RoadView, tile: RoadTile, direction: D
   const trim = armTrim(view, tile, direction);
   const outer = Math.max(HALF_TILE, trim);
   const crossingDistance = Math.min(outer, trim + CROSSING_HALF_WIDTH_METRES);
-  const neighbour = neighbourOf(view, tile, direction);
-  return { trim, outer, crossingDistance, stopLineDistance: crossingDistance + STOP_LINE_SETBACK_METRES, rank: ROAD_KIND_RANK[(neighbour ?? tile).kind] };
+  return { trim, outer, crossingDistance, stopLineDistance: crossingDistance + STOP_LINE_SETBACK_METRES, rank: junctionArmRank(view, tile, direction) };
+}
+
+function armKindRank(view: RoadView, tile: RoadTile, direction: Direction): number {
+  return ROAD_KIND_RANK[(neighbourOf(view, tile, direction) ?? tile).kind];
+}
+
+export function isSideRoadJunction(tile: RoadTile): boolean {
+  return armDirections(tile.connections).length === 3 && !tile.trafficLights && !tile.roundabout;
+}
+
+function junctionArmRank(view: RoadView, tile: RoadTile, direction: Direction): number {
+  if (!isSideRoadJunction(tile)) return armKindRank(view, tile, direction);
+  const arms = armDirections(tile.connections);
+  const stem = arms.find((arm) => !(tile.connections & oppositeDirection(arm)));
+  if (stem === undefined || direction === stem) return armKindRank(view, tile, direction);
+  const highest = Math.max(...arms.map((arm) => armKindRank(view, tile, arm)));
+  return highest + THROUGH_ROAD_PRIORITY_BONUS;
 }
 
 export function walkLateral(section: CrossSection): number {
@@ -259,7 +269,7 @@ class LaneGraphBuilder {
   readonly bays: ParkingBay[] = [];
   readonly busBays: BusBay[] = [];
 
-  constructor(private readonly view: RoadView, private readonly tiles: RoadTile[]) {}
+  constructor(private readonly view: RoadView, private readonly tiles: RoadTile[], private readonly footpaths: RoadTile[] = []) {}
 
   build(): LaneGraph {
     for (const tile of this.tiles) this.buildTile(tile);
@@ -353,6 +363,7 @@ class LaneGraphBuilder {
     if (!upstream || !(upstream.connections & travel)) return own;
     const shape = shapeOf(upstream);
     if (shape === "junction") return own;
+    if (taperSectionToward(this.view, upstream, travel)) return own;
     return crossSectionAsStraight(upstream, travel);
   }
 
@@ -371,6 +382,15 @@ class LaneGraphBuilder {
       const along = stepVector(travel);
       const right = rightOf(along);
       const own = crossSectionAsStraight(tile, travel);
+      const entryTaper = backArm.taper;
+      const exitTaper = forwardArm.taper;
+      if (entryTaper || exitTaper) {
+        const groupKey = `${roadKey(tile)}:${travel}`;
+        const incoming = this.addLaneTransition(tile, centre, travel, from, 0, entryTaper ?? this.upstreamSection(tile, travel), own, speed, `${groupKey}:${entryTaper ? "taper-in" : "in"}`);
+        const outgoing = this.addLaneTransition(tile, centre, travel, 0, to, own, exitTaper ?? own, speed, exitTaper ? `${groupKey}:taper-out` : groupKey);
+        this.joinWithinTile(incoming, outgoing);
+        continue;
+      }
       const upstream = this.upstreamSection(tile, travel);
       const ownCount = travelLaneCount(own);
       const upstreamCount = travelLaneCount(upstream);
@@ -392,6 +412,65 @@ class LaneGraphBuilder {
       if (tile.busBay) this.addBusBay(centre, travel, created, own);
       else if (own.parkingWidth > 0 && !tile.crossing) this.addParkingBays(layout, centre, travel, created, own);
     }
+  }
+
+  private joinWithinTile(incoming: LaneLink[], outgoing: LaneLink[]): void {
+    for (const link of incoming) {
+      for (const target of outgoing) {
+        if (Math.hypot(target.path.start.x - link.path.end.x, target.path.start.z - link.path.end.z) > CONNECTION_TOLERANCE_METRES) continue;
+        link.next.push(target.id);
+        target.previous.push(link.id);
+      }
+    }
+  }
+
+  private addLaneTransition(tile: RoadTile, centre: PathPoint, travel: Direction, from: number, to: number, entry: CrossSection, exit: CrossSection, speed: number, groupKey: string): LaneLink[] {
+    if (to - from < 0.3) return [];
+    const along = stepVector(travel);
+    const right = rightOf(along);
+    const entryCount = travelLaneCount(entry);
+    const exitCount = travelLaneCount(exit);
+    const pairs: Array<{ entry: number; lane: number }> = [];
+    if (entryCount >= exitCount) for (let lane = 0; lane < entryCount; lane++) pairs.push({ entry: lane, lane: Math.max(0, exitCount - 1 - Math.min(entryCount - 1 - lane, exitCount - 1)) });
+    else for (let lane = 0; lane < exitCount; lane++) pairs.push({ entry: kerbRelative(lane, exitCount, entryCount), lane });
+    const created: LaneLink[] = [];
+    const lanesDrop = entryCount > exitCount;
+    const key = roadKey(tile);
+    let junction = this.junctions.get(key);
+    if (lanesDrop && !junction) {
+      junction = { key, x: centre.x, z: centre.z, signalised: false, links: [], approaches: [] };
+      this.junctions.set(key, junction);
+    }
+    for (const pair of pairs) {
+      const start = offsetPoint(centre, along, from, right, laneOffset(entry, pair.entry));
+      const end = offsetPoint(centre, along, to, right, laneOffset(exit, pair.lane));
+      const continues = entryCount - 1 - pair.entry < exitCount;
+      const movement: JunctionMovement | null = lanesDrop
+        ? {
+            junctionKey: key,
+            approach: oppositeDirection(travel),
+            exit: travel,
+            stopDistance: 0,
+            conflicts: [],
+            largeVehicleConflicts: [],
+            conflictClearedAlong: new Map(),
+            approachRank: continues ? CONTINUING_LANE_RANK : DROPPED_LANE_RANK,
+            signalGroup: isVertical(travel) ? "north-south" : "east-west",
+            laneDrop: true,
+          }
+        : null;
+      const link = this.addLink(tile, [start, end], speed, pair.lane, exitCount, "straight", lanesDrop ? `${groupKey}:${pair.entry}` : groupKey, movement);
+      if (!link) continue;
+      created.push(link);
+      if (lanesDrop && junction) {
+        junction.links.push(link.id);
+        if (!junction.approaches.includes(oppositeDirection(travel))) junction.approaches.push(oppositeDirection(travel));
+      }
+    }
+    for (const link of created) {
+      for (const other of created) if (other !== link && Math.abs(other.laneIndex - link.laneIndex) === 1) link.laneNeighbours.push(other.id);
+    }
+    return created;
   }
 
   private addBusBay(centre: PathPoint, travel: Direction, created: LaneLink[], section: CrossSection): void {
@@ -578,7 +657,6 @@ class LaneGraphBuilder {
         rank: junction.signalised || tile.roundabout ? 0 : geometry.rank,
       });
     }
-    if (!junction.signalised && !tile.roundabout) giveThroughRoadPriority(armInfo);
     const ring = tile.roundabout ? roundaboutGeometryOf(this.view, tile) : null;
     const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
     for (const arm of layout.arms) {
@@ -690,6 +768,35 @@ class LaneGraphBuilder {
     }
   }
 
+  private attachLevelCrossings(): void {
+    const rails = this.view.railView?.();
+    if (!rails) return;
+    for (const tile of [...this.tiles, ...this.footpaths]) {
+      if (tile.level || !isStraight(tile.connections) || !rails.get(tile.x, tile.z)) continue;
+      const axis: Direction = tile.connections & 1 ? 1 : 2;
+      const section = crossSectionOf(tile);
+      const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+      const along = stepVector(axis);
+      const across = rightOf(along);
+      const lateral = walkLateral(section);
+      this.crossings.push({
+        id: this.crossings.length,
+        kind: "rail",
+        tileKey: roadKey(tile),
+        junctionKey: null,
+        armDirection: axis,
+        centre,
+        along,
+        across,
+        halfLength: section.corridorHalf,
+        halfWidth: LEVEL_CROSSING_HALF_WIDTH_METRES,
+        sideA: offsetPoint(centre, across, lateral, across, 0),
+        sideB: offsetPoint(centre, across, -lateral, across, 0),
+        links: [],
+      });
+    }
+  }
+
   private attachCrossings(): void {
     for (const tile of this.tiles) {
       if (!tile.crossing || !isStraight(tile.connections)) continue;
@@ -715,6 +822,7 @@ class LaneGraphBuilder {
         links: [],
       });
     }
+    this.attachLevelCrossings();
     const linksByTile = new Map<string, LaneLink[]>();
     for (const link of this.links) {
       const bucket = linksByTile.get(link.tileKey);
@@ -813,5 +921,6 @@ class LaneGraphBuilder {
 }
 
 export function buildLaneGraph(view: RoadView, tiles: Iterable<RoadTile>): LaneGraph {
-  return new LaneGraphBuilder(view, [...tiles].filter((tile) => !isFootpath(tile))).build();
+  const all = [...tiles];
+  return new LaneGraphBuilder(view, all.filter((tile) => !isFootpath(tile)), all.filter((tile) => isFootpath(tile))).build();
 }

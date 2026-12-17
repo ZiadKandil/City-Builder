@@ -14,6 +14,7 @@ import { indexUnderpasses, isUnderground } from "../roads/underpass";
 import { isStructureTile, structureLevelOf } from "../roads/structures";
 import type { ParkingSite } from "../buildings/parkingStalls";
 import { crossSectionOf, travelLaneOffset } from "../roads/roadTypes";
+import { TrainService } from "../rail/trainService";
 
 const SAME_LEVEL_METRES = 2;
 const GRID_CELL_METRES = 8;
@@ -63,6 +64,8 @@ export class TrafficSystem {
   readonly vehicles: VehicleSystem;
   readonly pedestrians: PedestrianSystem;
   readonly highway: HighwayTraffic;
+  readonly trains = new TrainService();
+  private levelCrossingIds: number[] = [];
   time = 0;
   arrivalsFromHighway = 0;
   private network: RoadNetwork | null = null;
@@ -113,6 +116,7 @@ export class TrafficSystem {
     this.locator = new LinkLocator(this.graph);
     this.signalOffsets.clear();
     this.crossingStates = this.graph.crossings.map(emptyCrossingState);
+    this.levelCrossingIds = this.graph.crossings.filter((crossing) => crossing.kind === "rail").map((crossing) => crossing.id);
     this.vehicles.setFleetTarget(this.graph);
     const connections = findHighwayConnections(network.all());
     this.highway.configure(connections);
@@ -298,6 +302,7 @@ export class TrafficSystem {
   private advanceWithoutCapture(dt: number): void {
     this.time += dt;
     this.environment.time = this.time;
+    this.updateLevelCrossings();
     this.rebuildPedestrianGrid();
     this.stepHighway(dt);
     this.vehicles.step(this.environment, dt);
@@ -317,7 +322,7 @@ export class TrafficSystem {
     const vehicleStates = this.graph.crossings.map((_, index) => {
       const report = reports[index] ?? emptyCrossingState();
       const previous = this.crossingStates[index];
-      return { ...report, pedestriansOn: previous?.pedestriansOn ?? 0, pedestriansWaiting: previous?.pedestriansWaiting ?? 0 };
+      return { ...report, pedestriansOn: previous?.pedestriansOn ?? 0, pedestriansWaiting: previous?.pedestriansWaiting ?? 0, railClosed: previous?.railClosed ?? false };
     });
     this.pedestrians.step(
       {
@@ -343,6 +348,18 @@ export class TrafficSystem {
       if (this.graph.links.length > 0) this.vehicles.spawn(this.graph, this.time);
       if (this.walk.edges.length > 0) this.pedestrians.spawn(this.walk);
     }
+  }
+
+  private updateLevelCrossings(): void {
+    for (const crossingId of this.levelCrossingIds) {
+      const state = this.crossingStates[crossingId];
+      const crossing = this.graph.crossings[crossingId];
+      if (state && crossing) state.railClosed = this.trains.crossingPhase(crossing.tileKey, this.time).closed;
+    }
+  }
+
+  levelCrossingClosed(tileKey: string): boolean {
+    return this.trains.crossingPhase(tileKey, this.time).closed;
   }
 
   private stepHighway(dt: number): void {

@@ -21,7 +21,7 @@ import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
 import { BRIDGE_LEVEL_HEIGHT_METRES, tileElevationAt, TUNNEL_LEVEL_DEPTH_METRES } from "../../sim/roads/structures";
 import { bridgeProfileAt, BRIDGE_DECK_HEIGHT_METRES, isUnderground } from "../../sim/roads/underpass";
 import { HIGHWAY_CENTRE_Z, HIGHWAY_FIRST_ROW, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "../../sim/highway/highwayLayout";
-import { CROSSING_HALF_WIDTH_METRES, junctionArmGeometry } from "../../sim/traffic/laneGraph";
+import { CROSSING_HALF_WIDTH_METRES, isSideRoadJunction, junctionArmGeometry } from "../../sim/traffic/laneGraph";
 
 export const ROAD_COLOURS = {
   asphalt: 0x4a4d52,
@@ -338,10 +338,11 @@ class RoadSurfaceWriter {
     }
     for (const arm of layout.arms) this.writeArm(layout, arm, centre);
     if (layout.shape === "junction") this.writeJunctionCore(layout, centre);
+    if (layout.shape === "junction" && isSideRoadJunction(tile)) this.writeThroughRoadMarkings(layout, centre);
     if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(roundaboutGeometryOf(this.view, tile), centre);
     if (layout.shape === "straight" && tile.busBay) this.writeBusShelters(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
-    if (layout.shape === "straight" && !tile.underpass && withFurniture) this.placeFurniture(layout, centre);
+    if (layout.shape === "straight" && !tile.underpass && withFurniture && !layout.arms.some((arm) => arm.taper)) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
   }
 
@@ -395,6 +396,34 @@ class RoadSurfaceWriter {
     }
   }
 
+  private writeThroughRoadMarkings(layout: TileLayout, centre: PlanarPoint): void {
+    const through = layout.arms.find((arm) => layout.arms.some((other) => other.direction === oppositeDirection(arm.direction)));
+    const opposite = through && layout.arms.find((arm) => arm.direction === oppositeDirection(through.direction));
+    if (!through || !opposite) return;
+    const section = through.section.carriagewayHalf <= opposite.section.carriagewayHalf ? through.section : opposite.section;
+    if (section.medianHalf > 0) return;
+    const frame = frameFor(centre, through.direction);
+    const from = -opposite.start;
+    const to = through.start;
+    if (to - from < 0.3) return;
+    const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
+    const halfMark = MARKING_WIDTH / 2;
+    const dashed = (lateral: number) => {
+      for (const [dashFrom, dashTo] of dashIntervals(worldOffset + from, worldOffset + to)) {
+        this.surface.flatPolygon(frameRect(frame, dashFrom - worldOffset, dashTo - worldOffset, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+      }
+    };
+    const lanes = section.lanesPerDirection;
+    if (section.oneWay) {
+      for (let divider = 1; divider < lanes * 2; divider++) dashed((divider - lanes) * LANE_WIDTH_METRES);
+      return;
+    }
+    if (layout.tile.kind !== "small-street" || lanes >= 2) dashed(0);
+    for (const side of [1, -1]) {
+      for (let lane = 1; lane < lanes; lane++) dashed(side * lane * LANE_WIDTH_METRES);
+    }
+  }
+
   private writeJunctionArmMarkings(layout: TileLayout, arm: ArmLayout, frame: ArmFrame): void {
     const tile = layout.tile;
     const section = arm.section;
@@ -416,10 +445,59 @@ class RoadSurfaceWriter {
     }
   }
 
+  private writeTaperArm(layout: TileLayout, arm: ArmLayout, wider: CrossSection, centre: PlanarPoint): void {
+    const start = arm.start;
+    const end = arm.end;
+    const frame = frameFor(centre, arm.direction);
+    const narrow = arm.section;
+    const surface = this.surface;
+    const quad = (lateralStartA: number, lateralEndA: number, lateralStartB: number, lateralEndB: number): PlanarPoint[] => [point(frame, start, lateralStartA), point(frame, end, lateralEndA), point(frame, end, lateralEndB), point(frame, start, lateralStartB)];
+    surface.flatPolygon(quad(-narrow.carriagewayHalf, -wider.carriagewayHalf, narrow.carriagewayHalf, wider.carriagewayHalf), ROAD_HEIGHTS.asphalt, ROAD_COLOURS.asphalt);
+    if (narrow.pavementWidth > 0 || wider.pavementWidth > 0) {
+      for (const side of [1, -1]) {
+        surface.slab(quad(side * narrow.carriagewayHalf, side * wider.carriagewayHalf, side * narrow.corridorHalf, side * wider.corridorHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb);
+      }
+    }
+    if (narrow.medianHalf > 0 || wider.medianHalf > 0) {
+      surface.slab(quad(-narrow.medianHalf, -wider.medianHalf, narrow.medianHalf, wider.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
+    }
+    const halfMark = MARKING_WIDTH / 2;
+    const slanted = (lateralStart: number, lateralEnd: number) => {
+      surface.flatPolygon(quad(lateralStart - halfMark, lateralEnd - halfMark, lateralStart + halfMark, lateralEnd + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+    };
+    const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
+    const slantedDashes = (lateralStart: number, lateralEnd: number) => {
+      const lateralAt = (along: number) => lateralStart + ((along - start) / Math.max(end - start, 0.01)) * (lateralEnd - lateralStart);
+      for (const [from, to] of dashIntervals(worldOffset + start, worldOffset + end)) {
+        const a = from - worldOffset;
+        const b = to - worldOffset;
+        surface.flatPolygon([point(frame, a, lateralAt(a) - halfMark), point(frame, b, lateralAt(b) - halfMark), point(frame, b, lateralAt(b) + halfMark), point(frame, a, lateralAt(a) + halfMark)], ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+      }
+    };
+    const divided = narrow.medianHalf > 0 || wider.medianHalf > 0;
+    const doubleLine = narrow.lanesPerDirection >= 2 && wider.lanesPerDirection >= 2;
+    if (divided) {
+      const edge = (section: CrossSection) => (section.medianHalf > 0 ? section.medianHalf + 0.35 : 0.12);
+      for (const side of [1, -1]) slanted(side * edge(narrow), side * edge(wider));
+    } else if (doubleLine) {
+      for (const side of [1, -1]) slanted(side * 0.12, side * 0.12);
+    } else if (layout.tile.kind !== "small-street" || wider.lanesPerDirection >= 2) {
+      slantedDashes(0, 0);
+    }
+    const sharedLanes = Math.min(narrow.lanesPerDirection, wider.lanesPerDirection);
+    for (const side of [1, -1]) {
+      for (let lane = 1; lane < sharedLanes; lane++) slantedDashes(side * (narrow.medianHalf + lane * LANE_WIDTH_METRES), side * (wider.medianHalf + (wider.lanesPerDirection - sharedLanes + lane) * LANE_WIDTH_METRES));
+    }
+  }
+
   private writeArm(layout: TileLayout, arm: ArmLayout, centre: PlanarPoint): void {
     const start = arm.start;
     const end = arm.end;
     if (end - start < 0.01) return;
+    if (arm.taper && layout.shape === "straight") {
+      this.writeTaperArm(layout, arm, arm.taper, centre);
+      return;
+    }
     const frame = frameFor(centre, arm.direction);
     const section = arm.section;
     const surface = this.surface;

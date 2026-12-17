@@ -5,11 +5,13 @@ import type { RoadView } from "../roads/roadLayout";
 import { DIRECTION_STEP, DIRECTIONS, EAST, NORTH, reachInTiles, ROAD_KIND_RANK, SOUTH, tileKey, WEST, type Direction, type RoadTile } from "../roads/roadTypes";
 import { METRES_PER_TILE } from "../units";
 import type { BuildingView } from "./buildingSet";
+import type { RailView } from "../rail/railNetwork";
 import { defaultSolidRectangle, definitionOf, footprintTiles, frontTiles, lotRectangle, originForAnchor, solidRectangle, type Building } from "./buildingTypes";
 
 export interface PlacementWorld {
   roads: RoadView;
   buildings: BuildingView;
+  rails?: RailView;
 }
 
 export interface BuildingProposal {
@@ -211,6 +213,7 @@ function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: n
   const tiles = footprintTiles(candidate);
   if (tiles.some((tile) => isHighwayRow(tile.z))) return refused({ reason: "The highway runs here. Build beside a city road.", blockingBuildings: [], blockingRoads: [] });
   const roadsOnLot = tiles.flatMap((tile) => [world.roads.get(tile.x, tile.z), world.roads.getAt?.(tile.x, tile.z, 1)]).filter((tile): tile is RoadTile => !!tile);
+  if (world.rails && tiles.some((tile) => world.rails!.get(tile.x, tile.z))) return refused({ reason: "A railway runs here. Build beside it instead.", blockingBuildings: [], blockingRoads: [] });
   if (roadsOnLot.length > 0) return refused({ reason: "A road is in the way. Move it next to the road instead.", blockingBuildings: [], blockingRoads: roadsOnLot });
   const overlapping = new Map<number, Building>();
   for (const tile of tiles) {

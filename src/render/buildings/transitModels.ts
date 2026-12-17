@@ -103,3 +103,56 @@ export function metroStation(): BuildingModel {
   kit.box(0, 12, 3.4, 0.12, 0.85, 0.12, PALETTE.metal);
   return kit.finish();
 }
+
+const STATION_BRICK = 0xa45a3f;
+const STATION_STONE = 0xe3d9c4;
+const STATION_ROOF = 0x4e5d63;
+const STATION_GREEN = 0x2f5d50;
+const CLOCK_FACE = 0xf7f3e8;
+const TAXI_YELLOW = 0xf2c230;
+
+function waitingTaxi(kit: ModelKit, centreX: number, centreZ: number): void {
+  kit.box(centreX, centreZ, 4.5, 1.8, 0.3, 0.8, TAXI_YELLOW);
+  kit.box(centreX - 0.2, centreZ, 2.4, 1.6, 1.1, 0.55, BUS_GLASS);
+  kit.box(centreX - 0.2, centreZ, 2.3, 1.55, 1.65, 0.08, TAXI_YELLOW);
+  for (const along of [-1.4, 1.4]) {
+    for (const side of [-1, 1]) kit.box(centreX + along, centreZ + side * 0.85, 0.65, 0.2, 0, 0.65, TYRE);
+  }
+}
+
+export function trainStation(): BuildingModel {
+  const kit = new ModelKit(4, 2);
+  kit.lot(PALETTE.lawnDark);
+  kit.paving(-kit.halfWidth + 0.4, kit.halfWidth - 0.4, -kit.halfDepth + 0.2, -6, PALETTE.paving);
+  kit.paving(-kit.halfWidth + 0.4, kit.halfWidth - 0.4, 4, kit.halfDepth - 0.1, PALETTE.pavingDark);
+  kit.paving(-22, 22, 7, 13.5, PALETTE.asphalt);
+  const hall = kit.body(-13, 13, -14.5, 4, 0, 9, STATION_BRICK);
+  kit.floorBands(hall, 0, 1, STATION_STONE, 8.6);
+  kit.vault(0, -5.25, 26.4, 18.8, 9, 5.5, STATION_ROOF);
+  kit.box(0, 4.05, 26.4, 0.3, 9, 0.5, STATION_STONE);
+  kit.facadeWindows(hall, "front", { fromY: 3.2, floors: 1, floorHeight: 5, spacing: 4, windowWidth: 2.4, windowHeight: 4, colour: PALETTE.glassLight });
+  kit.facadeWindows(hall, "back", { fromY: 3.2, floors: 1, floorHeight: 5, spacing: 4, windowWidth: 2.4, windowHeight: 4, colour: PALETTE.glassLight });
+  for (const x of [-4, 0, 4]) kit.door(x, 4, 2.4, 3.2, PALETTE.glassDark);
+  kit.canopy(0, 5.6, 16, 3.2, 3.6, STATION_GREEN);
+  for (const x of [-7.5, 7.5]) kit.box(x, 7, 0.25, 0.25, 0, 3.6, STATION_GREEN);
+  kit.sign({ text: "STATION", x: 0, y: 6.9, z: 4.2, width: 10, height: 1.3, background: "#2f5d50", foreground: "#ffffff" });
+  for (const side of [-1, 1]) {
+    const wing = kit.body(side > 0 ? 13 : -26, side > 0 ? 26 : -13, -12, 2, 0, 6, STATION_BRICK);
+    kit.gable(side * 19.5, -5, 13, 14, 6, 2.6, STATION_ROOF);
+    kit.floorBands(wing, 0, 1, STATION_STONE, 5.6);
+    kit.facadeWindows(wing, "front", { fromY: 1.2, floors: 1, floorHeight: 4, spacing: 3, windowWidth: 1.3, windowHeight: 2.2, colour: PALETTE.glassLight });
+  }
+  const tower = kit.body(15, 20, -1, 4, 0, 19, STATION_STONE);
+  kit.parapet(tower, 0.5, STATION_ROOF);
+  kit.cone(17.5, 1.5, 3.4, 19, 4, STATION_GREEN, 4);
+  for (const [dx, dz, rotationY] of [[0, 2.55, 0], [2.55, 0, Math.PI / 2], [-2.55, 0, -Math.PI / 2]] as const) {
+    kit.sign({ text: "◷", x: 17.5 + dx, y: 15.5, z: 1.5 + dz, width: 2.6, height: 2.6, rotationY, background: "#f7f3e8", foreground: "#22313d" });
+  }
+  kit.box(17.5, 1.5, 3, 3, 13.8, 0.2, CLOCK_FACE);
+  for (const x of [-8, 0, 8]) waitingTaxi(kit, x, 10.2);
+  for (const x of [-27, -20, 20, 27]) kit.tree(x, 10, 0.85);
+  for (const x of [-11, 11]) kit.lamp(x, 14.5);
+  kit.bench(-9, 13.8, true);
+  kit.bench(9, 13.8, true);
+  return kit.finish();
+}

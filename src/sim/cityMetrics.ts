@@ -70,8 +70,9 @@ const TRANSIT_TRAFFIC_BONUS = 0.4;
 const CIRCLING_SHARE_FLOOR = 20;
 const CIRCLING_PENALTY_PER_SHARE = 200;
 
-export function commuteText(statistics: Pick<CityStatistics, "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent">): string {
+export function commuteText(statistics: Pick<CityStatistics, "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent"> & Partial<Pick<CityStatistics, "commuteRailPercent">>): string {
   const parts = [`${statistics.commuteWalkPercent}% walk`, `${statistics.commuteCarPercent}% car`];
+  if ((statistics.commuteRailPercent ?? 0) > 0) parts.push(`${statistics.commuteRailPercent}% train`);
   if (statistics.commuteMetroPercent > 0) parts.push(`${statistics.commuteMetroPercent}% metro`);
   if (statistics.commuteBusPercent > 0) parts.push(`${statistics.commuteBusPercent}% bus`);
   return parts.join(" · ");
@@ -128,7 +129,7 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
   const vacancyPercent = statistics.housingCapacity > 0 ? (vacantHomes / statistics.housingCapacity) * 100 : 0;
   const housingScore = vacancyPercent < 2 ? 55 : vacancyPercent <= 20 ? 92 : Math.max(40, 92 - (vacancyPercent - 20) * 1.2);
 
-  const transitPercent = (statistics.commuteMetroPercent ?? 0) + (statistics.commuteBusPercent ?? 0);
+  const transitPercent = (statistics.commuteMetroPercent ?? 0) + (statistics.commuteRailPercent ?? 0) + (statistics.commuteBusPercent ?? 0);
   const trafficScore = Math.min(100, 100 - statistics.trafficCongestionPercent + transitPercent * TRANSIT_TRAFFIC_BONUS);
 
   const parkingOccupancy = statistics.parkingTotal > 0 ? (statistics.parkingUsed / statistics.parkingTotal) * 100 : 100;
@@ -158,7 +159,7 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
     metric("education", "Education", hasResidents ? educationScore : null, hasResidents ? serviceSummary(educationScore, "Children have school places.", "Schools are crowded.", "Children lack school places.") : noResidents, [coverageLine("schooling", services.education, statistics.population)]),
     metric("jobs", "Jobs", hasResidents ? jobsScore : null, hasResidents ? `${percentText(unemploymentPercent)} of workers are unemployed.` : noResidents, [`${statistics.jobsFilled.toLocaleString("en-US")} of ${statistics.jobsTotal.toLocaleString("en-US")} jobs filled · ${openJobs.toLocaleString("en-US")} open.`]),
     metric("housing", "Housing", hasResidents ? housingScore : null, hasResidents ? (vacancyPercent < 2 ? "Homes are full; newcomers can't move in." : "Homes are available for newcomers.") : "No homes yet.", [`${vacantHomes.toLocaleString("en-US")} of ${statistics.housingCapacity.toLocaleString("en-US")} homes vacant.`]),
-    metric("traffic", "Traffic", hasResidents ? trafficScore : null, hasResidents ? (trafficScore >= 75 ? "Traffic flows well." : "Roads are congested.") : noResidents, [`Congestion ${percentText(statistics.trafficCongestionPercent)}.`, `Commutes: ${commuteText(statistics)}.`, ...(transitPercent === 0 ? ["A Bus Depot or Metro Stations (Utility tab) take cars off the road."] : [])]),
+    metric("traffic", "Traffic", hasResidents ? trafficScore : null, hasResidents ? (trafficScore >= 75 ? "Traffic flows well." : "Roads are congested.") : noResidents, [`Congestion ${percentText(statistics.trafficCongestionPercent)}.`, `Commutes: ${commuteText(statistics)}.`, ...(transitPercent === 0 ? ["A Bus Depot, Metro Stations or Train Stations on a railway (Utility tab) take cars off the road."] : [])]),
     metric("parking", "Parking", hasResidents ? parkingScore : null, hasResidents ? (statistics.parkingTotal === 0 ? "No parking: nobody can drive." : parkingScore >= 75 ? "Drivers find spaces easily." : "Drivers circle looking for spaces.") : noResidents, [
       `${statistics.parkingUsed.toLocaleString("en-US")} of ${statistics.parkingTotal.toLocaleString("en-US")} bays in use · about ${statistics.parkingDemand.toLocaleString("en-US")} needed.`,
       statistics.circlingDrivers > 0 ? `${statistics.circlingDrivers} drivers circling for a space.` : "Nobody is circling for a space.",

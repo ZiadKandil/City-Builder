@@ -1,8 +1,10 @@
 import type { Rectangle } from "./roadFootprint";
+import type { RailView } from "../rail/railNetwork";
 import {
   armDirections,
   CORNER_CENTRELINE_RADIUS_METRES,
   connectionCount,
+  crossSectionAsStraight,
   crossSectionOf,
   DIRECTION_STEP,
   DIRECTIONS,
@@ -27,6 +29,7 @@ export interface RoadView {
   getAt?(x: number, z: number, level: number): RoadTile | undefined;
   widestCorridorHalf?(): number;
   buildingsBlocking?(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[];
+  railView?(): RailView | null;
 }
 
 export type TileShape = "straight" | "dead-end" | "arc-corner" | "junction";
@@ -37,6 +40,7 @@ export interface ArmLayout {
   start: number;
   end: number;
   parkingBuildOut: boolean;
+  taper: CrossSection | null;
 }
 
 export interface TileLayout {
@@ -163,6 +167,27 @@ function armSpan(view: RoadView, tile: RoadTile, direction: Direction): { start:
   return { start, end };
 }
 
+const TAPER_WIDTH_DIFFERENCE_METRES = 0.05;
+
+function canTaper(tile: RoadTile): boolean {
+  return !tile.level && !tile.ramp && !tile.uTurn && !tile.busBay && !tile.crossing && tile.oneWayFrom === undefined && tile.kind !== "footpath";
+}
+
+export function taperSectionToward(view: RoadView, tile: RoadTile, direction: Direction): CrossSection | null {
+  if (!isStraight(tile.connections) || !(tile.connections & direction) || !canTaper(tile)) return null;
+  if (view.railView?.()?.get(tile.x, tile.z)) return null;
+  const neighbour = neighbourOf(view, tile, direction);
+  if (!neighbour || !canTaper(neighbour) || !(neighbour.connections & oppositeDirection(direction))) return null;
+  if (!isStraight(neighbour.connections) && connectionCount(neighbour.connections) !== 1) return null;
+  const own = crossSectionOf(tile);
+  const wider = crossSectionAsStraight(neighbour, direction);
+  return wider.carriagewayHalf > own.carriagewayHalf + TAPER_WIDTH_DIFFERENCE_METRES ? wider : null;
+}
+
+export function hasTaper(view: RoadView, tile: RoadTile): boolean {
+  return armDirections(tile.connections).some((direction) => taperSectionToward(view, tile, direction) !== null);
+}
+
 function hasParkingBeyond(view: RoadView, tile: RoadTile, direction: Direction): boolean {
   const neighbour = neighbourOf(view, tile, direction);
   return !!neighbour && isStraight(neighbour.connections) && (neighbour.connections & oppositeDirection(direction)) !== 0;
@@ -170,6 +195,7 @@ function hasParkingBeyond(view: RoadView, tile: RoadTile, direction: Direction):
 
 export function parkingBaysOf(view: RoadView, tile: RoadTile): number {
   if (!tile.parking || tile.crossing || tile.busBay || tile.ramp || tile.level || !isStraight(tile.connections)) return 0;
+  if (hasTaper(view, tile)) return 0;
   let bays = 0;
   for (const direction of armDirections(tile.connections)) if (hasParkingBeyond(view, tile, direction)) bays += PARKING_BAYS_PER_SIDE_PER_TILE;
   return bays;
@@ -181,7 +207,8 @@ export function layoutTile(view: RoadView, tile: RoadTile): TileLayout {
   const arms: ArmLayout[] = [];
   for (const direction of armDirections(tile.connections)) {
     const section = armSection(view, tile, direction);
-    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: section.parkingWidth > 0 && !tile.busBay && !hasParkingBeyond(view, tile, direction) });
+    const taper = taperSectionToward(view, tile, direction);
+    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: !taper && section.parkingWidth > 0 && !tile.busBay && !hasParkingBeyond(view, tile, direction), taper });
   }
   const coreExtent = { 1: 0, 2: 0, 4: 0, 8: 0 } as Record<Direction, number>;
   if (shape === "junction") {

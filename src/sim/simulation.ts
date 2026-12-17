@@ -13,7 +13,13 @@ import { computeBuildingTotals, serviceCapacities } from "./buildings/serviceCov
 import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, entranceOf, type CityLifeAssessment } from "./life/cityLife";
 import { hasStaffCarPark, isParkingBuilding, parkingSiteOf, stallCount, type ParkingSite } from "./buildings/parkingStalls";
 import type { ServicePlace, TransitHub, TripPlace, TripPlan } from "./traffic/vehicles";
-import { BUS_DEPOT_TYPE, METRO_STATION_TYPE, transitReachMetres } from "./transit/transitNetwork";
+import { BUS_DEPOT_TYPE, METRO_STATION_TYPE, RAIL_STATION_TYPE, transitReachMetres } from "./transit/transitNetwork";
+import { RailNetwork } from "./rail/railNetwork";
+import { railLinesOf, type LevelCrossingSite, type RailLineGeometry, type RailStation } from "./rail/railLines";
+import { RAIL_UPKEEP_PER_TILE_USD } from "./rail/railTypes";
+import type { RailProposal } from "./rail/railEditing";
+import { crossSectionOf, tileCentre, tileKey } from "./roads/roadTypes";
+import { lotRectangle } from "./buildings/buildingTypes";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
@@ -49,6 +55,7 @@ export interface UndoResult {
   label: string;
   changedKeys: string[];
   buildingsChanged: boolean;
+  railsChanged: boolean;
 }
 
 const MOST_POLLUTION_ABSORBED = 0.6;
@@ -63,6 +70,10 @@ export class Simulation {
 
   readonly roads: RoadNetwork;
   readonly buildings: BuildingSet;
+  readonly rails: RailNetwork;
+  railLines: RailLineGeometry[] = [];
+  private railSignature = "";
+  private servedRailStationIds = new Set<number>();
   readonly traffic: TrafficSystem;
   private nextCompletionMinutes = Infinity;
   private lifeHour: number;
@@ -73,6 +84,9 @@ export class Simulation {
     world.buildings ??= [];
     this.roads = new RoadNetwork(world.roads);
     this.buildings = new BuildingSet(world.buildings);
+    world.rails ??= [];
+    this.rails = new RailNetwork(world.rails);
+    this.roads.rails = this.rails;
     this.roads.buildingLookup = (rectangles, tiles) => {
       const ids = new Set(buildingsOverlappingRectangles(this.buildings, rectangles).map((building) => building.id));
       for (const tile of tiles) {
@@ -112,6 +126,15 @@ export class Simulation {
     return before;
   }
 
+  applyRailProposal(proposal: RailProposal): void {
+    const railsBefore = this.rails.apply(proposal.changes);
+    const roadsBefore = proposal.roadChanges.size > 0 ? this.roads.apply(proposal.roadChanges) : new Map();
+    this.roads.touch();
+    this.undoHistory.push({ label: proposal.title, roadsBefore, buildingsBefore: new Map(), railsBefore });
+    this.world.rails = this.rails.serialise();
+    this.syncRoads();
+  }
+
   allocateBuildingId(): number {
     return this.buildings.nextId();
   }
@@ -119,7 +142,13 @@ export class Simulation {
   undo(): UndoResult | null {
     const entry = this.undoHistory.pop();
     if (!entry) return null;
-    if (entry.roadsBefore.size > 0) {
+    const railsBefore = entry.railsBefore ?? new Map();
+    if (railsBefore.size > 0) {
+      this.rails.apply(railsBefore);
+      this.roads.touch();
+      this.world.rails = this.rails.serialise();
+    }
+    if (entry.roadsBefore.size > 0 || railsBefore.size > 0) {
       this.roads.apply(entry.roadsBefore);
       this.syncRoads();
     }
@@ -127,7 +156,7 @@ export class Simulation {
       this.buildings.apply(entry.buildingsBefore);
       this.syncBuildings();
     }
-    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys()], buildingsChanged: entry.buildingsBefore.size > 0 };
+    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys(), ...railsBefore.keys()], buildingsChanged: entry.buildingsBefore.size > 0, railsChanged: railsBefore.size > 0 };
   }
 
   syncBuildings(): void {
@@ -152,13 +181,36 @@ export class Simulation {
     statistics.housingCapacity = buildingTotals.housingCapacity;
     statistics.jobsTotal = buildingTotals.jobsTotal;
     statistics.entertainmentVarietyCount = buildingTotals.entertainmentVarietyCount;
-    statistics.monthlyUpkeepUsd = totals.upkeepUsd + buildingTotals.upkeepUsd;
+    statistics.monthlyUpkeepUsd = totals.upkeepUsd + buildingTotals.upkeepUsd + this.rails.size * RAIL_UPKEEP_PER_TILE_USD;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
     this.nextCompletionMinutes = Infinity;
     for (const building of this.buildings.all()) {
       if (!isComplete(building, elapsed)) this.nextCompletionMinutes = Math.min(this.nextCompletionMinutes, building.constructionStartMinutes + constructionMinutes(building.typeId));
     }
+    this.refreshRailLines();
     this.refreshLife(0);
+  }
+
+  private refreshRailLines(): void {
+    const elapsed = this.world.elapsedGameMinutes;
+    const stations: RailStation[] = [];
+    for (const building of this.buildings.all()) {
+      if (building.typeId !== RAIL_STATION_TYPE || !isComplete(building, elapsed) || !reachesRoad(this.roads, building)) continue;
+      const entrance = entranceOf(building);
+      stations.push({ buildingId: building.id, lot: lotRectangle(building), entranceX: entrance.x, entranceZ: entrance.z });
+    }
+    stations.sort((first, second) => first.buildingId - second.buildingId);
+    const signature = `${this.rails.version}|${this.roads.version}|${JSON.stringify(stations)}`;
+    if (signature === this.railSignature) return;
+    this.railSignature = signature;
+    const crossings: LevelCrossingSite[] = [];
+    for (const rail of this.rails.all()) {
+      const road = this.roads.get(rail.x, rail.z);
+      if (road) crossings.push({ tileKey: tileKey(rail.x, rail.z), x: tileCentre(rail.x), z: tileCentre(rail.z), roadHalfWidth: crossSectionOf(road).corridorHalf });
+    }
+    this.railLines = railLinesOf(this.rails.all(), stations, crossings);
+    this.traffic.trains.setLines(this.railLines);
+    this.servedRailStationIds = new Set(this.railLines.filter((line) => line.running).flatMap((line) => line.stations.map((station) => station.buildingId)));
   }
 
   private parkingSites(): ParkingSite[] {
@@ -182,6 +234,7 @@ export class Simulation {
       elapsedMinutes: this.world.elapsedGameMinutes,
       reachesRoad: (building: Building) => reachesRoad(this.roads, building),
       bays: this.traffic.graph.bays,
+      servedRailStationIds: this.servedRailStationIds,
     };
     let life = assessCityLife(inputs);
     if (hours > 0 && advanceOccupancy(buildings, life, hours)) {
@@ -208,6 +261,7 @@ export class Simulation {
     statistics.commuteWalkPercent = life.commute.walkPercent;
     statistics.commuteCarPercent = life.commute.carPercent;
     statistics.commuteMetroPercent = life.commute.metroPercent;
+    statistics.commuteRailPercent = life.commute.railPercent;
     statistics.commuteBusPercent = life.commute.busPercent;
     statistics.monthlyIncomeUsd = life.monthlyIncomeUsd;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
@@ -279,9 +333,10 @@ export class Simulation {
     const metroStations: TransitHub[] = transit.metroRunning
       ? transit.metroStations.map((station) => ({ x: station.x, z: station.z, reachMetres: transitReachMetres(METRO_STATION_TYPE), ridersPerDay: (life.commute.metroRiders * TRIPS_PER_COMMUTER) / transit.metroStations.length }))
       : [];
+    const railStations: TransitHub[] = transit.railStations.map((station) => ({ x: station.x, z: station.z, reachMetres: transitReachMetres(RAIL_STATION_TYPE), ridersPerDay: (life.commute.railRiders * TRIPS_PER_COMMUTER) / transit.railStations.length }));
     const busDepots: TransitHub[] = transit.busDepots.map((depot) => ({ x: depot.x, z: depot.z, reachMetres: transitReachMetres(BUS_DEPOT_TYPE), ridersPerDay: (life.commute.busRiders * TRIPS_PER_COMMUTER) / transit.busDepots.length }));
     const busCount = transit.busRunning && life.population > 0 ? Math.min(MOST_CITY_BUSES, BUSES_PER_DEPOT * busDepots.length, Math.max(MINIMUM_BUSES_PER_DEPOT * busDepots.length, Math.ceil((life.commute.busRiders * TRIPS_PER_COMMUTER) / DAILY_RIDERS_PER_BUS))) : 0;
-    return { places, fleetTarget, busCount, busDepots, metroStations, servicePlaces, schoolBusCount, ambulanceCount, errandCount, staffCars: Math.min(MAXIMUM_STAFF_CARS, staffCars, baysLeftForStaff) };
+    return { places, fleetTarget, busCount, busDepots, metroStations: [...metroStations, ...railStations], servicePlaces, schoolBusCount, ambulanceCount, errandCount, staffCars: Math.min(MAXIMUM_STAFF_CARS, staffCars, baysLeftForStaff) };
   }
 
   private pedestrianTarget(life: CityLifeAssessment): number {

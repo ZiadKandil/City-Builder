@@ -126,6 +126,13 @@ function addPublicTransport(save: Record<string, unknown>): Record<string, unkno
   return save;
 }
 
+function addRailways(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { statistics?: Record<string, unknown>; rails?: unknown };
+  if (!Array.isArray(world.rails)) world.rails = [];
+  if (world.statistics) world.statistics.commuteRailPercent = 0;
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -137,6 +144,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   8: convertJunctionSeparationsToStructures,
   9: removeCityBuses,
   10: addPublicTransport,
+  11: addRailways,
 };
 
 export class SaveTooNewError extends Error {

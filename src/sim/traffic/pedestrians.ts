@@ -214,6 +214,7 @@ export class PedestrianSystem {
     const crossing = environment.lanes.crossings[edge.crossingId];
     const state = environment.crossingStates[edge.crossingId];
     if (!crossing || !state) return true;
+    if (crossing.kind === "rail") return state.railClosed !== true;
     if (state.vehicleInside || state.vehicleCommitted) return false;
     if (crossing.kind === "signal") {
       return pedestrianWalkAllowed(crossing.armDirection as Direction, environment.time, environment.signalOffsetFor(crossing.junctionKey ?? ""));

@@ -2,12 +2,13 @@ import { BUILDING_VIEW_ORDER, type BuildingViewMode } from "./render/buildings/b
 import { formatClock, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, formatMonthYear, formatShortDate } from "./sim/calendar";
 import { generateCityName, sanitiseCityName } from "./sim/cityNames";
 import { createRandom, randomSeed } from "./sim/random";
-import { Simulation } from "./sim/simulation";
+import { Simulation, SIMULATION_STEP_SECONDS } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
 import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad } from "./sim/roads/roadEditing";
 import { topmostTileAt, type StructureKind } from "./sim/roads/structures";
 import { Vector3 } from "three";
+import { proposeRail } from "./sim/rail/railEditing";
 import { SaveStorage } from "./save/saveStorage";
 import { NAMED_SLOT_IDS, slotLabel, type SlotId } from "./save/saveSchema";
 import { GameView } from "./render/gameView";
@@ -116,6 +117,7 @@ export class Game {
       simulation: () => this.simulation,
       cameraRig: this.view.cameraRig,
       roadRenderer: this.view.roads,
+      railRenderer: this.view.rail,
       placementCard,
       roadCard,
       activeToolBar,
@@ -219,6 +221,29 @@ export class Game {
       this.handleRoadsChanged(proposal.changes.keys());
     }
     return { valid: proposal.valid, reason: proposal.reason };
+  }
+
+  debugBuildRail(from: [number, number], to: [number, number]): { valid: boolean; reason: string | null; crossings: number } {
+    const simulation = this.simulation;
+    const path = planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] });
+    const proposal = proposeRail({ roads: simulation.roads, rails: simulation.rails, buildingAt: (x, z) => simulation.buildings.atTile(x, z)?.id }, path);
+    if (proposal.valid) {
+      simulation.applyRailProposal(proposal);
+      this.handleRoadsChanged([...proposal.changes.keys(), ...proposal.roadChanges.keys()]);
+    }
+    return { valid: proposal.valid, reason: proposal.reason, crossings: proposal.crossings };
+  }
+
+  debugRail() {
+    const simulation = this.simulation;
+    const trains = simulation.traffic.trains;
+    const time = simulation.traffic.time;
+    return {
+      lines: simulation.railLines.map((line) => ({ id: line.id, running: line.running, problem: line.problem, stations: line.stations.length, crossings: line.crossings.map((crossing) => crossing.tileKey), trains: trains.trainsOnLine(line.id) })),
+      trains: trains.trains(time).map((train) => ({ lineId: train.lineId, x: train.cars[0]?.x ?? 0, z: train.cars[0]?.z ?? 0, speed: train.speed, dwelling: train.dwelling })),
+      crossings: simulation.railLines.flatMap((line) => line.crossings.map((crossing) => ({ tileKey: crossing.tileKey, ...trains.crossingPhase(crossing.tileKey, time) }))),
+      commuteRailPercent: simulation.world.statistics.commuteRailPercent,
+    };
   }
 
   debugWidenConnectedRoad(tileX: number, tileZ: number): { valid: boolean; reason: string | null } {
@@ -369,6 +394,7 @@ export class Game {
     this.view.highway.update(visible.minX, visible.maxX, visible.minZ, visible.maxZ);
     this.view.buildings.update(this.simulation.buildings.all(), this.simulation.world.elapsedGameMinutes, now / 1000, this.buildingTools.hiddenBuildingId);
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
+    this.view.rail.update(this.simulation, this.railRenderTime(), now / 1000);
     const renderStart = performance.now();
     this.recordTiming("sceneUpdateMs", renderStart - sceneUpdateStart);
     this.view.render(deltaSeconds, frameGapMs);
@@ -376,6 +402,12 @@ export class Game {
     this.framesRendered++;
     requestAnimationFrame(this.frame);
   };
+
+  private railRenderTime(): number {
+    const simulation = this.simulation;
+    const stepsBehind = 1 - simulation.stepFraction;
+    return Math.max(0, simulation.traffic.time - stepsBehind * SIMULATION_STEP_SECONDS * simulation.world.speed);
+  }
 
   private lastInspectorRefresh = 0;
 

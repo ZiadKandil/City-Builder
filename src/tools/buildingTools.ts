@@ -410,6 +410,7 @@ function transitPlacementLine(typeId: string): string | null {
   const mode = transitModeOf(typeId);
   if (mode === "bus") return `Buses run to homes and jobs within ${Math.round(transitReachMetres(typeId))} m`;
   if (mode === "metro") return `Serves ${Math.round(transitReachMetres(typeId))} m around it · needs 2+ stations`;
+  if (mode === "rail") return `Place it beside a railway · serves ${Math.round(transitReachMetres(typeId))} m · needs 2+ stations on the line`;
   return null;
 }
 
@@ -424,6 +425,13 @@ function transitLine(simulation: Simulation, building: Building, open: boolean):
     const stops = simulation.traffic.vehicles.busStops.length;
     if (stops < 2) return "No bus route yet: buses need streets with pavements near homes and jobs";
     return `${buses} bus${buses === 1 ? "" : "es"} · ${stops} stops · ${riders(life.commute.busRiders)}`;
+  }
+  if (mode === "rail") {
+    const line = simulation.railLines.find((candidate) => candidate.stations.some((station) => station.buildingId === building.id));
+    if (!line) return "Not beside a railway: build track along its long side";
+    if (!line.running) return line.problem ?? "Trains are not running yet";
+    const trains = simulation.traffic.trains.trainsOnLine(line.id);
+    return `${line.stations.length} stations on the line · ${trains} train${trains === 1 ? "" : "s"} · ${riders(life.commute.railRiders)}`;
   }
   const stations = life.transit.metroStations.length;
   if (!life.transit.metroRunning) return "Build a second Metro Station to open the line";

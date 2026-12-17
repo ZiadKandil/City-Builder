@@ -9,6 +9,7 @@ import { HighwayRenderer } from "./highway/highwayRenderer";
 import { CityGateRenderer } from "./cityGateRenderer";
 import { BuildingRenderer } from "./buildings/buildingRenderer";
 import { QualityGovernor } from "./qualityGovernor";
+import { RailRenderer } from "./rail/railRenderer";
 
 
 export class GameView {
@@ -19,6 +20,7 @@ export class GameView {
   readonly trees: TreeField;
   readonly roads: RoadRenderer;
   readonly traffic: TrafficRenderer;
+  readonly rail: RailRenderer;
   readonly highway: HighwayRenderer;
   readonly cityGate: CityGateRenderer;
   readonly buildings: BuildingRenderer;
@@ -46,6 +48,7 @@ export class GameView {
     this.cityGate = new CityGateRenderer(this.scene);
     this.buildings = new BuildingRenderer(this.scene);
     this.traffic = new TrafficRenderer(this.scene);
+    this.rail = new RailRenderer(this.scene);
     this.resize();
   }
 

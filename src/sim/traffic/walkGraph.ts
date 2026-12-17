@@ -121,6 +121,25 @@ class WalkGraphBuilder {
     const across = { x: -along.z, z: along.x };
     const kind = sideKind(section);
     const crossing = tile.crossing ? this.lanes.crossings.find((candidate) => candidate.kind === "zebra" && candidate.tileKey === tileKey(tile.x, tile.z)) : undefined;
+    const levelCrossing = this.levelCrossingOn(tile);
+    if (levelCrossing && from < -levelCrossing.halfWidth && to > levelCrossing.halfWidth) {
+      const band = levelCrossing.halfWidth;
+      for (const side of [1, -1]) {
+        this.edge(at(centre, along, from, across, side * lateral), at(centre, along, -band, across, side * lateral), kind);
+        this.edge(at(centre, along, -band, across, side * lateral), at(centre, along, band, across, side * lateral), "crossing", levelCrossing.id);
+        this.edge(at(centre, along, band, across, side * lateral), at(centre, along, to, across, side * lateral), kind);
+      }
+      return;
+    }
+    if (back.taper || forward.taper) {
+      const backLateral = back.taper ? walkLateral(back.taper) : lateral;
+      const forwardLateral = forward.taper ? walkLateral(forward.taper) : lateral;
+      for (const side of [1, -1]) {
+        this.edge(at(centre, along, from, across, side * backLateral), at(centre, along, 0, across, side * lateral), kind);
+        this.edge(at(centre, along, 0, across, side * lateral), at(centre, along, to, across, side * forwardLateral), kind);
+      }
+      return;
+    }
     for (const side of [1, -1]) {
       if (crossing && from < 0 && to > 0) {
         this.edge(at(centre, along, from, across, side * lateral), at(centre, along, 0, across, side * lateral), kind);
@@ -132,13 +151,24 @@ class WalkGraphBuilder {
     if (crossing && from < 0 && to > 0) this.edge(at(centre, along, 0, across, lateral), at(centre, along, 0, across, -lateral), "crossing", crossing.id);
   }
 
+  private levelCrossingOn(tile: RoadTile) {
+    if (tile.level) return undefined;
+    const key = tileKey(tile.x, tile.z);
+    return this.lanes.crossings.find((candidate) => candidate.kind === "rail" && candidate.tileKey === key);
+  }
+
   private footpath(tile: RoadTile): void {
     const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    const levelCrossing = this.levelCrossingOn(tile);
     for (const direction of DIRECTIONS) {
       const step = DIRECTION_STEP[direction];
       const border = { x: centre.x + step.dx * HALF_TILE_METRES, z: centre.z + step.dz * HALF_TILE_METRES };
       if (tile.connections & direction) {
-        this.edge(centre, border, "pavement");
+        if (levelCrossing) {
+          const bandEdge = { x: centre.x + step.dx * levelCrossing.halfWidth, z: centre.z + step.dz * levelCrossing.halfWidth };
+          this.edge(centre, bandEdge, "crossing", levelCrossing.id);
+          this.edge(bandEdge, border, "pavement");
+        } else this.edge(centre, border, "pavement");
         continue;
       }
       const neighbour = this.view.get(tile.x + step.dx, tile.z + step.dz);

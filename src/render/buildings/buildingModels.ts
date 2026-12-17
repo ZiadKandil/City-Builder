@@ -5,7 +5,7 @@ import { carPlant, chemicalPlant, foodProcessing, logisticsDepot, recyclingCentr
 import { gatedCompound, officeSkyscraper, residentialSkyscraper, techPark, villa } from "./towerAndLuxuryModels";
 import { gasPowerPlant, pumpingStation, solarFarm, waterTower, waterTreatment, windTurbine } from "./utilityModels";
 import { parkingGarage, parkingLot } from "./parkingModels";
-import { busDepot, metroStation } from "./transitModels";
+import { busDepot, metroStation, trainStation } from "./transitModels";
 import { botanicalGarden, communityGarden, dogPark, playground, pond, skatePark, sportsField, urbanForest } from "./natureModels";
 import { bakery, bowlingArcade, cafe, cinema, clockTower, fountainPlaza, gymSports, museum, observationTower, restaurant, shoppingMall, theatre } from "./leisureModels";
 
@@ -59,6 +59,7 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "gas-power-plant": () => gasPowerPlant(),
   "bus-depot": () => busDepot(),
   "metro-station": () => metroStation(),
+  "train-station": () => trainStation(),
   playground: () => playground(),
   "parking-lot": () => parkingLot(),
   "parking-garage": () => parkingGarage(),

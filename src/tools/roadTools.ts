@@ -15,6 +15,9 @@ import type { PlacementCard } from "../ui/placementCard";
 import type { RoadCard } from "../ui/roadCard";
 import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
+import type { RailRenderer } from "../render/rail/railRenderer";
+import { connectedRailTiles, proposeRail, proposeRailRemoval, type RailProposal } from "../sim/rail/railEditing";
+import { parseRoadKey } from "../sim/roads/roadTypes";
 
 const ROAD_TOOL_SPECS: Record<string, { kind: RoadKind; parking: boolean }> = {
   footpath: { kind: "footpath", parking: false },
@@ -57,6 +60,7 @@ const CONTROL_ACTION_LABELS: Record<TrafficControl, string> = {
 };
 
 const EXTEND_TOOL_ID = "extend-road";
+const RAIL_TOOL_ID = "rail";
 
 const ONE_WAY_ACTION_DETAIL = { "two-way": "Make", forward: "Flip", backward: "Undo" } as const;
 
@@ -78,6 +82,7 @@ export interface RoadToolContext {
   simulation: () => Simulation;
   cameraRig: CameraRig;
   roadRenderer: RoadRenderer;
+  railRenderer: RailRenderer;
   placementCard: PlacementCard;
   roadCard: RoadCard;
   activeToolBar: ActiveToolBar;
@@ -91,7 +96,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id in UNDERPASS_TOOLS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road";
+  return tool.id in ROAD_TOOL_SPECS || tool.id in UNDERPASS_TOOLS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road" || tool.id === RAIL_TOOL_ID;
 }
 
 export class RoadTools {
@@ -101,6 +106,8 @@ export class RoadTools {
   private dragEnd: TileCoordinate | null = null;
   private lastPointer: { x: number; y: number } | null = null;
   private proposal: RoadProposal | null = null;
+  private railProposal: RailProposal | null = null;
+  private inspectedRail: TileCoordinate | null = null;
   private inspectedTile: RoadTile | null = null;
   private hintShown = new Set<string>();
   private extendProfile: RoadBuildSpec | null = null;
@@ -239,7 +246,29 @@ export class RoadTools {
     return null;
   }
 
+  private buildRailProposal(): RailProposal | null {
+    const tool = this.activeTool;
+    if (!tool || !this.dragStart || !this.dragEnd) return null;
+    const simulation = this.context.simulation();
+    const path = planPath(this.dragStart, this.dragEnd);
+    if (tool.id === RAIL_TOOL_ID) {
+      return proposeRail({ roads: simulation.roads, rails: simulation.rails, buildingAt: (x, z) => simulation.buildings.atTile(x, z)?.id }, path);
+    }
+    if (tool.id === "remove-road") {
+      const hasRoad = path.some((coordinate) => simulation.roads.get(coordinate.x, coordinate.z));
+      const hasRail = path.some((coordinate) => simulation.rails.get(coordinate.x, coordinate.z));
+      if (hasRail && !hasRoad) return proposeRailRemoval(simulation.rails, path);
+    }
+    return null;
+  }
+
   private refreshProposal(): void {
+    this.railProposal = this.buildRailProposal();
+    if (this.railProposal) {
+      this.refreshRailProposal(this.railProposal);
+      return;
+    }
+    this.context.railRenderer.showGhost(null, true);
     this.proposal = this.buildProposal();
     const network = this.context.simulation().roads;
     const proposal = this.proposal;
@@ -249,15 +278,62 @@ export class RoadTools {
     this.updateDragLabel();
   }
 
+  private refreshRailProposal(proposal: RailProposal): void {
+    this.proposal = null;
+    const network = this.context.simulation().roads;
+    this.context.roadRenderer.showGhost(network, null, true);
+    this.context.railRenderer.showGhost([...proposal.changes.keys()].map((key) => parseRoadKey(key)), proposal.valid);
+    this.context.roadRenderer.showHighlights(network, proposal.blockingRoads, []);
+    this.context.showBlockingBuildings(proposal.blockingBuildingIds);
+    this.updateDragLabel();
+  }
+
   private updateDragLabel(): void {
-    if (this.phase !== "dragging" || !this.lastPointer || !this.proposal) return;
-    const proposal = this.proposal;
+    if (this.phase !== "dragging" || !this.lastPointer) return;
+    const proposal = this.railProposal ?? this.proposal;
+    if (!proposal) return;
     const cost = proposal.costUsd > 0 ? ` · ${formatUsd(proposal.costUsd)}` : "";
     const text = proposal.valid ? `${proposal.summary}${cost}` : (proposal.reason ?? "Not possible here");
     this.context.activeToolBar.showDragLabel(proposal.valid ? text : shorten(text), this.lastPointer.x, this.lastPointer.y, proposal.valid);
   }
 
+  private showRailPlacementCard(proposal: RailProposal): void {
+    const isRemoval = this.activeTool?.id === "remove-road";
+    const detailLines = isRemoval ? [] : ["Double track, electrified. Trains cross roads at level crossings with barriers.", "Build two Train Stations beside it (Utility tab) to start trains."];
+    this.context.placementCard.show(
+      {
+        title: `${proposal.title} · ${proposal.summary}`,
+        costLine: isRemoval ? "Free" : `${formatUsd(proposal.costUsd)} · upkeep ${formatSignedUsd(proposal.upkeepChangeUsd)}/mo`,
+        detailLines: proposal.valid ? detailLines : [],
+        warning: null,
+        problem: proposal.valid ? null : proposal.reason,
+        confirmLabel: isRemoval ? "Remove" : "Build",
+        canConfirm: proposal.valid,
+      },
+      () => this.confirmRail(),
+      () => this.clearPreview(),
+    );
+  }
+
+  private confirmRail(): void {
+    const proposal = this.railProposal;
+    if (!proposal || !proposal.valid) return;
+    const simulation = this.context.simulation();
+    simulation.applyRailProposal(proposal);
+    this.railProposal = null;
+    const changedKeys = [...proposal.changes.keys(), ...proposal.roadChanges.keys()];
+    this.clearPreview();
+    this.context.onRoadsChanged(changedKeys);
+    const isRemoval = this.activeTool?.id === "remove-road";
+    this.context.toaster.show(isRemoval ? "Railway removed." : `${proposal.title} built for ${formatUsd(proposal.costUsd)}.`);
+    this.deselect();
+  }
+
   private showPlacementCard(): void {
+    if (this.railProposal) {
+      this.showRailPlacementCard(this.railProposal);
+      return;
+    }
     const proposal = this.proposal;
     if (!proposal) {
       this.clearPreview();
@@ -317,6 +393,8 @@ export class RoadTools {
     this.dragEnd = null;
     this.lastPointer = null;
     this.proposal = null;
+    this.railProposal = null;
+    this.context.railRenderer.showGhost(null, true);
     this.context.placementCard.hide();
     this.context.activeToolBar.hideDragLabel();
     const roads = this.context.simulation().roads;
@@ -329,6 +407,12 @@ export class RoadTools {
     const coordinate = this.tileAt(screenX, screenY);
     const roads = this.context.simulation().roads;
     const tile = coordinate ? topmostTileAt(roads, coordinate.x, coordinate.z) : undefined;
+    if (!tile && coordinate && this.context.simulation().rails.get(coordinate.x, coordinate.z)) {
+      this.closeInspector();
+      this.inspectedRail = coordinate;
+      this.showRailInspector();
+      return true;
+    }
     if (!tile) {
       this.closeInspector();
       return false;
@@ -346,7 +430,52 @@ export class RoadTools {
     this.extendProfile = profile;
   }
 
+  private showRailInspector(): void {
+    const coordinate = this.inspectedRail;
+    if (!coordinate) return;
+    const simulation = this.context.simulation();
+    const segment = connectedRailTiles(simulation.rails, coordinate);
+    const segmentKeys = new Set(segment.map((entry) => tileKey(entry.x, entry.z)));
+    const line = simulation.railLines.find((candidate) => candidate.tileKeys.some((key) => segmentKeys.has(key)));
+    const trains = simulation.traffic.trains;
+    const lines: string[] = ["Double track, electrified, for passenger trains."];
+    let warning: string | null = null;
+    if (line && line.running) {
+      const roundTripMinutes = Math.round(trains.roundTripSeconds(line.id) / 60);
+      lines.push(`${line.stations.length} stations · ${trains.trainsOnLine(line.id)} train${trains.trainsOnLine(line.id) === 1 ? "" : "s"} · round trip about ${roundTripMinutes} min`);
+    } else {
+      warning = line?.problem ?? "Build two Train Stations beside this railway (Utility tab) to start trains.";
+    }
+    const crossings = line?.crossings.length ?? 0;
+    lines.push(crossings > 0 ? `${crossings} level crossing${crossings === 1 ? "" : "s"}: barriers close for each train, cars and walkers wait.` : "No level crossings.");
+    this.context.roadCard.show(
+      {
+        title: `Railway · ${segment.length} tile${segment.length === 1 ? "" : "s"}`,
+        lines,
+        warning,
+        actions: [{ id: "remove", label: "Remove", detail: "Free", enabled: true }],
+      },
+      (actionId) => {
+        if (actionId !== "remove") return;
+        const proposal = proposeRailRemoval(simulation.rails, segment);
+        if (!proposal.valid) {
+          this.context.toaster.show(proposal.reason ?? "Not possible here.");
+          return;
+        }
+        simulation.applyRailProposal(proposal);
+        this.context.onRoadsChanged([...proposal.changes.keys(), ...proposal.roadChanges.keys()]);
+        this.context.toaster.show("Railway removed.");
+        this.closeInspector();
+      },
+      () => this.closeInspector(),
+    );
+  }
+
   closeInspector(): void {
+    if (this.inspectedRail) {
+      this.inspectedRail = null;
+      this.context.roadCard.hide();
+    }
     if (!this.inspectedTile) return;
     this.inspectedTile = null;
     this.context.roadCard.hide();
@@ -355,6 +484,10 @@ export class RoadTools {
   }
 
   refreshAfterExternalChange(): void {
+    if (this.inspectedRail) {
+      if (this.context.simulation().rails.get(this.inspectedRail.x, this.inspectedRail.z)) this.showRailInspector();
+      else this.closeInspector();
+    }
     if (!this.inspectedTile) return;
     const fresh = this.context.simulation().roads.getAt(this.inspectedTile.x, this.inspectedTile.z, this.inspectedTile.level ?? 0);
     if (!fresh) this.closeInspector();
@@ -498,6 +631,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "footpath") return "Drag a path for people on foot, on its own or up to a road. Stop beside a road: walkers step onto its pavement. Buildings can face a footpath.";
   if (toolId === "bridge") return "Drag along a road, tile by tile: the tiles you select become a bridge with the same lanes and pavements, rising on 2-tile ramps over the streets below. Or drag over open ground to build a new one.";
   if (toolId === "tunnel") return "Drag along a road, tile by tile: the tiles you select sink into a tunnel with the same lanes, dipping on 2-tile ramps under the streets. Or drag over open ground to build a new one.";
+  if (toolId === RAIL_TOOL_ID) return "Drag a railway in straight lines; corners curve gently. It may cross narrow roads at a level crossing. Then build two Train Stations beside it (Utility tab).";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";

@@ -83,7 +83,7 @@ export const BUILDING_SPECS: Record<string, BuildingSpec> = {
   school: spec(3, 12, "education", 4000),
   "community-centre": spec(2, 6, "civic", 3000),
   park: green(2000, 1),
-  "train-station": spec(2, 18, "transport", 20000),
+  "train-station": spec(1, 24, "transport", 0, { heightMetres: 11, usesCrane: false }),
   "bus-depot": spec(1, 10, "transport", 0, { heightMetres: 9, usesCrane: false }),
   "metro-station": spec(1, 20, "transport", 0, { heightMetres: 5.5, usesCrane: false }),
   cafe: venue(2, 4, 600),

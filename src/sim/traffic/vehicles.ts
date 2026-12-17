@@ -157,6 +157,7 @@ export interface CrossingState {
   vehicleInside: boolean;
   soonestVehicleSeconds: number;
   longestVehicleWaitSeconds: number;
+  railClosed?: boolean;
 }
 
 export interface NearbyPedestrian {
@@ -282,6 +283,8 @@ const PARKING_LATERAL_SPEED = 0.9;
 const STOP_LINE_CLEARANCE = 0.4;
 const SIBLING_SHARED_METRES = 9;
 const MERGE_AWARENESS_METRES = 30;
+const STALE_COMMITMENT_SECONDS = 10;
+const QUEUED_BEHIND_COMMITMENT_METRES = 4;
 const PEDESTRIAN_STOP_CLEARANCE = 0.3;
 const EXIT_SPACE_MARGIN_METRES = 2.5;
 const LANE_CHANGE_GIVE_UP_METRES = 7;
@@ -1003,11 +1006,13 @@ export class VehicleSystem {
       this.considerLeaders(vehicle, link, offset, fromAlong, obstacle);
       if (previousLink) this.considerMerges(vehicle, link, previousLink, offset, obstacle);
       if (link.junction && !junctionHandled && vehicle.committedLinkId !== link.id) {
-        junctionHandled = true;
+        junctionHandled = !link.junction.laneDrop;
         const exitLinkId = vehicle.route[routeIndex + 1] ?? link.next[0];
         this.handleJunction(vehicle, link, exitLinkId, vehicle.route[routeIndex + 2], offset, environment, profile, stopAt);
-      } else if (link.junction) {
+      } else if (link.junction && !link.junction.laneDrop) {
         junctionHandled = true;
+        const queuedBehindSomeone = offset - halfLength > QUEUED_BEHIND_COMMITMENT_METRES;
+        if (link !== currentLink && vehicle.committedLinkId === link.id && queuedBehindSomeone && vehicle.stoppedSeconds > STALE_COMMITMENT_SECONDS) this.releaseCommitment(vehicle);
       }
       this.considerCrossings(vehicle, link, offset, fromAlong, environment, stopAt);
       if (link !== currentLink && isBend(link) && offset < BEND_LOOKAHEAD_METRES) {
@@ -1376,6 +1381,7 @@ export class VehicleSystem {
   }
 
   private crossingBlocked(crossing: CrossingZone, state: CrossingState): boolean {
+    if (crossing.kind === "rail") return state.railClosed === true;
     if (state.pedestriansOn > 0) return true;
     return crossing.kind === "zebra" && state.pedestriansWaiting > 0 && state.longestVehicleWaitSeconds < ZEBRA_COURTESY_AFTER_VEHICLE_WAIT_SECONDS;
   }

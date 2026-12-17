@@ -1,5 +1,6 @@
 import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
 import type { Building } from "./buildings/buildingTypes";
+import type { RailTile } from "./rail/railTypes";
 import { HIGHWAY_SOUTH_EDGE_Z, SOUTH_CONNECTION_ROW } from "./highway/highwayLayout";
 
 export type GameSpeed = 0 | 1 | 2 | 4;
@@ -44,6 +45,7 @@ export interface CityStatistics {
   commuteWalkPercent: number;
   commuteCarPercent: number;
   commuteMetroPercent: number;
+  commuteRailPercent: number;
   commuteBusPercent: number;
   waterSupply: number;
   waterDemand: number;
@@ -61,6 +63,7 @@ export interface WorldState {
   camera: CameraState;
   statistics: CityStatistics;
   roads: RoadTile[];
+  rails: RailTile[];
   buildings: Building[];
 }
 
@@ -87,8 +90,8 @@ export function createEmptyStatistics(): CityStatistics {
   };
 }
 
-export function createEmptyCityLifeStatistics(): Pick<CityStatistics, "workforce" | "parkingDemand" | "circlingDrivers" | "homesWithoutParking" | "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent"> {
-  return { workforce: 0, parkingDemand: 0, circlingDrivers: 0, homesWithoutParking: 0, commuteWalkPercent: 0, commuteCarPercent: 0, commuteMetroPercent: 0, commuteBusPercent: 0 };
+export function createEmptyCityLifeStatistics(): Pick<CityStatistics, "workforce" | "parkingDemand" | "circlingDrivers" | "homesWithoutParking" | "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteRailPercent" | "commuteBusPercent"> {
+  return { workforce: 0, parkingDemand: 0, circlingDrivers: 0, homesWithoutParking: 0, commuteWalkPercent: 0, commuteCarPercent: 0, commuteMetroPercent: 0, commuteRailPercent: 0, commuteBusPercent: 0 };
 }
 
 export function createEmptyUtilityStatistics(): Pick<CityStatistics, "waterSupply" | "waterDemand" | "powerSupply" | "powerDemand"> {
@@ -112,6 +115,7 @@ export function createNewWorld(seed: number, cityName: string, cityId: string, n
     camera: { targetX: 8, targetZ: HIGHWAY_SOUTH_EDGE_Z + 8, viewHeightMetres: 220, rotationQuarterTurns: 0 },
     statistics: createEmptyStatistics(),
     roads: createEntranceAvenue(),
+    rails: [],
     buildings: [],
   };
 }
