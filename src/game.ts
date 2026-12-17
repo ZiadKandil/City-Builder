@@ -243,6 +243,7 @@ export class Game {
       trains: trains.trains(time).map((train) => ({ lineId: train.lineId, x: train.cars[0]?.x ?? 0, z: train.cars[0]?.z ?? 0, speed: train.speed, dwelling: train.dwelling })),
       crossings: simulation.railLines.flatMap((line) => line.crossings.map((crossing) => ({ tileKey: crossing.tileKey, ...trains.crossingPhase(crossing.tileKey, time) }))),
       commuteRailPercent: simulation.world.statistics.commuteRailPercent,
+      tileKeys: [...simulation.rails.all()].map((tile) => `${tile.x},${tile.z}`),
     };
   }
 

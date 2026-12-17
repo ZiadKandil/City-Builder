@@ -125,6 +125,57 @@ if (inspectorOpen) {
 await shot("rl05-rail-card");
 await closeCards();
 
+const dragTiles = async (fromTile, toTile) => {
+  const start = await screenOf(fromTile[0], fromTile[1]);
+  const end = await screenOf(toTile[0], toTile[1]);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move((start.x + end.x) / 2, (start.y + end.y) / 2, { steps: 6 });
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+  await pause(300);
+};
+const hasRailAt = async (x, z) => (await rail()).tileKeys.includes(`${x},${z}`);
+const tapTile = async (x, z) => {
+  const point = await screenOf(x, z - 0.2);
+  await page.mouse.click(point.x, point.y);
+  await pause(300);
+};
+await tapTile(3, RAIL_ROW);
+check(await visible("road-action-remove-tile") && await visible("road-action-extend"), "the railway card offers Extend, Remove tile and Remove all");
+await tap("road-action-remove-tile");
+await pause(400);
+check(!(await hasRailAt(3, RAIL_ROW)) && (await hasRailAt(2, RAIL_ROW)) && (await hasRailAt(4, RAIL_ROW)), "Remove tile takes out only the tapped railway tile");
+await shot("rl07-rail-tile-removed");
+
+await lookAt(centre(22), centre(RAIL_ROW), 160, 0);
+await pause(500);
+await tapTile(23, RAIL_ROW);
+await tap("road-action-extend");
+await pause(300);
+await dragTiles([23, RAIL_ROW], [26, RAIL_ROW]);
+await tap("placement-confirm");
+await pause(400);
+check((await hasRailAt(26, RAIL_ROW)) && (await rail()).lines.some((line) => line.running), "Extend lays more track from the end of the railway and trains keep running");
+if (await visible("active-tool")) await tap("active-tool");
+await closeCards();
+
+await lookAt(centre(8), centre(RAIL_ROW), 160, 0);
+await pause(500);
+await tap("dock-roads");
+await pause(250);
+await tap("tool-remove-road");
+await pause(200);
+await closeCards();
+await dragTiles([7, RAIL_ROW], [9, RAIL_ROW]);
+await tap("placement-confirm");
+await pause(400);
+const roadKept = await page.evaluate((row) => window.cityGame.debugState.world.roads.some((tile) => tile.x === 8 && tile.z === row), RAIL_ROW);
+check(!(await hasRailAt(7, RAIL_ROW)) && !(await hasRailAt(9, RAIL_ROW)) && (await hasRailAt(6, RAIL_ROW)) && (await hasRailAt(10, RAIL_ROW)) && roadKept, "dragging Remove along the railway takes out just that piece, even across a level crossing, and keeps the street");
+await shot("rl08-rail-piece-removed");
+if (await visible("active-tool")) await tap("active-tool");
+await closeCards();
+
 const wideCrossing = await page.evaluate(() => [
   window.cityGame.debugBuildRoad("avenue", [30, 40], [50, 40]),
   window.cityGame.debugWidenConnectedRoad(35, 40),

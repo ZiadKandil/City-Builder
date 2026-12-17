@@ -61,6 +61,7 @@ const CONTROL_ACTION_LABELS: Record<TrafficControl, string> = {
 
 const EXTEND_TOOL_ID = "extend-road";
 const RAIL_TOOL_ID = "rail";
+const RAIL_EXTEND_HINT = "Drag from the end of the railway outwards to extend it.";
 
 const ONE_WAY_ACTION_DETAIL = { "two-way": "Make", forward: "Flip", backward: "Undo" } as const;
 
@@ -257,7 +258,8 @@ export class RoadTools {
     if (tool.id === "remove-road") {
       const hasRoad = path.some((coordinate) => simulation.roads.get(coordinate.x, coordinate.z));
       const hasRail = path.some((coordinate) => simulation.rails.get(coordinate.x, coordinate.z));
-      if (hasRail && !hasRoad) return proposeRailRemoval(simulation.rails, path);
+      const startsOnRail = !!simulation.rails.get(this.dragStart.x, this.dragStart.z);
+      if (hasRail && (startsOnRail || !hasRoad)) return proposeRailRemoval(simulation.rails, path);
     }
     return null;
   }
@@ -453,18 +455,31 @@ export class RoadTools {
         title: `Railway · ${segment.length} tile${segment.length === 1 ? "" : "s"}`,
         lines,
         warning,
-        actions: [{ id: "remove", label: "Remove", detail: "Free", enabled: true }],
+        actions: [
+          { id: "extend", label: "Extend", detail: `${formatUsd(findTool(RAIL_TOOL_ID)?.costUsd ?? 0)}/tile`, enabled: true },
+          { id: "remove-tile", label: "Remove tile", detail: "Free", enabled: true },
+          { id: "remove", label: "Remove all", detail: "Free", enabled: true },
+        ],
       },
       (actionId) => {
-        if (actionId !== "remove") return;
-        const proposal = proposeRailRemoval(simulation.rails, segment);
+        if (actionId === "extend") {
+          const railTool = findTool(RAIL_TOOL_ID);
+          if (!railTool) return;
+          this.closeInspector();
+          this.hintShown.add(RAIL_TOOL_ID);
+          this.select(railTool);
+          this.context.toaster.show(RAIL_EXTEND_HINT);
+          return;
+        }
+        if (actionId !== "remove" && actionId !== "remove-tile") return;
+        const proposal = proposeRailRemoval(simulation.rails, actionId === "remove-tile" ? [coordinate] : segment);
         if (!proposal.valid) {
           this.context.toaster.show(proposal.reason ?? "Not possible here.");
           return;
         }
         simulation.applyRailProposal(proposal);
         this.context.onRoadsChanged([...proposal.changes.keys(), ...proposal.roadChanges.keys()]);
-        this.context.toaster.show("Railway removed.");
+        this.context.toaster.show(actionId === "remove-tile" ? "Railway tile removed. Drag Remove along a railway to take out a longer piece." : "Railway removed.");
         this.closeInspector();
       },
       () => this.closeInspector(),
@@ -631,7 +646,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "footpath") return "Drag a path for people on foot, on its own or up to a road. Stop beside a road: walkers step onto its pavement. Buildings can face a footpath.";
   if (toolId === "bridge") return "Drag along a road, tile by tile: the tiles you select become a bridge with the same lanes and pavements, rising on 2-tile ramps over the streets below. Or drag over open ground to build a new one.";
   if (toolId === "tunnel") return "Drag along a road, tile by tile: the tiles you select sink into a tunnel with the same lanes, dipping on 2-tile ramps under the streets. Or drag over open ground to build a new one.";
-  if (toolId === RAIL_TOOL_ID) return "Drag a railway in straight lines; corners curve gently. It may cross narrow roads at a level crossing. Then build two Train Stations beside it (Utility tab).";
+  if (toolId === RAIL_TOOL_ID) return "Drag a railway in straight lines; corners curve gently. It may cross any straight road at a level crossing. Tap a railway to extend it or remove a tile; drag Remove along it to take out a piece. Then build two Train Stations beside it (Utility tab).";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";
