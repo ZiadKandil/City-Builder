@@ -310,7 +310,13 @@ const PEDESTRIAN_PASS_CLEARANCE = 1.25;
 const PEDESTRIAN_PASSING_SPEED = 3;
 const REPLAN_AFTER_STOPPED_SECONDS = 40;
 const CREEPING_SPEED = 2;
-const LOT_ENTRY_FADE_PER_SECOND = 1.5;
+const LOT_ENTRY_FADE_PER_SECOND = 4;
+const LOT_TURN_IN_SPEED = 2.5;
+const LOT_GATE_REACH_METRES = 1.5;
+
+function isLotGate(graph: LaneGraph, destination: Destination): boolean {
+  return destination.mode === "park" && destination.bayId !== null && graph.bays[destination.bayId]?.lotBuildingId !== undefined;
+}
 const GIVE_UP_AFTER_STOPPED_SECONDS = 150;
 const KIND_WEIGHTS: Array<[VehicleKind, number]> = [["sedan", 0.55], ["suv", 0.25], ["van", 0.12], ["truck", 0.08]];
 const ALL_KINDS: readonly VehicleKind[] = ["sedan", "suv", "van", "truck"];
@@ -321,7 +327,7 @@ const CIRCLING_ATTEMPTS_BEFORE_GIVING_UP = 3;
 const BUS_DWELL_SECONDS = 12;
 const BUS_BAY_REJOIN_CLEARANCE_METRES = 24;
 const BUS_BAY_OUT_OF_LANE_TOLERANCE_METRES = 0.4;
-const BAYS_CONSIDERED_PER_PLACE = 40;
+const NEAREST_BAYS_TO_CIRCLE_PAST = 40;
 const RESIDENT_FLEET_CAP = 320;
 const STAFF_ARRIVAL_START_HOUR = 6.5;
 const STAFF_ALL_ARRIVED_HOUR = 9;
@@ -518,7 +524,7 @@ export class VehicleSystem {
     for (const vehicle of this.vehicles) {
       if (vehicle.state === "vanishing" && vehicle.opacity <= 0) this.releaseCommitment(vehicle);
       if (vehicle.state === "merged") this.mergedOut.push(vehicle);
-      if (vehicle.trip && vehicle.trip.circlingAttempts > 0 && vehicle.state !== "parked") this.circlingVehicles++;
+      if (vehicle.trip && vehicle.trip.circlingAttempts > 0 && vehicle.destination?.mode === "wander") this.circlingVehicles++;
     }
     this.vehicles = this.vehicles.filter((vehicle) => !(vehicle.state === "vanishing" && vehicle.opacity <= 0) && vehicle.state !== "merged");
     for (const vehicle of this.vehicles) {
@@ -815,7 +821,9 @@ export class VehicleSystem {
     const destination = vehicle.destination;
     if (!destination || vehicle.linkId !== destination.linkId) return;
     if (destination.mode === "park") {
-      if (Math.abs(vehicle.distance - destination.along) < 0.8 && vehicle.speed < 0.6 && vehicle.lateral === 0) {
+      const lotGate = isLotGate(graph, destination);
+      const arrived = lotGate ? Math.abs(vehicle.distance - destination.along) < LOT_GATE_REACH_METRES && vehicle.speed < LOT_TURN_IN_SPEED + 0.5 : Math.abs(vehicle.distance - destination.along) < 0.8 && vehicle.speed < 0.6;
+      if (arrived && vehicle.lateral === 0) {
         vehicle.state = "parking";
         vehicle.bayId = destination.bayId;
         vehicle.destination = null;
@@ -1009,7 +1017,7 @@ export class VehicleSystem {
       if (link.highway?.role === "merge") this.handleMerge(vehicle, link, currentLink, offset, environment, profile, obstacle, stopAt);
       const destination = vehicle.destination;
       if (destination && (destination.mode === "park" || destination.mode === "bus-stop" || destination.mode === "service-stop") && destination.linkId === link.id && offset + destination.along > -1) {
-        obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, 0);
+        obstacle(offset + destination.along + halfLength + MINIMUM_GAP_METRES, isLotGate(graph, destination) ? LOT_TURN_IN_SPEED : 0);
         if (offset + destination.along < 25) vehicle.indicator = 1;
       }
       routeIndex++;
@@ -1598,7 +1606,7 @@ export class VehicleSystem {
   }
 
   private freeBayNear(place: TripPlace, vehicle: Vehicle, graph: LaneGraph): number | null {
-    for (const bayId of place.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE)) {
+    for (const bayId of place.bayIds) {
       const bay = graph.bays[bayId];
       if (!bay || this.bayOccupant.has(bayId)) continue;
       if (bay.linkId === vehicle.linkId && bay.alongLink < vehicle.distance + 12) continue;
@@ -1624,7 +1632,7 @@ export class VehicleSystem {
       return { mode: "park", linkId: bay.linkId, along: bay.alongLink, bayId };
     }
     vehicle.trip = { place, circlingAttempts: (circling?.circlingAttempts ?? 0) + 1 };
-    const searchBay = graph.bays[place.bayIds[Math.floor(this.random() * Math.min(place.bayIds.length, BAYS_CONSIDERED_PER_PLACE))]];
+    const searchBay = graph.bays[place.bayIds[Math.floor(this.random() * Math.min(place.bayIds.length, NEAREST_BAYS_TO_CIRCLE_PAST))]];
     if (!searchBay) return null;
     const searchLink = graph.links[searchBay.linkId];
     const next = searchLink.next.map((id) => graph.links[id]).find((link) => !link.junction && link.highway === null) ?? searchLink;
@@ -1709,7 +1717,7 @@ export class VehicleSystem {
     }
     while (this.carCount() < this.fleetTarget && budget-- > 0) {
       const home = this.pickPlace("home");
-      const bayId = home ? home.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id])) : undefined;
+      const bayId = home ? home.bayIds.find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id])) : undefined;
       if (home && bayId !== undefined) {
         const bay = graph.bays[bayId];
         const vehicle = this.createVehicle(bay.linkId, bay.alongLink, PARKABLE_KINDS);
@@ -1745,7 +1753,7 @@ export class VehicleSystem {
     const workplace = this.pickPlace("work");
     if (!workplace) return false;
     if (this.warmingUp) {
-      const bayId = workplace.bayIds.slice(0, BAYS_CONSIDERED_PER_PLACE).find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id]));
+      const bayId = workplace.bayIds.find((id) => !this.bayOccupant.has(id) && this.nobodyManoeuvringAt(graph.bays[id]));
       if (bayId === undefined) return false;
       const bay = graph.bays[bayId];
       const vehicle = this.createVehicle(bay.linkId, bay.alongLink, PARKABLE_KINDS);

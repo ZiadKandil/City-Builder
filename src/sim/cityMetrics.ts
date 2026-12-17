@@ -67,6 +67,8 @@ function utilitySummary(score: number, name: string, builders: string): string {
 }
 
 const TRANSIT_TRAFFIC_BONUS = 0.4;
+const CIRCLING_SHARE_FLOOR = 20;
+const CIRCLING_PENALTY_PER_SHARE = 200;
 
 export function commuteText(statistics: Pick<CityStatistics, "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent">): string {
   const parts = [`${statistics.commuteWalkPercent}% walk`, `${statistics.commuteCarPercent}% car`];
@@ -133,7 +135,8 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
   const supplyRatio = statistics.parkingDemand > 0 ? statistics.parkingTotal / statistics.parkingDemand : 1;
   const occupancyScore = parkingOccupancy <= 85 ? 95 : Math.max(0, 95 - (parkingOccupancy - 85) * 6);
   const supplyScore = Math.min(95, supplyRatio * 95);
-  const circlingPenalty = Math.min(40, statistics.circlingDrivers * 2);
+  const circlingShare = statistics.circlingDrivers / Math.max(CIRCLING_SHARE_FLOOR, statistics.parkingUsed + statistics.circlingDrivers);
+  const circlingPenalty = Math.min(40, circlingShare * CIRCLING_PENALTY_PER_SHARE);
   const parkingScore = statistics.parkingTotal === 0 ? 0 : Math.min(occupancyScore, supplyScore) - circlingPenalty;
 
   const varietyPercent = (statistics.entertainmentVarietyCount / ENTERTAINMENT_KIND_COUNT) * 100;

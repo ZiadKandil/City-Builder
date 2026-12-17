@@ -3,26 +3,35 @@ import type { ParkingSite } from "../buildings/parkingStalls";
 
 const FARTHEST_GATE_METRES = 30;
 const GATE_CLEARANCE_FROM_LINK_END_METRES = 3;
+const GATE_DISTANCE_SLACK_METRES = 12;
 
-function gateFor(graph: LaneGraph, site: ParkingSite): { link: LaneLink; along: number } | null {
-  let best: { link: LaneLink; along: number; distance: number } | null = null;
+const MOST_GATES_PER_SITE = 4;
+
+type Gate = { link: LaneLink; along: number };
+
+function gatesFor(graph: LaneGraph, site: ParkingSite): Gate[] {
+  const candidates: (Gate & { distance: number })[] = [];
   for (const link of graph.links) {
     if (link.junction || link.highway || link.turn !== "straight" || link.laneIndex !== link.laneCount - 1) continue;
     if (link.path.length < GATE_CLEARANCE_FROM_LINK_END_METRES * 2 + 1) continue;
     const closest = link.path.closestDistanceTo({ x: site.entranceX, z: site.entranceZ });
-    if (closest.distance > FARTHEST_GATE_METRES || (best && closest.distance >= best.distance)) continue;
+    if (closest.distance > FARTHEST_GATE_METRES) continue;
     const along = Math.min(link.path.length - GATE_CLEARANCE_FROM_LINK_END_METRES, Math.max(GATE_CLEARANCE_FROM_LINK_END_METRES, closest.along));
-    best = { link, along, distance: closest.distance };
+    candidates.push({ link, along, distance: closest.distance });
   }
-  return best ? { link: best.link, along: best.along } : null;
+  candidates.sort((a, b) => a.distance - b.distance);
+  const nearest = candidates[0];
+  if (!nearest) return [];
+  return candidates.filter((gate) => gate.distance <= nearest.distance + GATE_DISTANCE_SLACK_METRES).slice(0, MOST_GATES_PER_SITE).map(({ link, along }) => ({ link, along }));
 }
 
 export function parkingLotBays(graph: LaneGraph, sites: ParkingSite[], firstId: number): ParkingBay[] {
   const bays: ParkingBay[] = [];
   for (const site of sites) {
-    const gate = gateFor(graph, site);
-    if (!gate) continue;
-    for (const stall of site.stalls) {
+    const gates = gatesFor(graph, site);
+    if (gates.length === 0) continue;
+    site.stalls.forEach((stall, stallIndex) => {
+      const gate = gates[stallIndex % gates.length];
       bays.push({
         id: firstId + bays.length,
         x: stall.x,
@@ -35,7 +44,7 @@ export function parkingLotBays(graph: LaneGraph, sites: ParkingSite[], firstId: 
         lotBuildingId: site.buildingId,
         hiddenInside: site.hiddenInside,
       });
-    }
+    });
   }
   return bays;
 }
