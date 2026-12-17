@@ -70,6 +70,22 @@ await lookAt(10 * 16, 26 * 16, 140);
 await pause(1200);
 await shot("mg05-roundabout-follows-widened-street");
 
+const sideStreets = await page.evaluate(() => [
+  window.cityGame.debugBuildRoad("avenue", [20, 0], [36, 0]),
+  window.cityGame.debugBuildRoad("avenue", [20, 10], [36, 10]),
+  window.cityGame.debugBuildRoad("street", [24, 1], [24, 9]),
+  window.cityGame.debugBuildRoad("street", [32, 1], [32, 9]),
+  window.cityGame.debugBuildRoad("street", [25, 5], [31, 5]),
+]);
+check(sideStreets.every((entry) => entry.valid), `a street loop joins two avenues from one side ${JSON.stringify(sideStreets)}`);
+await page.evaluate(() => window.cityGame.debugFastForwardHours(1));
+await pause(1500);
+const sideTraffic = await page.evaluate(() => window.cityGame.debugTraffic());
+check(sideTraffic.vehicles.filter((vehicle) => vehicle.stoppedSeconds > 120).length === 0, "nobody is stuck where side streets join the avenues");
+await page.evaluate(() => window.cityGame.debugLookAt(24 * 16, 8, 55, 0));
+await pause(1200);
+await shot("mg06-side-street-meets-divided-avenue");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
 server.stop();

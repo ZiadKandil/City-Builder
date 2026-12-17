@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { layoutTile, parkingBaysOf, roadCentreOf } from "../src/sim/roads/roadLayout";
 import { EAST, SOUTH, tileCentre, WEST } from "../src/sim/roads/roadTypes";
-import { junctionArmGeometry } from "../src/sim/traffic/laneGraph";
+import { buildLaneGraph, isMedianSideRoad, junctionArmGeometry } from "../src/sim/traffic/laneGraph";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
 import { AVENUE, build, SMALL, STREET, STREET_PARKING } from "./support/testCity";
 import { overlappingVehiclePairs } from "./support/trafficChecks";
@@ -169,4 +169,44 @@ describe("junctions follow a road shifted toward its free side", () => {
     expect(widen.valid).toBe(false);
     expect(widen.blockingBuildingIds).toContain(buildingIds[1]);
   });
+});
+
+function streetLoopBetweenAvenues(): RoadNetwork {
+  const network = new RoadNetwork();
+  build(network, [0, 0], [16, 0], AVENUE);
+  build(network, [0, 10], [16, 10], AVENUE);
+  build(network, [4, 1], [4, 9]);
+  build(network, [12, 1], [12, 9]);
+  build(network, [5, 5], [11, 5]);
+  return network;
+}
+
+describe("side streets meeting a divided avenue", () => {
+  it("keeps the median across and allows only right turns in and out", () => {
+    const network = streetLoopBetweenAvenues();
+    for (const [x, z] of [[4, 0], [12, 0], [4, 10], [12, 10]]) expect(isMedianSideRoad(network, network.get(x, z)!)).toBe(true);
+    const plainStreets = new RoadNetwork();
+    build(plainStreets, [0, 0], [10, 0]);
+    build(plainStreets, [5, 1], [5, 6]);
+    expect(isMedianSideRoad(plainStreets, plainStreets.get(5, 0)!)).toBe(false);
+    const graph = buildLaneGraph(network, network.all());
+    const sideRoadLinks = graph.links.filter((link) => ["4,0", "12,0", "4,10", "12,10"].includes(link.tileKey) && link.junction);
+    expect(sideRoadLinks.length).toBeGreaterThan(0);
+    expect(sideRoadLinks.filter((link) => link.turn === "left")).toHaveLength(0);
+    expect(sideRoadLinks.filter((link) => link.turn === "right").length).toBeGreaterThan(0);
+  });
+
+  it.each([3, 11])("moves traffic through right-in right-out junctions without stopping or touching (seed %i)", (seed) => {
+    const traffic = new TrafficSystem(seed);
+    traffic.sync(streetLoopBetweenAvenues());
+    let overlaps = 0;
+    let longestStop = 0;
+    for (let step = 0; step < 3000; step++) {
+      traffic.tick(0.1, 1);
+      for (const vehicle of traffic.vehicles.vehicles) longestStop = Math.max(longestStop, vehicle.stoppedSeconds);
+      if (step % 5 === 0) overlaps += overlappingVehiclePairs(traffic.vehicles.vehicles).length;
+    }
+    expect(overlaps).toBe(0);
+    expect(longestStop).toBeLessThan(140);
+  }, 60000);
 });

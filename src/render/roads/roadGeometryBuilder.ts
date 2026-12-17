@@ -22,7 +22,7 @@ import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
 import { BRIDGE_LEVEL_HEIGHT_METRES, tileElevationAt, TUNNEL_LEVEL_DEPTH_METRES } from "../../sim/roads/structures";
 import { bridgeProfileAt, BRIDGE_DECK_HEIGHT_METRES, isUnderground } from "../../sim/roads/underpass";
 import { HIGHWAY_CENTRE_Z, HIGHWAY_FIRST_ROW, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "../../sim/highway/highwayLayout";
-import { CROSSING_HALF_WIDTH_METRES, isSideRoadJunction, junctionArmGeometry } from "../../sim/traffic/laneGraph";
+import { CROSSING_HALF_WIDTH_METRES, isMedianSideRoad, isSideRoadJunction, junctionArmGeometry } from "../../sim/traffic/laneGraph";
 
 export const ROAD_COLOURS = {
   asphalt: 0x4a4d52,
@@ -402,11 +402,14 @@ class RoadSurfaceWriter {
     const opposite = through && layout.arms.find((arm) => arm.direction === oppositeDirection(through.direction));
     if (!through || !opposite) return;
     const section = through.section.carriagewayHalf <= opposite.section.carriagewayHalf ? through.section : opposite.section;
-    if (section.medianHalf > 0) return;
     const frame = frameFor(centre, through.direction);
     const from = -opposite.start;
     const to = through.start;
     if (to - from < 0.3) return;
+    if (section.medianHalf > 0) {
+      if (isMedianSideRoad(this.view, layout.tile)) this.writeContinuousMedian(section, frame, from, to);
+      return;
+    }
     const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
     const halfMark = MARKING_WIDTH / 2;
     const dashed = (lateral: number) => {
@@ -422,6 +425,25 @@ class RoadSurfaceWriter {
     if (layout.tile.kind !== "small-street" || lanes >= 2) dashed(0);
     for (const side of [1, -1]) {
       for (let lane = 1; lane < lanes; lane++) dashed(side * lane * LANE_WIDTH_METRES);
+    }
+  }
+
+  private writeContinuousMedian(section: CrossSection, frame: ArmFrame, from: number, to: number): void {
+    const halfMark = MARKING_WIDTH / 2;
+    const nose = MEDIAN_NOSE_SETBACK + 0.05;
+    this.surface.slab(frameRect(frame, from - nose, to + nose, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
+    for (const side of [1, -1]) {
+      const lateral = side * (section.medianHalf + 0.35);
+      this.surface.flatPolygon(frameRect(frame, from, to, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+    }
+    const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
+    for (const side of [1, -1]) {
+      for (let lane = 1; lane < section.lanesPerDirection; lane++) {
+        const lateral = side * (section.medianHalf + lane * LANE_WIDTH_METRES);
+        for (const [dashFrom, dashTo] of dashIntervals(worldOffset + from, worldOffset + to)) {
+          this.surface.flatPolygon(frameRect(frame, dashFrom - worldOffset, dashTo - worldOffset, lateral - halfMark, lateral + halfMark), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+        }
+      }
     }
   }
 
@@ -519,7 +541,7 @@ class RoadSurfaceWriter {
       }
     }
     if (section.medianHalf > 0) {
-      const noseStart = layout.shape === "junction" ? start + MEDIAN_NOSE_SETBACK : layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start;
+      const noseStart = layout.shape === "junction" && !isMedianSideRoad(this.view, layout.tile) ? start + MEDIAN_NOSE_SETBACK : layout.shape === "junction" ? start : layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start;
       if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
     }
     this.writeArmMarkings(layout, arm, frame);

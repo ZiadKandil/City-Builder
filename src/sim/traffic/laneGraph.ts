@@ -228,6 +228,24 @@ export function isSideRoadJunction(tile: RoadTile): boolean {
   return armDirections(tile.connections).length === 3 && !tile.trafficLights && !tile.roundabout;
 }
 
+export function sideRoadStem(tile: RoadTile): Direction | undefined {
+  if (!isSideRoadJunction(tile)) return undefined;
+  return armDirections(tile.connections).find((arm) => !(tile.connections & oppositeDirection(arm)));
+}
+
+export function isMedianSideRoad(view: RoadView, tile: RoadTile): boolean {
+  const stem = sideRoadStem(tile);
+  if (stem === undefined || tile.level || tile.underpass) return false;
+  const stemNeighbour = neighbourOf(view, tile, stem);
+  if (!stemNeighbour || crossSectionOf(stemNeighbour).medianHalf > 0) return false;
+  return armDirections(tile.connections)
+    .filter((arm) => arm !== stem)
+    .every((arm) => {
+      const neighbour = neighbourOf(view, tile, arm);
+      return !!neighbour && crossSectionOf(neighbour).medianHalf > 0;
+    });
+}
+
 function junctionArmRank(view: RoadView, tile: RoadTile, direction: Direction): number {
   if (!isSideRoadJunction(tile)) return armKindRank(view, tile, direction);
   const arms = armDirections(tile.connections);
@@ -669,6 +687,7 @@ class LaneGraphBuilder {
     }
     const ring = tile.roundabout ? roundaboutGeometryOf(this.view, tile) : null;
     const roadLimit = SPEED_LIMIT_METRES_PER_SECOND[tile.kind];
+    const rightInRightOut = isMedianSideRoad(this.view, tile);
     for (const arm of layout.arms) {
       const approach = arm.direction;
       const incoming = armInfo.get(approach)!;
@@ -681,6 +700,7 @@ class LaneGraphBuilder {
         const outgoing = armInfo.get(exit)!;
         const outCount = travelLaneCount(outgoing.section);
         const turn = turnBetween(approach, exit);
+        if (rightInRightOut && turn === "left") continue;
         const exitVector = stepVector(exit);
         const straightAhead = layout.arms.some((other) => other.direction === oppositeDirection(approach)) && this.flow(tile, oppositeDirection(approach)) !== "in";
         for (let lane = 0; lane < inCount; lane++) {
