@@ -2,7 +2,7 @@ import { isHighwayConnection, isHighwayRow } from "../highway/highwayLayout";
 import { footprintsOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
 import type { RoadView } from "../roads/roadLayout";
 import type { RoadChanges } from "../roads/roadNetwork";
-import { crossSectionOf, DIRECTION_STEP, DIRECTIONS, HALF_TILE, isStraight, NORTH, EAST, SOUTH, oppositeDirection, roadKey, tileCentre, tileKey, type Direction, type RoadTile } from "../roads/roadTypes";
+import { DIRECTION_STEP, DIRECTIONS, HALF_TILE, isStraight, NORTH, EAST, SOUTH, oppositeDirection, roadKey, tileCentre, tileKey, type Direction, type RoadTile } from "../roads/roadTypes";
 import { OverlayRailView, type RailChanges, type RailView } from "./railNetwork";
 import { MOST_RAIL_CONNECTIONS, RAIL_COST_PER_TILE_USD, RAIL_UPKEEP_PER_TILE_USD, railAxisOf, railKey, type RailTile } from "./railTypes";
 
@@ -32,13 +32,11 @@ export interface RailProposal {
   crossings: number;
 }
 
-export const WIDEST_LEVEL_CROSSING_HALF_METRES = HALF_TILE;
 const NEARBY_ROAD_REACH_TILES = 2;
 const RAIL_CORRIDOR_HALF_METRES = 6.5;
 
 export const CROSSING_SHAPE_PROBLEM = "A railway can cross a road only on a straight piece, at a right angle.";
 export const CROSSING_CONTROLS_PROBLEM = "Remove the traffic lights, crosswalk, U-turn or roundabout on that road piece first.";
-export const CROSSING_WIDTH_PROBLEM = "That road is too wide for a level crossing. Take it over the railway on a bridge, or under it in a tunnel.";
 export const RAIL_TOO_CLOSE_PROBLEM = "Too close to a road. Leave a tile between the railway and wide roads or junctions.";
 const BRANCH_PROBLEM = "Railways can't branch here. Join lines end to end.";
 const HIGHWAY_PROBLEM = "The highway runs here. Railways stay inside the city.";
@@ -61,8 +59,13 @@ export function levelCrossingProblem(road: RoadTile, rail: RailTile): string | n
   const railAxis = railAxisOf(rail.connections);
   if (road.ramp || !isStraight(road.connections) || railAxis === null || railAxis === roadAxisOf(road)) return CROSSING_SHAPE_PROBLEM;
   if (road.trafficLights || road.crossing || road.roundabout || road.uTurn || road.busBay || road.cityGate || isHighwayConnection(road)) return CROSSING_CONTROLS_PROBLEM;
-  if (crossSectionOf({ ...road, parking: false }).corridorHalf > WIDEST_LEVEL_CROSSING_HALF_METRES + 0.01) return CROSSING_WIDTH_PROBLEM;
   return null;
+}
+
+function crossesOnSameLine(road: RoadTile, rails: RailView, railX: number, railZ: number): boolean {
+  const crossingRail = rails.get(road.x, road.z);
+  if (!crossingRail || levelCrossingProblem(road, crossingRail) !== null) return false;
+  return railAxisOf(crossingRail.connections) === NORTH ? road.x === railX : road.z === railZ;
 }
 
 export function railConflicts(roads: RoadView, rails: RailView, coordinates: Iterable<TileCoordinate>): { reason: string | null; blockers: RoadTile[] } {
@@ -85,7 +88,7 @@ export function railConflicts(roads: RoadView, rails: RailView, coordinates: Ite
       for (let dx = -NEARBY_ROAD_REACH_TILES; dx <= NEARBY_ROAD_REACH_TILES; dx++) {
         if (dx === 0 && dz === 0) continue;
         const neighbour = roads.get(x + dx, z + dz);
-        if (!neighbour || neighbour.level) continue;
+        if (!neighbour || neighbour.level || crossesOnSameLine(neighbour, rails, x, z)) continue;
         if (footprintsOverlap(roadFootprint(roads, neighbour), railFootprint)) {
           nearbyReason ??= RAIL_TOO_CLOSE_PROBLEM;
           blockers.set(roadKey(neighbour), neighbour);

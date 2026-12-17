@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED } from "../src/sim/calendar";
 import type { Simulation } from "../src/sim/simulation";
-import { proposeRail, proposeRailRemoval, CROSSING_WIDTH_PROBLEM, type RailProposal } from "../src/sim/rail/railEditing";
-import { planPath, proposeRoad } from "../src/sim/roads/roadEditing";
+import { proposeRail, proposeRailRemoval, type RailProposal } from "../src/sim/rail/railEditing";
+import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade } from "../src/sim/roads/roadEditing";
+import { crossSectionOf, HALF_TILE } from "../src/sim/roads/roadTypes";
 import { proposeBuilding } from "../src/sim/buildings/buildingPlacement";
 import { migrateSave } from "../src/save/migrations";
 import { createNewWorld } from "../src/sim/worldState";
@@ -70,15 +71,15 @@ function trainHitsSomething(simulation: Simulation): string | null {
 }
 
 describe("railway", () => {
-  it("lays double track across streets as level crossings, but not across a wide avenue", () => {
+  it("lays double track across streets and wide avenues as level crossings", () => {
     const { simulation } = livedInCity(42);
     const acrossStreets = layRail(simulation, [1, RAIL_ROW], [23, RAIL_ROW]);
     expect(acrossStreets.valid).toBe(true);
     expect(acrossStreets.crossings).toBe(2);
     expect(simulation.rails.size).toBe(23);
     const acrossAvenue = proposeRail(railWorld(simulation), planPath({ x: 4, z: 3 }, { x: 4, z: 11 }));
-    expect(acrossAvenue.valid).toBe(false);
-    expect(acrossAvenue.reason).toBe(CROSSING_WIDTH_PROBLEM);
+    expect(acrossAvenue.reason).toBeNull();
+    expect(acrossAvenue.crossings).toBe(1);
     const parallelToRoad = proposeRail(railWorld(simulation), planPath({ x: 9, z: 15 }, { x: 14, z: 15 }));
     expect(parallelToRoad.valid).toBe(true);
     const branch = proposeRail(railWorld(simulation), planPath({ x: 12, z: 10 }, { x: 12, z: 13 }));
@@ -135,6 +136,27 @@ describe("railway", () => {
     expect(carsWaitedAtCrossing).toBeGreaterThan(0);
     expect(dwellsSeen).toBeGreaterThan(10);
     expect(longestStop).toBeLessThan(150);
+  }, 240000);
+
+  it("keeps a level crossing when the road across the railway is widened past a tile, and trains still never hit anything", () => {
+    const simulation = railCity();
+    for (let widening = 0; widening < 2; widening++) {
+      const crossed = simulation.roads.get(16, RAIL_ROW)!;
+      const widen = proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, crossed), "widen");
+      expect(widen.reason).toBeNull();
+      simulation.applyRoadChanges(widen.changes, "widen");
+    }
+    const crossed = simulation.roads.get(16, RAIL_ROW)!;
+    expect(crossSectionOf(crossed).corridorHalf).toBeGreaterThan(HALF_TILE);
+    let closedSteps = 0;
+    let firstHit: string | null = null;
+    for (let step = 0; step < 3 * STEPS_PER_GAME_HOUR; step++) {
+      simulation.step(0.1);
+      if (simulation.traffic.levelCrossingClosed("16,13")) closedSteps++;
+      if (step % 5 === 0) firstHit ??= trainHitsSomething(simulation);
+    }
+    expect(firstHit).toBeNull();
+    expect(closedSteps).toBeGreaterThan(50);
   }, 240000);
 
   it("moves commuters near the stations from cars onto trains", () => {

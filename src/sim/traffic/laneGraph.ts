@@ -811,7 +811,7 @@ class LaneGraphBuilder {
       if (tile.level || !isStraight(tile.connections) || !rails.get(tile.x, tile.z)) continue;
       const axis: Direction = tile.connections & 1 ? 1 : 2;
       const section = crossSectionOf(tile);
-      const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+      const centre = roadCentreOf(this.view, tile);
       const along = stepVector(axis);
       const across = rightOf(along);
       const lateral = walkLateral(section);

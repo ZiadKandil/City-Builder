@@ -18,7 +18,8 @@ import { RailNetwork } from "./rail/railNetwork";
 import { railLinesOf, type LevelCrossingSite, type RailLineGeometry, type RailStation } from "./rail/railLines";
 import { RAIL_UPKEEP_PER_TILE_USD } from "./rail/railTypes";
 import type { RailProposal } from "./rail/railEditing";
-import { crossSectionOf, tileCentre, tileKey } from "./roads/roadTypes";
+import { crossSectionOf, tileKey } from "./roads/roadTypes";
+import { roadCentreOf } from "./roads/roadLayout";
 import { lotRectangle } from "./buildings/buildingTypes";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
@@ -206,7 +207,9 @@ export class Simulation {
     const crossings: LevelCrossingSite[] = [];
     for (const rail of this.rails.all()) {
       const road = this.roads.get(rail.x, rail.z);
-      if (road) crossings.push({ tileKey: tileKey(rail.x, rail.z), x: tileCentre(rail.x), z: tileCentre(rail.z), roadHalfWidth: crossSectionOf(road).corridorHalf });
+      if (!road) continue;
+      const roadCentre = roadCentreOf(this.roads, road);
+      crossings.push({ tileKey: tileKey(rail.x, rail.z), x: roadCentre.x, z: roadCentre.z, roadHalfWidth: crossSectionOf(road).corridorHalf });
     }
     this.railLines = railLinesOf(this.rails.all(), stations, crossings);
     this.traffic.trains.setLines(this.railLines);

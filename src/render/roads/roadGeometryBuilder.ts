@@ -22,6 +22,7 @@ import { MeshAccumulator, type PlanarPoint } from "./meshAccumulator";
 import { BRIDGE_LEVEL_HEIGHT_METRES, tileElevationAt, TUNNEL_LEVEL_DEPTH_METRES } from "../../sim/roads/structures";
 import { bridgeProfileAt, BRIDGE_DECK_HEIGHT_METRES, isUnderground } from "../../sim/roads/underpass";
 import { HIGHWAY_CENTRE_Z, HIGHWAY_FIRST_ROW, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } from "../../sim/highway/highwayLayout";
+import { LEVEL_CROSSING_HALF_WIDTH_METRES } from "../../sim/rail/railTypes";
 import { CROSSING_HALF_WIDTH_METRES, isMedianSideRoad, isSideRoadJunction, junctionArmGeometry } from "../../sim/traffic/laneGraph";
 
 export const ROAD_COLOURS = {
@@ -343,7 +344,7 @@ class RoadSurfaceWriter {
     if (layout.shape === "junction" && tile.roundabout) this.writeRoundabout(roundaboutGeometryOf(this.view, tile), centre);
     if (layout.shape === "straight" && tile.busBay) this.writeBusShelters(layout, centre);
     if (layout.shape === "dead-end") this.writeDeadEndCap(layout, centre);
-    if (layout.shape === "straight" && !tile.underpass && withFurniture && !layout.arms.some((arm) => arm.taper)) this.placeFurniture(layout, centre);
+    if (layout.shape === "straight" && !tile.underpass && withFurniture && !layout.arms.some((arm) => arm.taper) && this.levelCrossingClearance(layout) === 0) this.placeFurniture(layout, centre);
     if (layout.shape === "straight" && tile.crossing) this.writeZebra(layout, centre);
   }
 
@@ -541,7 +542,7 @@ class RoadSurfaceWriter {
       }
     }
     if (section.medianHalf > 0) {
-      const noseStart = layout.shape === "junction" && !isMedianSideRoad(this.view, layout.tile) ? start + MEDIAN_NOSE_SETBACK : layout.shape === "junction" ? start : layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start;
+      const noseStart = this.levelCrossingClearance(layout) > 0 ? Math.max(start, this.levelCrossingClearance(layout) + MEDIAN_NOSE_SETBACK) : layout.shape === "junction" && !isMedianSideRoad(this.view, layout.tile) ? start + MEDIAN_NOSE_SETBACK : layout.shape === "junction" ? start : layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start;
       if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
     }
     this.writeArmMarkings(layout, arm, frame);
@@ -549,9 +550,14 @@ class RoadSurfaceWriter {
     if (layout.shape === "junction") this.writeJunctionArmMarkings(layout, arm, frame);
   }
 
+  private levelCrossingClearance(layout: TileLayout): number {
+    if (layout.shape !== "straight" || layout.tile.level || !this.view.railView?.()?.get(layout.tile.x, layout.tile.z)) return 0;
+    return LEVEL_CROSSING_HALF_WIDTH_METRES;
+  }
+
   private writeArmMarkings(layout: TileLayout, arm: ArmLayout, frame: ArmFrame): void {
     const section = arm.section;
-    const start = arm.start;
+    const start = Math.max(arm.start, this.levelCrossingClearance(layout));
     const end = arm.end;
     const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
     const lanes = section.lanesPerDirection;

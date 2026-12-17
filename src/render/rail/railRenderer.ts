@@ -5,6 +5,7 @@ import { mergePainted, paintGeometry } from "../geometryKit";
 import { buildTrainCarGeometry } from "./trainModels";
 import { PolylinePath, type PathSample } from "../../sim/traffic/pathGeometry";
 import { crossSectionOf, parseRoadKey, tileCentre, type RoadTile } from "../../sim/roads/roadTypes";
+import { roadCentreOf } from "../../sim/roads/roadLayout";
 import { BALLAST_HALF_WIDTH_METRES, LEVEL_CROSSING_HALF_WIDTH_METRES, PLATFORM_HEIGHT_METRES, PLATFORM_INNER_EDGE_METRES, TRACK_GAUGE_METRES, TRACK_OFFSET_METRES } from "../../sim/rail/railTypes";
 import { roadAxisOf } from "../../sim/rail/railEditing";
 import type { RailLineGeometry } from "../../sim/rail/railLines";
@@ -301,7 +302,7 @@ export class RailRenderer {
     if (!road) return;
     const axis = roadAxisOf(road) === 1 ? { x: 0, z: -1 } : { x: 1, z: 0 };
     const section = crossSectionOf({ ...road, parking: false });
-    const centre = { x: tileCentre(x), z: tileCentre(z) };
+    const centre = roadCentreOf(simulation.roads, road);
     const footpath = road.kind === "footpath";
     for (const direction of [1, -1]) {
       const travel = { x: axis.x * direction, z: axis.z * direction };
@@ -333,7 +334,7 @@ export class RailRenderer {
       if (!footpath) {
         arm = new Group();
         arm.position.set(0.1, ARM_PIVOT_HEIGHT, 0);
-        const armMesh = new Mesh(stripedArm(section.carriagewayHalf + 0.3), this.paintedMaterial);
+        const armMesh = new Mesh(stripedArm(section.carriagewayHalf - Math.max(0, section.medianHalf - 0.3) + 0.3), this.paintedMaterial);
         armMesh.castShadow = true;
         arm.add(armMesh);
         arm.rotation.z = Math.PI / 2;

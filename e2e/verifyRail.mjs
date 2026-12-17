@@ -125,6 +125,16 @@ if (inspectorOpen) {
 await shot("rl05-rail-card");
 await closeCards();
 
+const wideCrossing = await page.evaluate(() => [
+  window.cityGame.debugBuildRoad("avenue", [30, 40], [50, 40]),
+  window.cityGame.debugWidenConnectedRoad(35, 40),
+  window.cityGame.debugBuildRail([40, 34], [40, 46]),
+]);
+check(wideCrossing.every((entry) => entry.valid) && wideCrossing[2].crossings === 1, `a railway crosses a widened avenue on a level crossing ${JSON.stringify(wideCrossing)}`);
+await lookAt(centre(40), centre(40), 70, 0);
+await pause(1200);
+await shot("rl06-rail-across-wide-avenue");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
 server.stop();
