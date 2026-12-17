@@ -53,6 +53,15 @@ const STOP_LINE_WIDTH = 0.35;
 const GIVE_WAY_DASH = 0.6;
 const GIVE_WAY_PERIOD = 1;
 const ONE_WAY_ARROW_LENGTH = 4.2;
+const U_TURN_ARROW_BEND_ALONG = 4.6;
+const U_TURN_ARROW_STEM_LENGTH = 2.9;
+const U_TURN_ARROW_RETURN_LENGTH = 0.7;
+const U_TURN_ARROW_BEND_RADIUS = 0.55;
+const U_TURN_ARROW_STROKE = 0.24;
+const U_TURN_ARROW_HEAD_HALF_WIDTH = 0.42;
+const U_TURN_ARROW_HEAD_LENGTH = 1.1;
+const U_TURN_GAP_DASH_LENGTH = 1;
+const U_TURN_GAP_DASH_PERIOD = 2;
 const BRIDGE_DECK_THICKNESS = 1.1;
 const BRIDGE_PARAPET_THICKNESS = 0.45;
 const BRIDGE_PARAPET_HEIGHT = 1.05;
@@ -433,6 +442,7 @@ class RoadSurfaceWriter {
       if (end - noseStart > 0.3) surface.slab(frameRect(frame, noseStart, end, -section.medianHalf, section.medianHalf), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.medianGrass, ROAD_COLOURS.kerb);
     }
     this.writeArmMarkings(layout, arm, frame);
+    if (layout.shape === "straight" && layout.tile.uTurn && !section.oneWay) this.writeUTurnArrow(section, frame, start, end);
     if (layout.shape === "junction") this.writeJunctionArmMarkings(layout, arm, frame);
   }
 
@@ -459,9 +469,14 @@ class RoadSurfaceWriter {
       if (layout.shape === "straight" && arm.direction === oneWayTravel(layout.tile)) this.writeOneWayArrows(frame, lanes, start, end);
     } else if (section.medianHalf > 0) {
       for (const side of [1, -1]) solid(side * (section.medianHalf + 0.35), layout.tile.uTurn ? Math.max(start, U_TURN_GAP_HALF_METRES) : start);
+    } else if (lanes >= 2 && layout.tile.uTurn) {
+      for (const side of [1, -1]) solid(side * 0.12, Math.max(start, U_TURN_GAP_HALF_METRES));
+      this.writeUTurnGapDashes(frame, start, Math.min(end, U_TURN_GAP_HALF_METRES));
     } else if (lanes >= 2) {
       solid(0.12);
       solid(-0.12);
+    } else if (layout.tile.uTurn) {
+      this.writeUTurnGapDashes(frame, start, end);
     } else if (layout.tile.kind !== "small-street") {
       dashed(0);
     }
@@ -674,6 +689,29 @@ class RoadSurfaceWriter {
       markingArc(radius - median - lane * LANE_WIDTH_METRES, true);
       markingArc(radius + median + lane * LANE_WIDTH_METRES, true);
     }
+  }
+
+  private writeUTurnGapDashes(frame: ArmFrame, start: number, end: number): void {
+    for (let dashStart = start; dashStart + U_TURN_GAP_DASH_LENGTH <= end + 0.001; dashStart += U_TURN_GAP_DASH_PERIOD) {
+      this.surface.flatPolygon(frameRect(frame, dashStart, dashStart + U_TURN_GAP_DASH_LENGTH, -MARKING_WIDTH / 2, MARKING_WIDTH / 2), ROAD_HEIGHTS.marking, ROAD_COLOURS.marking);
+    }
+  }
+
+  private writeUTurnArrow(section: CrossSection, frame: ArmFrame, start: number, end: number): void {
+    const bendAlong = Math.max(start, U_TURN_ARROW_BEND_ALONG);
+    const stemEnd = Math.min(end - 0.3, bendAlong + U_TURN_ARROW_STEM_LENGTH);
+    if (stemEnd - bendAlong < U_TURN_ARROW_STEM_LENGTH * 0.8) return;
+    const laneCentre = -(section.medianHalf + LANE_WIDTH_METRES / 2);
+    const stemLateral = laneCentre - U_TURN_ARROW_BEND_RADIUS;
+    const returnLateral = laneCentre + U_TURN_ARROW_BEND_RADIUS;
+    const halfStroke = U_TURN_ARROW_STROKE / 2;
+    const y = ROAD_HEIGHTS.marking;
+    this.surface.flatPolygon(frameRect(frame, bendAlong, stemEnd, stemLateral - halfStroke, stemLateral + halfStroke), y, ROAD_COLOURS.marking);
+    const headStart = bendAlong + U_TURN_ARROW_RETURN_LENGTH;
+    this.surface.flatPolygon(frameRect(frame, bendAlong, headStart, returnLateral - halfStroke, returnLateral + halfStroke), y, ROAD_COLOURS.marking);
+    this.surface.triangle(point(frame, headStart, returnLateral - U_TURN_ARROW_HEAD_HALF_WIDTH), point(frame, headStart, returnLateral + U_TURN_ARROW_HEAD_HALF_WIDTH), point(frame, headStart + U_TURN_ARROW_HEAD_LENGTH, returnLateral), y, ROAD_COLOURS.marking);
+    const outward = Math.atan2(frame.along.z, frame.along.x);
+    this.surface.ringSector(point(frame, bendAlong, laneCentre), U_TURN_ARROW_BEND_RADIUS - halfStroke, U_TURN_ARROW_BEND_RADIUS + halfStroke, outward + Math.PI / 2, outward + Math.PI * 1.5, y, ROAD_COLOURS.marking, 10);
   }
 
   private writeOneWayArrows(frame: ArmFrame, lanesPerSide: number, start: number, end: number): void {
