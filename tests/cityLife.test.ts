@@ -180,7 +180,8 @@ describe("city life", () => {
     const upgraded = migrateSave({ version: 6, world: { statistics: { population: 0 }, buildings: [{ id: 1, typeId: "cafe", x: 0, z: 0, facing: 4, constructionStartMinutes: 0, variant: 1 }] } }) as unknown as { version: number; world: { statistics: Record<string, number>; buildings: Array<{ occupants: number }> } };
     expect(upgraded.version).toBe(CURRENT_SAVE_VERSION);
     expect(upgraded.world.statistics.parkingDemand).toBe(0);
-    expect(upgraded.world.statistics.commuteBusPercent).toBeUndefined();
+    expect(upgraded.world.statistics.commuteBusPercent).toBe(0);
+    expect(upgraded.world.statistics.commuteMetroPercent).toBe(0);
     expect(upgraded.world.buildings[0].occupants).toBe(0);
   });
 

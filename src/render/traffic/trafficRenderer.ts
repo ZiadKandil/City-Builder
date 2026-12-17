@@ -17,7 +17,8 @@ import { DIRECTION_STEP } from "../../sim/roads/roadTypes";
 import type { LaneGraph } from "../../sim/traffic/laneGraph";
 import { groupOfArm, pedestrianWalkAllowed, signalAspect } from "../../sim/traffic/signals";
 import type { TrafficSystem } from "../../sim/traffic/trafficSystem";
-import type { Vehicle, VehicleKind } from "../../sim/traffic/vehicles";
+import type { BusStop, Vehicle, VehicleKind } from "../../sim/traffic/vehicles";
+import { buildBusShelterGeometry } from "./busShelterModel";
 import type { Pedestrian } from "../../sim/traffic/pedestrians";
 import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
 import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry, FIXED_LIVERY_KINDS } from "./trafficModels";
@@ -27,6 +28,7 @@ const FIXED_LIVERY_COLOUR = new Color(0xffffff);
 const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;
+const BUS_SHELTER_CAPACITY = 32;
 const INDICATOR_BLINKS_PER_SECOND = 1.5;
 const TELEPORT_DISTANCE_METRES = 25;
 const CULLING_MARGIN_METRES = 12;
@@ -149,6 +151,8 @@ export class TrafficRenderer {
   private readonly scale = new Vector3(1, 1, 1);
   private readonly upAxis = new Vector3(0, 1, 0);
   private readonly colour = new Color();
+  private readonly busShelters: InstancedLayer;
+  private placedBusStops: BusStop[] | null = null;
   private signalGraph: LaneGraph | null = null;
   private signalPlacements: Array<{ junctionKey: string; armDirection: 1 | 2 | 4 | 8 }> = [];
 
@@ -163,6 +167,7 @@ export class TrafficRenderer {
     this.pedestrians = createLayer(scene, buildPedestrianGeometry(), pedestrianMaterial, PEDESTRIAN_CAPACITY, false, true);
     const poleMaterial = withInstanceOpacity(new MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.3 }));
     this.signalPoles = createLayer(scene, buildSignalPoleGeometry(), poleMaterial, SIGNAL_CAPACITY, false, true);
+    this.busShelters = createLayer(scene, buildBusShelterGeometry(), poleMaterial, BUS_SHELTER_CAPACITY, false, true);
     this.signalLamps = createLayer(scene, buildSignalLampGeometry(), lampMaterial(SIGNAL_LAMP_ON, SIGNAL_LAMP_OFF, SIGNAL_ROLE_STATE), SIGNAL_CAPACITY, true, false);
   }
 
@@ -172,6 +177,22 @@ export class TrafficRenderer {
     this.updateVehicles([traffic.vehicles.vehicles, traffic.highway.vehicles], [liftOnBridges, null], interpolation, realTimeSeconds, visible);
     this.updatePedestrians(traffic.pedestrians.pedestrians, liftOnBridges, interpolation);
     this.updateSignals(traffic);
+    this.updateBusShelters(traffic.vehicles.busStops);
+  }
+
+  private updateBusShelters(stops: BusStop[]): void {
+    if (stops === this.placedBusStops) return;
+    this.placedBusStops = stops;
+    let count = 0;
+    for (const stop of stops) {
+      if (stop.shelterX === undefined || stop.shelterZ === undefined || count >= BUS_SHELTER_CAPACITY) continue;
+      this.position.set(stop.shelterX, ROAD_HEIGHTS.kerbTop, stop.shelterZ);
+      this.rotation.setFromAxisAngle(this.upAxis, stop.shelterRotationY ?? 0);
+      this.matrix.compose(this.position, this.rotation, this.scale);
+      this.busShelters.mesh.setMatrixAt(count, this.matrix);
+      count++;
+    }
+    this.commit(this.busShelters, count);
   }
 
   private interpolatedPose(subject: { x: number; z: number; headingX: number; headingZ: number; previousX: number; previousZ: number; previousHeadingX: number; previousHeadingZ: number }, interpolation: number): { x: number; z: number; yaw: number } {

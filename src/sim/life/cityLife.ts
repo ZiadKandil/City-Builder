@@ -4,6 +4,7 @@ import { staffedShare } from "../buildings/serviceCoverage";
 import { EAST, NORTH, SOUTH, WEST } from "../roads/roadTypes";
 import type { ServiceCoverage, ServiceKind } from "../worldState";
 import { METRES_PER_TILE } from "../units";
+import { busServiceNear, metroStationNear, transitNetworkOf, type TransitNetwork } from "../transit/transitNetwork";
 
 export type LifeRole = "home" | "work" | "none";
 
@@ -41,7 +42,19 @@ export interface BuildingLife {
   privateParking: boolean;
   nearbyNuisance: number;
   nearbyGreenery: number;
+  metroAccess: boolean;
+  busAccess: boolean;
+  transitShare: number;
   blocker: LifeBlocker | null;
+}
+
+export interface CommuteSplit {
+  walkPercent: number;
+  carPercent: number;
+  metroPercent: number;
+  busPercent: number;
+  metroRiders: number;
+  busRiders: number;
 }
 
 export type LifeBlocker = "construction" | "no-road" | "no-jobs" | "jobs-full" | "no-workers" | "no-parking" | "no-homes" | "no-water" | "no-power";
@@ -63,7 +76,8 @@ export interface CityLifeAssessment {
   workplacesWithoutParking: number;
   residentCarsWithParking: number;
   visitorCarsPerHour: number;
-  commute: { walkPercent: number; carPercent: number };
+  commute: CommuteSplit;
+  transit: TransitNetwork;
   monthlyIncomeUsd: number;
   industrialPollutionWorkers: number;
   greenery: number;
@@ -80,6 +94,11 @@ export const CARS_PER_DAILY_VISITOR = 0.02;
 export const WORKFORCE_SHARE = 0.55;
 export const ALLOWED_UNEMPLOYMENT = 0.08;
 const STAFFING_WITHOUT_PARKING = 0.8;
+const METRO_MOBILITY = 1;
+const BUS_MOBILITY = 0.75;
+const METRO_PREFERENCE = 0.55;
+const BUS_PREFERENCE = 0.35;
+const MOST_STAFF_ON_TRANSIT = 0.85;
 const RESIDENT_TAX_PER_MONTH_USD = 14;
 const LUXURY_RESIDENT_TAX_PER_MONTH_USD = 90;
 const WATER_PER_RESIDENT = 0.2;
@@ -167,7 +186,7 @@ export function localLivingFactor(nuisance: number, greenery: number): number {
 function homeDesirability(life: BuildingLife, services: Record<ServiceKind, ServiceCoverage>): number {
   const essentials = ESSENTIAL_SERVICES.reduce((total, kind) => total + serviceShare(services, kind), 0) / ESSENTIAL_SERVICES.length;
   const leisure = Math.max(...LEISURE_SERVICES.map((kind) => serviceShare(services, kind)));
-  return (0.4 + 0.25 * life.parkingSatisfaction + 0.25 * essentials + 0.1 * leisure) * localLivingFactor(life.nearbyNuisance, life.nearbyGreenery);
+  return (0.4 + 0.25 * mobilityOf(life) + 0.25 * essentials + 0.1 * leisure) * localLivingFactor(life.nearbyNuisance, life.nearbyGreenery);
 }
 
 function falloff(distance: number, reach: number): number {
@@ -192,8 +211,12 @@ function measureSurroundings(inputs: LifeInputs, byBuilding: Map<number, Buildin
   return sources.reduce((total, source) => total + source.greenery, 0);
 }
 
+function mobilityOf(life: BuildingLife): number {
+  return Math.max(life.parkingSatisfaction, life.metroAccess ? METRO_MOBILITY : 0, life.busAccess ? BUS_MOBILITY : 0);
+}
+
 function workplaceStaffingShare(life: BuildingLife): number {
-  return STAFFING_WITHOUT_PARKING + (1 - STAFFING_WITHOUT_PARKING) * life.parkingSatisfaction;
+  return STAFFING_WITHOUT_PARKING + (1 - STAFFING_WITHOUT_PARKING) * mobilityOf(life);
 }
 
 export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
@@ -202,6 +225,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     const typeId = typeById.get(buildingId) ?? "parking-lot";
     return hasStaffCarPark(typeId) ? -1 : parkingReachOf(typeId);
   };
+  const transit = transitNetworkOf(inputs.buildings, inputs.elapsedMinutes, entranceOf, inputs.reachesRoad);
   const byBuilding = new Map<number, BuildingLife>();
   for (const building of inputs.buildings) {
     const role = roleOf(building.typeId);
@@ -227,6 +251,9 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
       privateParking: specOf(building.typeId).privateParking,
       nearbyNuisance: 0,
       nearbyGreenery: 0,
+      metroAccess: metroStationNear(transit, entrance.x, entrance.z) !== null,
+      busAccess: busServiceNear(transit, entrance.x, entrance.z) !== null,
+      transitShare: 0,
       blocker: null,
     });
   }
@@ -263,7 +290,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
   for (const home of homes) {
     home.target = Math.floor(home.target * limitFactor);
     if (!home.blocker && limitFactor < 0.98 && home.occupants >= home.target) home.blocker = binding.blocker === "no-jobs" ? "jobs-full" : binding.blocker;
-    if (!home.blocker && home.nearbyBayIds.length === 0 && !home.privateParking) home.blocker = "no-parking";
+    if (!home.blocker && home.nearbyBayIds.length === 0 && !home.privateParking && !home.metroAccess && !home.busAccess) home.blocker = "no-parking";
   }
 
   const population = homes.reduce((total, home) => total + home.occupants, 0);
@@ -279,7 +306,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     life.target = Math.floor(staffable[index] * fillFactor);
     if (!life.blocker && population === 0) life.blocker = "no-homes";
     else if (!life.blocker && life.target < life.capacity * 0.95 && fillFactor < 1) life.blocker = "no-workers";
-    else if (!life.blocker && life.nearbyBayIds.length === 0 && life.commuterBayIds.length === 0) life.blocker = "no-parking";
+    else if (!life.blocker && life.nearbyBayIds.length === 0 && life.commuterBayIds.length === 0 && !life.metroAccess && !life.busAccess) life.blocker = "no-parking";
   });
   for (const life of byBuilding.values()) {
     if (life.role === "home") {
@@ -293,9 +320,11 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
   }
 
   const employed = workplaces.reduce((total, life) => total + life.occupants, 0);
+  const commute = commuteShares(homes, workplaces, transit);
   const residentCars = homes.reduce((total, home) => total + home.occupants * CARS_PER_RESIDENT, 0);
   const visitorCars = [...byBuilding.values()].reduce((total, life) => total + life.visitorsPerDay * CARS_PER_DAILY_VISITOR, 0);
-  const workerCars = employed * CARS_PER_WORKER;
+  const transitCommuterShare = employed > 0 ? Math.min(1, (commute.metroRiders + commute.busRiders) / employed) : 0;
+  const workerCars = employed * CARS_PER_WORKER * (1 - transitCommuterShare);
   const parkingDemand = residentCars + workerCars + visitorCars;
   const residentCarsWithParking = homes.reduce((total, home) => total + Math.min(home.occupants * CARS_PER_RESIDENT, home.privateParking ? Infinity : home.parkingSupply), 0);
   const visitorCarsPerHour = [...byBuilding.values()].reduce((total, life) => total + (life.nearbyBayIds.length > 0 ? (life.visitorsPerDay * CARS_PER_DAILY_VISITOR * Math.min(1, population / 400)) / 6 : 0), 0);
@@ -314,7 +343,8 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     workplacesWithoutParking: workplaces.filter((life) => life.complete && life.nearbyBayIds.length === 0).length,
     residentCarsWithParking: Math.floor(residentCarsWithParking),
     visitorCarsPerHour,
-    commute: commuteShares(homes, workplaces),
+    commute,
+    transit,
     monthlyIncomeUsd: (population - luxuryResidents) * RESIDENT_TAX_PER_MONTH_USD + luxuryResidents * LUXURY_RESIDENT_TAX_PER_MONTH_USD + employed * WORKER_TAX_PER_MONTH_USD,
     industrialPollutionWorkers,
     greenery,
@@ -351,24 +381,55 @@ function shareBaysByDemand(byBuilding: Map<number, BuildingLife>): void {
   }
 }
 
-function commuteShares(homes: BuildingLife[], workplaces: BuildingLife[]): { walkPercent: number; carPercent: number } {
-  let walk = 0;
-  let car = 0;
+function commuteShares(homes: BuildingLife[], workplaces: BuildingLife[], transit: TransitNetwork): CommuteSplit {
   const staffed = workplaces.filter((life) => life.occupants > 0);
   const staffTotal = staffed.reduce((total, life) => total + life.occupants, 0);
+  const metroJobShare = staffTotal > 0 ? staffed.filter((life) => life.metroAccess).reduce((total, life) => total + life.occupants, 0) / staffTotal : 0;
+  const busJobShare = staffTotal > 0 ? staffed.filter((life) => life.busAccess).reduce((total, life) => total + life.occupants, 0) / staffTotal : 0;
+  let walk = 0;
+  let car = 0;
+  let metro = 0;
+  let bus = 0;
+  const homeSplits = new Map<BuildingLife, { metro: number; bus: number }>();
   for (const home of homes) {
     if (home.occupants <= 0) continue;
     const averageDistance = staffTotal > 0 ? staffed.reduce((total, life) => total + Math.hypot(life.entranceX - home.entranceX, life.entranceZ - home.entranceZ) * life.occupants, 0) / staffTotal : 0;
     const walkShare = averageDistance < 300 ? 0.6 : averageDistance < 700 ? 0.3 : 0.08;
     const motorised = 1 - walkShare;
-    const carShare = motorised * Math.max(home.parkingSatisfaction, home.privateParking ? 1 : 0.5);
-    walk += (1 - carShare) * home.occupants;
+    const metroShare = home.metroAccess ? motorised * METRO_PREFERENCE * metroJobShare : 0;
+    const busShare = home.busAccess ? (motorised - metroShare) * BUS_PREFERENCE * busJobShare : 0;
+    const carShare = (motorised - metroShare - busShare) * Math.max(home.parkingSatisfaction, home.privateParking ? 1 : 0.5);
+    homeSplits.set(home, { metro: metroShare, bus: busShare });
+    metro += metroShare * home.occupants;
+    bus += busShare * home.occupants;
     car += carShare * home.occupants;
+    walk += (1 - metroShare - busShare - carShare) * home.occupants;
   }
-  const total = walk + car;
-  if (total <= 0) return { walkPercent: 0, carPercent: 0 };
-  const walkPercent = Math.round((walk / total) * 100);
-  return { walkPercent, carPercent: 100 - walkPercent };
+  const metroLimit = transit.metroCapacity / WORKFORCE_SHARE;
+  const busLimit = transit.busCapacity / WORKFORCE_SHARE;
+  const metroScale = metro > metroLimit ? metroLimit / metro : 1;
+  const busScale = bus > busLimit ? busLimit / bus : 1;
+  car += metro * (1 - metroScale) + bus * (1 - busScale);
+  metro *= metroScale;
+  bus *= busScale;
+  for (const [home, split] of homeSplits) home.transitShare = split.metro * metroScale + split.bus * busScale;
+  const servedStaff = staffed.filter((life) => life.metroAccess || life.busAccess).reduce((total, life) => total + life.occupants, 0);
+  const servedStaffTransitShare = servedStaff > 0 ? Math.min(MOST_STAFF_ON_TRANSIT, ((metro + bus) * WORKFORCE_SHARE) / servedStaff) : 0;
+  for (const life of staffed) if (life.metroAccess || life.busAccess) life.transitShare = servedStaffTransitShare;
+  const total = walk + car + metro + bus;
+  if (total <= 0) return { walkPercent: 0, carPercent: 0, metroPercent: 0, busPercent: 0, metroRiders: 0, busRiders: 0 };
+  const percent = (value: number) => Math.round((value / total) * 100);
+  const metroPercent = percent(metro);
+  const busPercent = percent(bus);
+  const walkPercent = percent(walk);
+  return {
+    walkPercent,
+    carPercent: Math.max(0, 100 - walkPercent - metroPercent - busPercent),
+    metroPercent,
+    busPercent,
+    metroRiders: Math.round(metro * WORKFORCE_SHARE),
+    busRiders: Math.round(bus * WORKFORCE_SHARE),
+  };
 }
 
 export function advanceOccupancy(buildings: Building[], assessment: CityLifeAssessment, hours: number): boolean {

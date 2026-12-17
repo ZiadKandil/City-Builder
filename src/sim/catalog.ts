@@ -93,6 +93,8 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "airport", category: "services", name: "Airport", costUsd: 2400000, costUnit: "each", upkeepMonthlyUsd: 14000, jobs: 900, visitors: 3000, footprintTiles: { width: 12, depth: 8 } }),
   tool({ id: "port", category: "services", name: "Port", costUsd: 1600000, costUnit: "each", upkeepMonthlyUsd: 9000, jobs: 600, footprintTiles: { width: 8, depth: 6 } }),
 
+  tool({ id: "bus-depot", category: "utilities", unlocked: true, name: "Bus Depot", costUsd: 420000, costUnit: "each", upkeepMonthlyUsd: 2600, jobs: 60, footprintTiles: { width: 3, depth: 2 }, influenceRadiusTiles: 45 }),
+  tool({ id: "metro-station", category: "utilities", unlocked: true, name: "Metro Station", costUsd: 1200000, costUnit: "each", upkeepMonthlyUsd: 4500, jobs: 30, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 28 }),
   tool({ id: "water-tower", category: "utilities", unlocked: true, name: "Water Tower", costUsd: 60000, costUnit: "each", upkeepMonthlyUsd: 250, jobs: 4, waterSupplyCubicMetresPerDay: 400, footprintTiles: { width: 1, depth: 1 } }),
   tool({ id: "pumping-station", category: "utilities", unlocked: true, name: "Pumping Station", costUsd: 180000, costUnit: "each", upkeepMonthlyUsd: 700, jobs: 20, waterSupplyCubicMetresPerDay: 2000, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "water-treatment", category: "utilities", unlocked: true, name: "Water Treatment Plant", costUsd: 520000, costUnit: "each", upkeepMonthlyUsd: 2200, jobs: 60, waterSupplyCubicMetresPerDay: 8000, footprintTiles: { width: 3, depth: 3 } }),

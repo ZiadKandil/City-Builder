@@ -12,7 +12,8 @@ import { buildingsOverlappingRectangles, reachesRoad } from "./buildings/buildin
 import { computeBuildingTotals, serviceCapacities } from "./buildings/serviceCoverage";
 import { advanceOccupancy, assessCityLife, CARS_PER_DAILY_VISITOR, entranceOf, type CityLifeAssessment } from "./life/cityLife";
 import { hasStaffCarPark, isParkingBuilding, parkingSiteOf, stallCount, type ParkingSite } from "./buildings/parkingStalls";
-import type { ServicePlace, TripPlace, TripPlan } from "./traffic/vehicles";
+import type { ServicePlace, TransitHub, TripPlace, TripPlan } from "./traffic/vehicles";
+import { BUS_DEPOT_TYPE, METRO_STATION_TYPE, transitReachMetres } from "./transit/transitNetwork";
 
 export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
@@ -25,6 +26,11 @@ const STAFF_DRIVING_SHARE = 0.7;
 const STAFF_SHARE_OF_STREET_BAYS = 0.4;
 const STAFF_SHARE_OF_FREE_BAYS = 0.7;
 const MAXIMUM_STAFF_CARS = 450;
+const BUSES_PER_DEPOT = 5;
+const MOST_CITY_BUSES = 14;
+const DAILY_RIDERS_PER_BUS = 160;
+const MINIMUM_BUSES_PER_DEPOT = 2;
+const TRIPS_PER_COMMUTER = 2;
 const DAILY_VISITORS_PER_ERRAND_VEHICLE = 700;
 const MAXIMUM_ERRAND_VEHICLES = 48;
 const VISITOR_WEIGHT_FOR_ERRANDS = 0.15;
@@ -201,6 +207,8 @@ export class Simulation {
     statistics.homesWithoutParking = life.homesWithoutParking;
     statistics.commuteWalkPercent = life.commute.walkPercent;
     statistics.commuteCarPercent = life.commute.carPercent;
+    statistics.commuteMetroPercent = life.commute.metroPercent;
+    statistics.commuteBusPercent = life.commute.busPercent;
     statistics.monthlyIncomeUsd = life.monthlyIncomeUsd;
     statistics.monthlyBalanceUsd = statistics.monthlyIncomeUsd - statistics.monthlyUpkeepUsd;
     const unemploymentPercent = life.workforce > 0 ? Math.max(0, ((life.workforce - life.employed) / life.workforce) * 100) : 0;
@@ -252,7 +260,7 @@ export class Simulation {
       if (entry.role === "work" && entry.occupants > 0) {
         places.push({ ...base, role: "work", weight: entry.occupants });
         const ownStalls = stallCount(building.typeId);
-        staffCars += Math.min(Math.ceil(entry.occupants * STAFF_DRIVING_SHARE), ownStalls + Math.floor(Math.max(0, bayIds.length - ownStalls) * STAFF_SHARE_OF_STREET_BAYS));
+        staffCars += Math.min(Math.ceil(entry.occupants * STAFF_DRIVING_SHARE * (1 - entry.transitShare)), ownStalls + Math.floor(Math.max(0, bayIds.length - ownStalls) * STAFF_SHARE_OF_STREET_BAYS));
       }
       if (entry.visitorsPerDay > 0 && visitorShare > 0) {
         places.push({ ...base, role: "visit", weight: entry.visitorsPerDay });
@@ -267,7 +275,13 @@ export class Simulation {
     const errandCount = life.population > 0 ? Math.min(MAXIMUM_ERRAND_VEHICLES, Math.round(jobsFilled / JOBS_PER_ERRAND_VEHICLE + (dailyVisitors * visitorShare) / DAILY_VISITORS_PER_ERRAND_VEHICLE)) : 0;
     const fleetTarget = Math.round(life.residentCarsWithParking + visitorCars * VISITOR_CAR_SHARE_ON_STREETS + background);
     const baysLeftForStaff = Math.max(0, Math.floor((this.traffic.graph.bays.length - fleetTarget) * STAFF_SHARE_OF_FREE_BAYS));
-    return { places, fleetTarget, busCount: 0, servicePlaces, schoolBusCount, ambulanceCount, errandCount, staffCars: Math.min(MAXIMUM_STAFF_CARS, staffCars, baysLeftForStaff) };
+    const transit = life.transit;
+    const metroStations: TransitHub[] = transit.metroRunning
+      ? transit.metroStations.map((station) => ({ x: station.x, z: station.z, reachMetres: transitReachMetres(METRO_STATION_TYPE), ridersPerDay: (life.commute.metroRiders * TRIPS_PER_COMMUTER) / transit.metroStations.length }))
+      : [];
+    const busDepots: TransitHub[] = transit.busDepots.map((depot) => ({ x: depot.x, z: depot.z, reachMetres: transitReachMetres(BUS_DEPOT_TYPE), ridersPerDay: (life.commute.busRiders * TRIPS_PER_COMMUTER) / transit.busDepots.length }));
+    const busCount = transit.busRunning && life.population > 0 ? Math.min(MOST_CITY_BUSES, BUSES_PER_DEPOT * busDepots.length, Math.max(MINIMUM_BUSES_PER_DEPOT * busDepots.length, Math.ceil((life.commute.busRiders * TRIPS_PER_COMMUTER) / DAILY_RIDERS_PER_BUS))) : 0;
+    return { places, fleetTarget, busCount, busDepots, metroStations, servicePlaces, schoolBusCount, ambulanceCount, errandCount, staffCars: Math.min(MAXIMUM_STAFF_CARS, staffCars, baysLeftForStaff) };
   }
 
   private pedestrianTarget(life: CityLifeAssessment): number {

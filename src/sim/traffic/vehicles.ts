@@ -47,6 +47,15 @@ export interface TripPlan {
   ambulanceCount: number;
   errandCount: number;
   staffCars: number;
+  busDepots?: TransitHub[];
+  metroStations?: TransitHub[];
+}
+
+export interface TransitHub {
+  x: number;
+  z: number;
+  reachMetres: number;
+  ridersPerDay: number;
 }
 
 export interface ServiceStop {
@@ -72,6 +81,9 @@ export interface BusStop {
   x: number;
   z: number;
   pullIn: number;
+  shelterX?: number;
+  shelterZ?: number;
+  shelterRotationY?: number;
 }
 
 export interface WalkRequest {

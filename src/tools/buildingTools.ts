@@ -8,6 +8,7 @@ import type { TileCoordinate } from "../sim/roads/roadEditing";
 import type { Simulation } from "../sim/simulation";
 import { localLivingFactor, parkingReachOf, type BuildingLife, type LifeBlocker } from "../sim/life/cityLife";
 import { isParkingBuilding, stallCount } from "../sim/buildings/parkingStalls";
+import { transitModeOf, transitReachMetres } from "../sim/transit/transitNetwork";
 import type { CameraRig } from "../render/cameraRig";
 import type { BuildingRenderer } from "../render/buildings/buildingRenderer";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
@@ -214,7 +215,7 @@ export class BuildingTools {
       {
         title: isMove ? `Move ${definition.name}` : definition.name,
         costLine: isMove ? "Free · keeps its progress" : `${formatUsd(definition.costUsd)} · upkeep ${formatUsd(definition.upkeepMonthlyUsd)}/mo`,
-        detailLines: proposal.valid ? [people, capacityLines(summary)[1] ?? ""].filter(Boolean) : [],
+        detailLines: proposal.valid ? [people, transitPlacementLine(typeId) ?? capacityLines(summary)[1] ?? ""].filter(Boolean) : [],
         warning: proposal.warning,
         problem: proposal.valid ? null : proposal.reason,
         confirmLabel: isMove ? "Move here" : "Build",
@@ -346,6 +347,8 @@ export class BuildingTools {
     if (residents > 0) lines.push(progress < 1 ? `Homes for ${residents} people when finished` : `${occupants} of ${residents} residents${occupants < (life?.target ?? 0) ? " · moving in" : occupants >= residents ? " · full" : ""}`);
     else if (isParkingBuilding(building.typeId)) lines.push(parkingLine(simulation, building, progress));
     else if (definition.jobs) lines.push(progress < 1 ? `${definition.jobs} jobs when finished` : `${occupants} of ${definition.jobs} jobs filled${definition.visitors ? ` · ${definition.visitors} visitors/day` : ""}`);
+    const transitInfo = transitLine(simulation, building, progress >= 1);
+    if (transitInfo) lines.push(transitInfo);
     const surroundings = life ? surroundingsLine(life, building.typeId) : null;
     if (surroundings) lines.push(surroundings);
     if (life && progress >= 1 && life.parkingDemand > 0) lines.push(life.nearbyBayIds.length === 0 ? "No parking nearby" : `Parking: ${life.nearbyBayIds.length} bays within a short walk`);
@@ -401,4 +404,28 @@ export class BuildingTools {
     }
     this.context.toaster.show("It can't turn here: something is in the way.");
   }
+}
+
+function transitPlacementLine(typeId: string): string | null {
+  const mode = transitModeOf(typeId);
+  if (mode === "bus") return `Buses run to homes and jobs within ${Math.round(transitReachMetres(typeId))} m`;
+  if (mode === "metro") return `Serves ${Math.round(transitReachMetres(typeId))} m around it · needs 2+ stations`;
+  return null;
+}
+
+function transitLine(simulation: Simulation, building: Building, open: boolean): string | null {
+  const mode = transitModeOf(building.typeId);
+  if (!mode) return null;
+  if (!open) return mode === "bus" ? "Buses start when it opens" : "Trains start when it opens";
+  const life = simulation.life;
+  const riders = (count: number) => `${count.toLocaleString("en-US")} commuters ride`;
+  if (mode === "bus") {
+    const buses = simulation.traffic.vehicles.buses().length;
+    const stops = simulation.traffic.vehicles.busStops.length;
+    if (stops < 2) return "No bus route yet: buses need streets with pavements near homes and jobs";
+    return `${buses} bus${buses === 1 ? "" : "es"} · ${stops} stops · ${riders(life.commute.busRiders)}`;
+  }
+  const stations = life.transit.metroStations.length;
+  if (!life.transit.metroRunning) return "Build a second Metro Station to open the line";
+  return `Line links ${stations} stations · ${riders(life.commute.metroRiders)}`;
 }

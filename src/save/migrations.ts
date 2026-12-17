@@ -117,6 +117,15 @@ function removeCityBuses(save: Record<string, unknown>): Record<string, unknown>
   return save;
 }
 
+function addPublicTransport(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { statistics?: Record<string, unknown> };
+  if (world.statistics) {
+    world.statistics.commuteMetroPercent = 0;
+    world.statistics.commuteBusPercent = 0;
+  }
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -127,6 +136,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   7: addCapacityServicesAndUtilities,
   8: convertJunctionSeparationsToStructures,
   9: removeCityBuses,
+  10: addPublicTransport,
 };
 
 export class SaveTooNewError extends Error {
