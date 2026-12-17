@@ -36,8 +36,8 @@ describe("parking lots and garages", () => {
     const lotId = placeNear(simulation, "parking-lot", ANCHORS_NEAR_STRANDED_TOWER);
     expect(lotId).not.toBeNull();
     const use = simulation.traffic.parkingLotUse(lotId!);
-    expect(use.stalls).toBe(48);
-    expect(simulation.world.statistics.parkingTotal).toBeGreaterThanOrEqual(48);
+    expect(use.stalls).toBe(52);
+    expect(simulation.world.statistics.parkingTotal).toBeGreaterThanOrEqual(52);
     expect(homesWithoutParking(simulation).length).toBeLessThan(stranded.length);
     let overlaps = 0;
     let mostParkedInLot = 0;
@@ -56,7 +56,7 @@ describe("parking lots and garages", () => {
     const { simulation } = livedInCity();
     const garageId = placeNear(simulation, "parking-garage", ANCHORS_NEAR_STRANDED_TOWER);
     expect(garageId).not.toBeNull();
-    expect(simulation.traffic.parkingLotUse(garageId!).stalls).toBe(220);
+    expect(simulation.traffic.parkingLotUse(garageId!).stalls).toBe(720);
     runHours(simulation, 24);
     const garageBays = new Set(simulation.traffic.graph.bays.filter((bay) => bay.lotBuildingId === garageId).map((bay) => bay.id));
     const insideGarage = simulation.traffic.vehicles.vehicles.filter((vehicle) => vehicle.state === "parked" && vehicle.bayId !== null && garageBays.has(vehicle.bayId));

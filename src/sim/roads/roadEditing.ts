@@ -1,7 +1,7 @@
 import { railConflicts, railTilesNear, stripParkingAtLevelCrossings } from "../rail/railEditing";
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rectangle } from "./roadFootprint";
 import { cityGatePillarRectangles } from "./cityGateLayout";
-import { canShiftRoad, junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
+import { canShiftJunction, canShiftRoad, junctionSpacingProblem, layoutTile, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
 import { kindOfLevel, levelOfKind, rampFootOutward, STRUCTURE_NAMES, STRUCTURE_RAMP_TILES, structureIdFor, structureLevelOf, structureMembers, type StructureKind } from "./structures";
@@ -324,7 +324,7 @@ function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number)
 
 function tilesEqual(first: RoadTile | null | undefined, second: RoadTile | null | undefined): boolean {
   if (!first || !second) return first === second || (!first && !second);
-  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass && !!first.roundabout === !!second.roundabout && !!first.uTurn === !!second.uTurn && !!first.busBay === !!second.busBay && first.level === second.level && first.structureId === second.structureId && first.ramp?.towards === second.ramp?.towards && first.ramp?.step === second.ramp?.step && first.ramp?.level === second.ramp?.level;
+  return first.kind === second.kind && first.connections === second.connections && first.pavement === second.pavement && first.parking === second.parking && first.lanesPerDirection === second.lanesPerDirection && !!first.trafficLights === !!second.trafficLights && !!first.crossing === !!second.crossing && !!first.cityGate === !!second.cityGate && first.oneWayFrom === second.oneWayFrom && first.underpass === second.underpass && !!first.roundabout === !!second.roundabout && !!first.uTurn === !!second.uTurn && !!first.busBay === !!second.busBay && first.level === second.level && first.structureId === second.structureId && first.ramp?.towards === second.ramp?.towards && first.ramp?.step === second.ramp?.step && first.ramp?.level === second.ramp?.level && (first.shift ?? 0) === (second.shift ?? 0);
 }
 
 function pruneUnchanged(view: RoadView, changes: RoadChanges): void {
@@ -920,11 +920,63 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
   return proposal;
 }
 
-const LARGEST_ROAD_SHIFT_METRES = 6;
+const LARGEST_ROAD_SHIFT_METRES = 8;
 
 function shiftSideName(tile: RoadTile, sign: number): string {
   if (tile.connections & (NORTH | SOUTH)) return sign > 0 ? "east" : "west";
   return sign > 0 ? "south" : "north";
+}
+
+const LARGEST_SHIFT_STEP_PER_TILE_METRES = 2.5;
+const LARGEST_JUNCTIONS_CROSSED_WHILE_EASING = 1;
+
+const SWALLOWED_TILE_OPEN_LENGTH_METRES = 12;
+
+function mostlyInsideJunction(view: RoadView, changes: RoadChanges, tile: RoadTile): boolean {
+  const layout = layoutTile(new OverlayRoadView(view, changes), tile);
+  const openLength = layout.arms.reduce((total, arm) => total + Math.max(0, arm.end - arm.start), 0);
+  return openLength < SWALLOWED_TILE_OPEN_LENGTH_METRES;
+}
+
+function easeShiftBeyondStretch(view: RoadView, changes: RoadChanges, stretch: TileCoordinate[]): void {
+  const inStretch = new Set(stretch.map((coordinate) => tileKey(coordinate.x, coordinate.z)));
+  for (const coordinate of stretch) {
+    const tile = changes.get(tileKey(coordinate.x, coordinate.z));
+    if (!tile || !canShiftRoad(tile) || !tile.shift) continue;
+    const shift = tile.shift;
+    const easingTiles = Math.ceil(Math.abs(shift) / LARGEST_SHIFT_STEP_PER_TILE_METRES) - 1;
+    for (const direction of armDirections(tile.connections)) {
+      const neighbour = neighbourOf(view, tile, direction);
+      if (!neighbour || inStretch.has(tileKey(neighbour.x, neighbour.z))) continue;
+      let current: RoadTile = tile;
+      let junctionsCrossed = 0;
+      let placed = 0;
+      while (placed < easingTiles) {
+        const next = neighbourOf(view, current, direction);
+        if (!next || !(next.connections & oppositeDirection(direction)) || inStretch.has(tileKey(next.x, next.z))) break;
+        current = next;
+        if (canShiftJunction(next)) {
+          if (++junctionsCrossed > LARGEST_JUNCTIONS_CROSSED_WHILE_EASING || !(next.connections & direction)) break;
+          continue;
+        }
+        if (!canShiftRoad(next) || !(next.connections & direction)) break;
+        if (junctionsCrossed > 0 && placed === 0 && mostlyInsideJunction(view, changes, next)) {
+          const swallowed = workingTile(view, changes, next.x, next.z)!;
+          if (Math.abs(swallowed.shift ?? 0) < Math.abs(shift) - 0.01) {
+            swallowed.shift = shift;
+            changes.set(tileKey(swallowed.x, swallowed.z), swallowed);
+          }
+          continue;
+        }
+        placed++;
+        const easedShift = (shift * (easingTiles + 1 - placed)) / (easingTiles + 1);
+        const working = workingTile(view, changes, next.x, next.z)!;
+        if (Math.abs(working.shift ?? 0) >= Math.abs(easedShift) - 0.01) continue;
+        working.shift = easedShift;
+        changes.set(tileKey(working.x, working.z), working);
+      }
+    }
+  }
 }
 
 function widenTowardFreeSide(view: RoadView, tiles: TileCoordinate[], centred: RoadProposal): RoadProposal | null {
@@ -953,6 +1005,13 @@ function widenTowardFreeSide(view: RoadView, tiles: TileCoordinate[], centred: R
       changes.set(tileKey(existing.x, existing.z), existing);
     }
     if (shiftedTiles === 0) continue;
+    const eased = new Map(changes);
+    easeShiftBeyondStretch(view, eased, tiles);
+    const easedProposal = finishProposal(view, eased, upgradedTiles * UPGRADE_COST_PER_TILE_USD.widen, upgradedTiles, `Widen Road toward the ${sideName}`, `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}, shifted ${sideName}`, centred.reason ?? "");
+    if (easedProposal.valid) {
+      candidates.push(easedProposal);
+      continue;
+    }
     const proposal = finishProposal(view, changes, upgradedTiles * UPGRADE_COST_PER_TILE_USD.widen, upgradedTiles, `Widen Road toward the ${sideName}`, `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}, shifted ${sideName}`, centred.reason ?? "");
     if (proposal.valid) candidates.push(proposal);
   }

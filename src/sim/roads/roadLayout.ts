@@ -14,8 +14,10 @@ import {
   isStraight,
   isVertical,
   KERB_RETURN_RADIUS_METRES,
+  EAST,
   NORTH,
   SOUTH,
+  WEST,
   tileCentre,
   oppositeDirection,
   PARKING_BAYS_PER_SIDE_PER_TILE,
@@ -46,6 +48,7 @@ export interface ArmLayout {
   parkingBuildOut: boolean;
   taper: CrossSection | null;
   edgeShift: number;
+  startShift: number;
 }
 
 export interface TileLayout {
@@ -154,7 +157,7 @@ function nextCoreAlong(view: RoadView, tile: RoadTile, direction: Direction): Co
     const next = neighbourOf(view, current, direction);
     if (!next || !(next.connections & back)) return null;
     const trim = armTrim(view, next, back);
-    if (trim > 0 || !isStraight(next.connections)) return { tile: next, distance: steps * HALF_TILE * 2, trim };
+    if (trim > 0 || !isStraight(next.connections)) return { tile: next, distance: steps * HALF_TILE * 2 + offsetAlong(view, next, direction) - offsetAlong(view, tile, direction), trim };
     current = next;
   }
   return null;
@@ -162,7 +165,7 @@ function nextCoreAlong(view: RoadView, tile: RoadTile, direction: Direction): Co
 
 function armSpan(view: RoadView, tile: RoadTile, direction: Direction): { start: number; end: number } {
   let start = armTrim(view, tile, direction);
-  let end = HALF_TILE;
+  let end = armEdgeDistance(view, tile, direction);
   const ahead = nextCoreAlong(view, tile, direction);
   if (ahead) end = Math.min(end, ahead.distance - ahead.trim);
   if (isStraight(tile.connections)) {
@@ -192,10 +195,42 @@ export function shiftNormalOf(tile: RoadTile): { x: number; z: number } {
   return tile.connections & (NORTH | SOUTH) ? { x: 1, z: 0 } : { x: 0, z: 1 };
 }
 
-export function roadCentreOf(tile: RoadTile): { x: number; z: number } {
+export function canShiftJunction(tile: RoadTile): boolean {
+  return shapeOf(tile) === "junction" && !tile.level && !tile.ramp && !tile.underpass && !tile.cityGate && tile.kind !== "footpath" && !isHighwayConnection(tile);
+}
+
+function strongestShiftAmong(view: RoadView, tile: RoadTile, directions: Direction[]): number {
+  let strongest = 0;
+  for (const direction of directions) {
+    if (!(tile.connections & direction)) continue;
+    const neighbour = neighbourOf(view, tile, direction);
+    if (!neighbour || !(neighbour.connections & oppositeDirection(direction)) || !canShiftRoad(neighbour)) continue;
+    const shift = roadShiftOf(neighbour);
+    if (Math.abs(shift) > Math.abs(strongest)) strongest = shift;
+  }
+  return strongest;
+}
+
+export function centreOffsetOf(view: RoadView, tile: RoadTile): { x: number; z: number } {
+  if (canShiftJunction(tile)) return { x: strongestShiftAmong(view, tile, [NORTH, SOUTH]), z: strongestShiftAmong(view, tile, [EAST, WEST]) };
   const shift = roadShiftOf(tile);
   const normal = shiftNormalOf(tile);
-  return { x: tileCentre(tile.x) + normal.x * shift, z: tileCentre(tile.z) + normal.z * shift };
+  return { x: normal.x * shift, z: normal.z * shift };
+}
+
+export function roadCentreOf(view: RoadView, tile: RoadTile): { x: number; z: number } {
+  const offset = centreOffsetOf(view, tile);
+  return { x: tileCentre(tile.x) + offset.x, z: tileCentre(tile.z) + offset.z };
+}
+
+function offsetAlong(view: RoadView, tile: RoadTile, direction: Direction): number {
+  const step = DIRECTION_STEP[direction];
+  const offset = centreOffsetOf(view, tile);
+  return step.dx * offset.x + step.dz * offset.z;
+}
+
+export function armEdgeDistance(view: RoadView, tile: RoadTile, direction: Direction): number {
+  return HALF_TILE - offsetAlong(view, tile, direction);
 }
 
 export function shiftSideSign(tile: RoadTile, direction: Direction): number {
@@ -208,7 +243,19 @@ export function edgeShiftToward(view: RoadView, tile: RoadTile, direction: Direc
   if (!canShiftRoad(tile) || !(tile.connections & direction)) return 0;
   const own = roadShiftOf(tile);
   const neighbour = neighbourOf(view, tile, direction);
-  const sharesBorder = !!neighbour && (neighbour.connections & oppositeDirection(direction)) !== 0 && canShiftRoad(neighbour) && isVertical(direction) === !!(neighbour.connections & (NORTH | SOUTH));
+  const connected = !!neighbour && (neighbour.connections & oppositeDirection(direction)) !== 0;
+  if (connected && canShiftJunction(neighbour!)) {
+    const junctionOffset = centreOffsetOf(view, neighbour!);
+    const normal = shiftNormalOf(tile);
+    return normal.x * junctionOffset.x + normal.z * junctionOffset.z - own;
+  }
+  const ahead = nextCoreAlong(view, tile, direction);
+  if (ahead && ahead.distance - ahead.trim < HALF_TILE - 0.01) {
+    const coreOffset = canShiftJunction(ahead.tile) ? centreOffsetOf(view, ahead.tile) : { x: 0, z: 0 };
+    const normal = shiftNormalOf(tile);
+    return normal.x * coreOffset.x + normal.z * coreOffset.z - own;
+  }
+  const sharesBorder = connected && canShiftRoad(neighbour!) && isVertical(direction) === !!(neighbour!.connections & (NORTH | SOUTH));
   const border = sharesBorder ? (own + roadShiftOf(neighbour!)) / 2 : 0;
   return border - own;
 }
@@ -249,7 +296,21 @@ export function layoutTile(view: RoadView, tile: RoadTile): TileLayout {
     const section = armSection(view, tile, direction);
     const edgeShift = edgeShiftToward(view, tile, direction);
     const taper = taperSectionToward(view, tile, direction) ?? (Math.abs(edgeShift) > SHIFT_DIFFERENCE_METRES ? section : null);
-    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: !taper && section.parkingWidth > 0 && !tile.busBay && !hasParkingBeyond(view, tile, direction), taper, edgeShift });
+    arms.push({ direction, section, ...armSpan(view, tile, direction), parkingBuildOut: !taper && section.parkingWidth > 0 && !tile.busBay && !hasParkingBeyond(view, tile, direction), taper, edgeShift, startShift: 0 });
+  }
+  if (shape === "straight") {
+    for (const arm of arms) {
+      const opposite = arms.find((candidate) => candidate.direction === oppositeDirection(arm.direction));
+      if (!opposite || opposite.end - opposite.start > 0.01) continue;
+      const core = nextCoreAlong(view, tile, opposite.direction);
+      const normal = shiftNormalOf(tile);
+      const coreOffset = core ? centreOffsetOf(view, core.tile) : { x: 0, z: 0 };
+      const startShift = normal.x * coreOffset.x + normal.z * coreOffset.z - roadShiftOf(tile);
+      if (Math.abs(startShift) <= SHIFT_DIFFERENCE_METRES) continue;
+      arm.startShift = startShift;
+      arm.taper ??= arm.section;
+      arm.parkingBuildOut = false;
+    }
   }
   const coreExtent = { 1: 0, 2: 0, 4: 0, 8: 0 } as Record<Direction, number>;
   if (shape === "junction") {

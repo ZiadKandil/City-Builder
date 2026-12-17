@@ -9,6 +9,7 @@ import {
   isStraight,
   KERB_RETURN_RADIUS_METRES,
   oppositeDirection,
+  ROUNDABOUT_OUTER_RADIUS_METRES,
   U_TURN_GAP_HALF_METRES,
   tileCentre,
   type CrossSection,
@@ -331,7 +332,7 @@ class RoadSurfaceWriter {
 
   private writeTileSurface(tile: RoadTile, withFurniture = true): void {
     const layout = layoutTile(this.view, tile);
-    const centre = roadCentreOf(tile);
+    const centre = roadCentreOf(this.view, tile);
     if (layout.shape === "arc-corner") {
       this.writeArcCorner(layout, centre);
       return;
@@ -452,7 +453,8 @@ class RoadSurfaceWriter {
     const narrow = arm.section;
     const surface = this.surface;
     const endShift = arm.edgeShift * shiftSideSign(layout.tile, arm.direction);
-    const quad = (lateralStartA: number, lateralEndA: number, lateralStartB: number, lateralEndB: number): PlanarPoint[] => [point(frame, start, lateralStartA), point(frame, end, lateralEndA + endShift), point(frame, end, lateralEndB + endShift), point(frame, start, lateralStartB)];
+    const startShift = arm.startShift * shiftSideSign(layout.tile, arm.direction);
+    const quad = (lateralStartA: number, lateralEndA: number, lateralStartB: number, lateralEndB: number): PlanarPoint[] => [point(frame, start, lateralStartA + startShift), point(frame, end, lateralEndA + endShift), point(frame, end, lateralEndB + endShift), point(frame, start, lateralStartB + startShift)];
     surface.flatPolygon(quad(-narrow.carriagewayHalf, -wider.carriagewayHalf, narrow.carriagewayHalf, wider.carriagewayHalf), ROAD_HEIGHTS.asphalt, ROAD_COLOURS.asphalt);
     if (narrow.pavementWidth > 0 || wider.pavementWidth > 0) {
       for (const side of [1, -1]) {
@@ -619,6 +621,13 @@ class RoadSurfaceWriter {
         asphaltRect(Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs));
       }
     }
+    if (layout.tile.roundabout) {
+      const ring = roundaboutGeometryOf(this.view, layout.tile);
+      if (ring.outerRadius > ROUNDABOUT_OUTER_RADIUS_METRES) {
+        this.writeLargeRoundaboutSurround(layout, centre, ring);
+        return;
+      }
+    }
     const armFor = (direction: Direction) => layout.arms.find((arm) => arm.direction === direction);
     const pavementBeside = (missing: Direction) => {
       let width = 0;
@@ -673,6 +682,40 @@ class RoadSurfaceWriter {
         if (widthX <= 0 || widthZ <= 0) continue;
         if (outerX - innerX < 0.05 || outerZ - innerZ < 0.05) continue;
         slab(toWorld(signX, signZ, [{ x: innerX, z: innerZ }, { x: outerX, z: innerZ }, { x: outerX, z: outerZ }, { x: innerX, z: outerZ }]));
+      }
+    }
+  }
+
+  private writeLargeRoundaboutSurround(layout: TileLayout, centre: PlanarPoint, ring: RoundaboutGeometry): void {
+    const pavementWidth = Math.max(0, ...layout.arms.map((arm) => arm.section.pavementWidth));
+    if (pavementWidth <= 0) return;
+    const radius = ring.outerRadius;
+    const openings = layout.arms
+      .map((arm) => {
+        const step = DIRECTION_STEP[arm.direction];
+        return { angle: Math.atan2(step.dz, step.dx), halfAngle: Math.asin(Math.min(0.95, arm.section.carriagewayHalf / radius)) };
+      })
+      .sort((first, second) => first.angle - second.angle);
+    const fullCircle = Math.PI * 2;
+    const sectors = openings.length === 0 ? [{ from: 0, to: fullCircle }] : openings.map((opening, index) => {
+      const next = openings[(index + 1) % openings.length];
+      const nextAngle = index + 1 < openings.length ? next.angle : next.angle + fullCircle;
+      return { from: opening.angle + opening.halfAngle, to: nextAngle - next.halfAngle };
+    });
+    for (const sector of sectors) {
+      if (sector.to - sector.from < 0.01) continue;
+      const segments = Math.max(4, Math.ceil((ROUNDABOUT_SEGMENTS * (sector.to - sector.from)) / fullCircle));
+      this.surface.raisedRingSector(centre, radius, radius + pavementWidth, sector.from, sector.to, 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb, segments);
+    }
+    for (const arm of layout.arms) {
+      const section = arm.section;
+      if (section.pavementWidth <= 0) continue;
+      const frame = frameFor(centre, arm.direction);
+      const meetsRing = Math.sqrt(Math.max(0, radius * radius - section.carriagewayHalf * section.carriagewayHalf));
+      if (arm.start - meetsRing < 0.05) continue;
+      for (const side of [1, -1]) {
+        const lateral = [side * section.carriagewayHalf, side * section.corridorHalf];
+        this.surface.slab(frameRect(frame, meetsRing, arm.start, Math.min(...lateral), Math.max(...lateral)), 0, ROAD_HEIGHTS.kerbTop, ROAD_COLOURS.pavement, ROAD_COLOURS.kerb);
       }
     }
   }
@@ -807,7 +850,7 @@ class RoadSurfaceWriter {
 
   private placeFurniture(layout: TileLayout, centre: PlanarPoint): void {
     const tile = layout.tile;
-    if (!isStraight(tile.connections)) return;
+    if (!isStraight(tile.connections) || layout.arms.some((arm) => arm.start > 0.01)) return;
     const direction: Direction = tile.connections & 1 ? 1 : 2;
     const frame = frameFor(centre, direction);
     const section = layout.section;

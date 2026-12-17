@@ -24,14 +24,14 @@ function parkedCar(kit: ModelKit, x: number, z: number, bottom: number, shade: n
 export function parkingLot(): BuildingModel {
   const kit = new ModelKit(2, 2);
   kit.lot(PALETTE.lawnDark);
-  kit.paving(-15.6, 15.6, -15.6, 15.9, PALETTE.asphalt);
-  for (const rowZ of LOT_ROW_CENTRES) stallMarkings(kit, rowZ, 12);
-  kit.box(0, 7.8, 28.8, 0.12, 0.08, 0.01, 0xe8c547);
-  kit.box(0, -7.6, 28.8, 0.12, 0.08, 0.01, 0xe8c547);
-  kit.box(0, 0, 28.8, 0.5, 0.08, 0.14, PALETTE.concrete);
+  kit.paving(-15.8, 15.8, -15.6, 15.9, PALETTE.asphalt);
+  for (const rowZ of LOT_ROW_CENTRES) stallMarkings(kit, rowZ, 13);
+  kit.box(0, 7.8, 31.2, 0.12, 0.08, 0.01, 0xe8c547);
+  kit.box(0, -7.6, 31.2, 0.12, 0.08, 0.01, 0xe8c547);
+  kit.box(0, 0, 31.2, 0.5, 0.08, 0.14, PALETTE.concrete);
   kit.hedge(-15.6, 15.6, -15.9, -15.2, 0.8);
-  kit.hedge(-15.9, -15.2, -15.6, 9, 0.8);
-  kit.hedge(15.2, 15.9, -15.6, 9, 0.8);
+  kit.hedge(-16, -15.75, -15.6, 9, 0.8);
+  kit.hedge(15.75, 16, -15.6, 9, 0.8);
   for (const x of [-10, 0, 10]) kit.lamp(x, 0, 6);
   kit.box(13.8, 15, 1.6, 1.4, 0.08, 2.3, PALETTE.white);
   kit.box(13.8, 15, 1.9, 1.7, 2.38, 0.15, PALETTE.roofDark);
@@ -49,7 +49,7 @@ export function parkingGarage(): BuildingModel {
   const minZ = -22.5;
   const maxZ = 19.5;
   const deckHeight = 3;
-  const decks = 4;
+  const decks = 12;
   for (let deck = 0; deck <= decks; deck++) {
     const y = deck * deckHeight;
     kit.box(0, (minZ + maxZ) / 2, maxX - minX, maxZ - minZ, y, deck === 0 ? 0.1 : 0.35, deck === 0 ? PALETTE.asphalt : PALETTE.concrete);

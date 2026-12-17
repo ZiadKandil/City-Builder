@@ -49,6 +49,27 @@ await page.evaluate(() => window.cityGame.debugLookAt(1 * 16 + 4, 12 * 16, 75, 2
 await pause(1200);
 await shot("mg04-widened-toward-free-side");
 
+const roundabout = await page.evaluate(() => [
+  window.cityGame.debugBuildRoad("street", [0, 26], [16, 26]),
+  window.cityGame.debugBuildRoad("street", [0, 20], [0, 32]),
+  window.cityGame.debugBuildRoad("street", [10, 20], [10, 32]),
+  window.cityGame.debugSetTrafficControl(10, 26, "roundabout"),
+  window.cityGame.debugPlaceBuilding("apartment-building", [3, 27]),
+  window.cityGame.debugPlaceBuilding("apartment-building", [8, 27]),
+  window.cityGame.debugWidenConnectedRoad(5, 26),
+  window.cityGame.debugWidenConnectedRoad(5, 26),
+]);
+check(roundabout.every((entry) => entry.valid), `a street with flats near a roundabout widens toward its free side ${JSON.stringify(roundabout)}`);
+const ringTile = await page.evaluate(() => window.cityGame.debugState.world.roads.find((tile) => tile.x === 9 && tile.z === 26));
+check(ringTile && ringTile.shift < 0, `the street beside the roundabout moved north (${JSON.stringify(ringTile)})`);
+await page.evaluate(() => window.cityGame.debugFastForwardHours(1));
+await pause(1500);
+const aroundRing = await page.evaluate(() => window.cityGame.debugTraffic());
+check(aroundRing.vehicles.filter((vehicle) => vehicle.stoppedSeconds > 120).length === 0, "nobody is stuck at the moved roundabout");
+await lookAt(10 * 16, 26 * 16, 140);
+await pause(1200);
+await shot("mg05-roundabout-follows-widened-street");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
 server.stop();

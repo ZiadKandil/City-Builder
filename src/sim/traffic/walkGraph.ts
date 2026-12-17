@@ -1,5 +1,5 @@
-import { layoutTile, cornerCentrelineRadius, roadCentreOf, shiftSideSign, type RoadView, type TileLayout } from "../roads/roadLayout";
-import { armDirections, crossSectionOf, DIRECTION_STEP, DIRECTIONS, isFootpath, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
+import { layoutTile, cornerCentrelineRadius, roadCentreOf, roundaboutGeometryOf, shiftSideSign, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { armDirections, crossSectionOf, ROUNDABOUT_OUTER_RADIUS_METRES, DIRECTION_STEP, DIRECTIONS, isFootpath, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
 import { arcPoints, type PathPoint } from "./pathGeometry";
 import { tileElevationAt } from "../roads/structures";
 import { walkLateral, type LaneGraph } from "./laneGraph";
@@ -38,6 +38,8 @@ function stepVector(direction: Direction): PathPoint {
   const step = DIRECTION_STEP[direction];
   return { x: step.dx, z: step.dz };
 }
+
+const RING_WALK_STEP_RADIANS = 0.25;
 
 function at(centre: PathPoint, along: PathPoint, alongDistance: number, lateral: PathPoint, lateralDistance: number): PathPoint {
   return { x: centre.x + along.x * alongDistance + lateral.x * lateralDistance, z: centre.z + along.z * alongDistance + lateral.z * lateralDistance };
@@ -92,7 +94,7 @@ class WalkGraphBuilder {
         continue;
       }
       const layout = layoutTile(this.view, tile);
-      const centre = roadCentreOf(tile);
+      const centre = roadCentreOf(this.view, tile);
       if (layout.shape === "straight") this.straight(layout, centre);
       else if (layout.shape === "arc-corner") this.corner(layout, centre);
       else if (layout.shape === "dead-end") this.deadEnd(layout, centre);
@@ -135,9 +137,13 @@ class WalkGraphBuilder {
       const backLateral = back.taper ? walkLateral(back.taper) : lateral;
       const forwardLateral = forward.taper ? walkLateral(forward.taper) : lateral;
       const sideSign = shiftSideSign(tile, axis);
-      const backShift = back.edgeShift * sideSign;
-      const forwardShift = forward.edgeShift * sideSign;
+      const backShift = (backOpen ? back.edgeShift : forward.startShift) * sideSign;
+      const forwardShift = (forwardOpen ? forward.edgeShift : back.startShift) * sideSign;
       for (const side of [1, -1]) {
+        if (!backOpen || !forwardOpen) {
+          this.edge(at(centre, along, from, across, side * backLateral + backShift), at(centre, along, to, across, side * forwardLateral + forwardShift), kind);
+          continue;
+        }
         this.edge(at(centre, along, from, across, side * backLateral + backShift), at(centre, along, 0, across, side * lateral), kind);
         this.edge(at(centre, along, 0, across, side * lateral), at(centre, along, to, across, side * forwardLateral + forwardShift), kind);
       }
@@ -277,6 +283,30 @@ class WalkGraphBuilder {
       outerOf.set(arm.direction, Math.max(arm.start, 8));
     }
     const crossingNode = (arm: Direction, side: Direction) => at(centre, stepVector(arm), crossingDistanceOf.get(arm) ?? outerOf.get(arm)!, stepVector(side), lateralOf.get(arm)!);
+    const ring = layout.tile.roundabout ? roundaboutGeometryOf(this.view, layout.tile) : null;
+    const ringWalkRadius = ring && ring.outerRadius > ROUNDABOUT_OUTER_RADIUS_METRES ? ring.outerRadius + Math.max(...layout.arms.map((arm) => arm.section.pavementWidth)) / 2 : null;
+    const aroundRing = (from: PathPoint, to: PathPoint, kind: WalkEdgeKind) => {
+      if (ringWalkRadius === null) {
+        this.edge(from, to, kind);
+        return;
+      }
+      const startAngle = Math.atan2(from.z - centre.z, from.x - centre.x);
+      let sweep = Math.atan2(to.z - centre.z, to.x - centre.x) - startAngle;
+      while (sweep > Math.PI) sweep -= Math.PI * 2;
+      while (sweep < -Math.PI) sweep += Math.PI * 2;
+      const steps = Math.max(2, Math.ceil(Math.abs(sweep) / RING_WALK_STEP_RADIANS));
+      const points: PathPoint[] = [from];
+      for (let step = 1; step < steps; step++) {
+        const angle = startAngle + (sweep * step) / steps;
+        points.push({ x: centre.x + Math.cos(angle) * ringWalkRadius, z: centre.z + Math.sin(angle) * ringWalkRadius });
+      }
+      points.push(to);
+      this.polyline(points, kind);
+    };
+    const cornerPoint = (direction: Direction, side: Direction) => {
+      if (ringWalkRadius === null) return at(centre, stepVector(direction), lateralOf.get(side)!, stepVector(side), lateralOf.get(direction)!);
+      return at(centre, stepVector(direction), ringWalkRadius * Math.SQRT1_2, stepVector(side), ringWalkRadius * Math.SQRT1_2);
+    };
     for (const arm of layout.arms) {
       const direction = arm.direction;
       const sides = armDirections(15).filter((candidate) => isVertical(candidate) !== isVertical(direction));
@@ -284,11 +314,11 @@ class WalkGraphBuilder {
       for (const side of sides) {
         this.edge(at(centre, stepVector(direction), outerOf.get(direction)!, stepVector(side), lateralOf.get(direction)!), crossingNode(direction, side), kind);
         if (present.has(side)) {
-          const corner = at(centre, stepVector(direction), lateralOf.get(side)!, stepVector(side), lateralOf.get(direction)!);
           const cornerKind: WalkEdgeKind = kind === "pavement" && kindOf.get(side) === "pavement" ? "pavement" : "road-edge";
-          this.edge(crossingNode(direction, side), corner, cornerKind);
+          aroundRing(crossingNode(direction, side), cornerPoint(direction, side), cornerKind);
         } else if (present.has(oppositeDirection(direction))) {
-          this.edge(crossingNode(direction, side), crossingNode(oppositeDirection(direction), side), kind);
+          if (ringWalkRadius === null) this.edge(crossingNode(direction, side), crossingNode(oppositeDirection(direction), side), kind);
+          else aroundRing(crossingNode(direction, side), at(centre, stepVector(side), ringWalkRadius, stepVector(direction), 0), kind);
         }
       }
       const crossing = this.lanes.crossings.find((candidate) => candidate.junctionKey === key && candidate.armDirection === direction);

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
-import { layoutTile, parkingBaysOf } from "../src/sim/roads/roadLayout";
-import { EAST, SOUTH, WEST } from "../src/sim/roads/roadTypes";
+import { layoutTile, parkingBaysOf, roadCentreOf } from "../src/sim/roads/roadLayout";
+import { EAST, SOUTH, tileCentre, WEST } from "../src/sim/roads/roadTypes";
 import { junctionArmGeometry } from "../src/sim/traffic/laneGraph";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
 import { AVENUE, build, SMALL, STREET, STREET_PARKING } from "./support/testCity";
 import { overlappingVehiclePairs } from "./support/trafficChecks";
-import { connectedRoadTiles, planPath, proposeRoad, proposeUpgrade } from "../src/sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeRoad, proposeTrafficControl, proposeUpgrade, type RoadBuildSpec, type TrafficControl } from "../src/sim/roads/roadEditing";
 import { rectanglesOverlap, roadFootprint } from "../src/sim/roads/roadFootprint";
 import { solidRectangle } from "../src/sim/buildings/buildingTypes";
 import { Simulation } from "../src/sim/simulation";
@@ -109,4 +109,64 @@ describe("roads that meet", () => {
     expect(overlaps).toBe(0);
     expect(longestStop).toBeLessThan(140);
   }, 60000);
+});
+
+function cityWithJunctionNearFlats(spec: RoadBuildSpec, control: TrafficControl | null): { simulation: Simulation; buildingIds: Array<number | null> } {
+  const world = createNewWorld(5, "Testville", "test", "2027-01-01T00:00:00.000Z");
+  world.roads = [];
+  const simulation = new Simulation(world);
+  for (const [from, to] of [[[0, 0], [16, 0]], [[0, -6], [0, 6]], [[10, -6], [10, 6]], [[16, -6], [16, 6]]] as Array<[[number, number], [number, number]]>) {
+    const road = proposeRoad(simulation.roads, planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] }), spec);
+    simulation.applyRoadChanges(road.changes, road.title);
+  }
+  if (control) {
+    const added = proposeTrafficControl(simulation.roads, { x: 10, z: 0 }, control);
+    simulation.applyRoadChanges(added.changes, added.title);
+  }
+  const buildingIds = [3, 8].map((x) => placeFinished(simulation, "apartment-building", [x, 1]));
+  return { simulation, buildingIds };
+}
+
+function widenTwice(simulation: Simulation): void {
+  for (let widening = 0; widening < 2; widening++) {
+    const widen = proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, simulation.roads.get(5, 0)!), "widen");
+    expect(widen.valid, widen.reason ?? "").toBe(true);
+    simulation.applyRoadChanges(widen.changes, widen.title);
+  }
+}
+
+describe("junctions follow a road shifted toward its free side", () => {
+  for (const control of ["roundabout", "traffic-light", null] as const) {
+    it(`moves the ${control ?? "plain"} junction with the road, eases back beyond it and keeps traffic flowing`, () => {
+      const { simulation, buildingIds } = cityWithJunctionNearFlats(STREET, control);
+      expect(buildingIds.every((id) => id !== null)).toBe(true);
+      widenTwice(simulation);
+      const roads = simulation.roads;
+      expect(roads.get(9, 0)!.shift).toBeLessThan(0);
+      expect(roadCentreOf(roads, roads.get(10, 0)!).z).toBeCloseTo(tileCentre(0) + roads.get(9, 0)!.shift!, 5);
+      const beyond = [11, 12, 13, 14].map((x) => Math.abs(roads.get(x, 0)!.shift ?? 0));
+      for (let index = 1; index < beyond.length; index++) expect(beyond[index]).toBeLessThanOrEqual(beyond[index - 1]);
+      expect(beyond[beyond.length - 1]).toBe(0);
+      const footprints = [...roads.all()].flatMap((road) => roadFootprint(roads, road));
+      for (const building of simulation.buildings.all()) expect(footprints.some((rectangle) => rectanglesOverlap(rectangle, solidRectangle(building)))).toBe(false);
+      const traffic = new TrafficSystem(3);
+      traffic.sync(roads);
+      let overlaps = 0;
+      let longestStop = 0;
+      for (let step = 0; step < 3000; step++) {
+        traffic.tick(0.1, 1);
+        for (const vehicle of traffic.vehicles.vehicles) longestStop = Math.max(longestStop, vehicle.stoppedSeconds);
+        if (step % 5 === 0) overlaps += overlappingVehiclePairs(traffic.vehicles.vehicles).length;
+      }
+      expect(overlaps).toBe(0);
+      expect(longestStop).toBeLessThan(140);
+    }, 120000);
+  }
+
+  it("refuses to grow a roundabout into a building", () => {
+    const { simulation, buildingIds } = cityWithJunctionNearFlats(AVENUE, "roundabout");
+    const widen = proposeUpgrade(simulation.roads, connectedRoadTiles(simulation.roads, simulation.roads.get(5, 0)!), "widen");
+    expect(widen.valid).toBe(false);
+    expect(widen.blockingBuildingIds).toContain(buildingIds[1]);
+  });
 });

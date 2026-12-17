@@ -1,5 +1,7 @@
-import { layoutTile, neighbourOf, roadCentreOf, type RoadView } from "./roadLayout";
+import { armEdgeDistance, layoutTile, neighbourOf, roadCentreOf, roundaboutGeometryOf, type RoadView } from "./roadLayout";
 import { armDirections, DIRECTION_STEP, HALF_TILE, roadKey, isVertical, reachInTiles, type RoadTile } from "./roadTypes";
+
+const ROUNDABOUT_FOOTPRINT_SLICES = 6;
 
 export interface Rectangle {
   minX: number;
@@ -12,7 +14,7 @@ const OVERLAP_TOLERANCE_METRES = 0.05;
 
 export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
   const layout = layoutTile(view, tile);
-  const shiftedCentre = roadCentreOf(tile);
+  const shiftedCentre = roadCentreOf(view, tile);
   const centreX = shiftedCentre.x;
   const centreZ = shiftedCentre.z;
   const rectangles: Rectangle[] = [];
@@ -22,18 +24,29 @@ export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
     coreHalf = Math.max(coreHalf, arm.section.corridorHalf);
     const ownHalf = arm.section.corridorHalf;
     const edgeHalf = arm.taper?.corridorHalf ?? ownHalf;
-    const low = Math.min(-ownHalf, arm.edgeShift - edgeHalf);
-    const high = Math.max(ownHalf, arm.edgeShift + edgeHalf);
+    const low = Math.min(-ownHalf, arm.startShift - ownHalf, arm.edgeShift - edgeHalf);
+    const high = Math.max(ownHalf, arm.startShift + ownHalf, arm.edgeShift + edgeHalf);
     const step = DIRECTION_STEP[arm.direction];
     const nearX = centreX - step.dx * behindCentre;
     const nearZ = centreZ - step.dz * behindCentre;
-    const farX = centreX + step.dx * HALF_TILE;
-    const farZ = centreZ + step.dz * HALF_TILE;
+    const edge = armEdgeDistance(view, tile, arm.direction);
+    const farX = centreX + step.dx * edge;
+    const farZ = centreZ + step.dz * edge;
     if (isVertical(arm.direction)) rectangles.push({ minX: centreX + low, maxX: centreX + high, minZ: Math.min(nearZ, farZ), maxZ: Math.max(nearZ, farZ) });
     else rectangles.push({ minX: Math.min(nearX, farX), maxX: Math.max(nearX, farX), minZ: centreZ + low, maxZ: centreZ + high });
   }
   if (layout.shape === "junction" || layout.shape === "arc-corner" || layout.arms.length === 0) {
     rectangles.push({ minX: centreX - coreHalf, maxX: centreX + coreHalf, minZ: centreZ - coreHalf, maxZ: centreZ + coreHalf });
+  }
+  if (layout.shape === "junction" && tile.roundabout) {
+    const ring = roundaboutGeometryOf(view, tile);
+    const radius = ring.outerRadius + Math.max(0, ...layout.arms.map((arm) => arm.section.pavementWidth));
+    for (let slice = 0; slice < ROUNDABOUT_FOOTPRINT_SLICES; slice++) {
+      const angle = ((slice + 0.5) / ROUNDABOUT_FOOTPRINT_SLICES) * (Math.PI / 2);
+      const halfX = radius * Math.cos(angle);
+      const halfZ = radius * Math.sin(angle);
+      rectangles.push({ minX: centreX - halfX, maxX: centreX + halfX, minZ: centreZ - halfZ, maxZ: centreZ + halfZ });
+    }
   }
   return rectangles;
 }

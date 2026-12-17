@@ -1,5 +1,5 @@
 import { LEVEL_CROSSING_HALF_WIDTH_METRES } from "../rail/railTypes";
-import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, roadCentreOf, shapeOf, shiftSideSign, taperSectionToward, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { armEdgeDistance, armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, roadCentreOf, shapeOf, shiftSideSign, taperSectionToward, type RoadView, type TileLayout } from "../roads/roadLayout";
 import {
   armDirections,
   armFlowOf,
@@ -9,7 +9,6 @@ import {
   crossSectionAsStraight,
   crossSectionOf,
   DIRECTION_STEP,
-  HALF_TILE,
   isStraight,
   isVertical,
   oppositeDirection,
@@ -216,7 +215,7 @@ export interface JunctionArmGeometry {
 
 export function junctionArmGeometry(view: RoadView, tile: RoadTile, direction: Direction): JunctionArmGeometry {
   const trim = armTrim(view, tile, direction);
-  const outer = Math.max(HALF_TILE, trim);
+  const outer = Math.max(armEdgeDistance(view, tile, direction), trim);
   const crossingDistance = Math.min(outer, trim + CROSSING_HALF_WIDTH_METRES);
   return { trim, outer, crossingDistance, stopLineDistance: crossingDistance + STOP_LINE_SETBACK_METRES, rank: junctionArmRank(view, tile, direction) };
 }
@@ -349,7 +348,7 @@ class LaneGraphBuilder {
   }
 
   private buildTileLinks(tile: RoadTile): void {
-    const centre = roadCentreOf(tile);
+    const centre = roadCentreOf(this.view, tile);
     const layout = layoutTile(this.view, tile);
     if (layout.shape === "straight" && tile.uTurn && !layout.section.oneWay) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
@@ -388,8 +387,12 @@ class LaneGraphBuilder {
       if (entryTaper || exitTaper) {
         const groupKey = `${roadKey(tile)}:${travel}`;
         const sideSign = shiftSideSign(tile, travel);
-        const entryShift = backArm.edgeShift * sideSign;
-        const exitShift = forwardArm.edgeShift * sideSign;
+        const entryShift = (backOpen ? backArm.edgeShift : forwardArm.startShift) * sideSign;
+        const exitShift = (forwardOpen ? forwardArm.edgeShift : backArm.startShift) * sideSign;
+        if (!backOpen || !forwardOpen) {
+          this.addLaneTransition(tile, centre, travel, from, to, entryTaper ?? this.upstreamSection(tile, travel), exitTaper ?? own, speed, exitTaper ? `${groupKey}:taper-out` : groupKey, entryShift, exitShift);
+          continue;
+        }
         const incoming = this.addLaneTransition(tile, centre, travel, from, 0, entryTaper ?? this.upstreamSection(tile, travel), own, speed, `${groupKey}:${entryTaper ? "taper-in" : "in"}`, entryShift, 0);
         const outgoing = this.addLaneTransition(tile, centre, travel, 0, to, own, exitTaper ?? own, speed, exitTaper ? `${groupKey}:taper-out` : groupKey, 0, exitShift);
         this.joinWithinTile(incoming, outgoing);

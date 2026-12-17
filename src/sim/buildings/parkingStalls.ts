@@ -80,7 +80,7 @@ function rotateFromModelFrame(x: number, z: number, facing: Direction): { x: num
 function openLotStallsInModelFrame(count: number, lotWidth: number): ParkingStall[] {
   const perRow = Math.max(1, Math.ceil(count / OPEN_LOT_ROW_CENTRES.length));
   const rowLength = perRow * STALL_WIDTH_METRES;
-  const firstX = -Math.min(rowLength, lotWidth - 2) / 2 + STALL_WIDTH_METRES / 2;
+  const firstX = -Math.min(rowLength, lotWidth - 0.8) / 2 + STALL_WIDTH_METRES / 2;
   const stalls: ParkingStall[] = [];
   OPEN_LOT_ROW_CENTRES.forEach((rowZ, rowIndex) => {
     const facingBack = rowIndex % 2 === 0;
