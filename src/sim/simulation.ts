@@ -234,6 +234,7 @@ export class Simulation {
       elapsedMinutes: this.world.elapsedGameMinutes,
       reachesRoad: (building: Building) => reachesRoad(this.roads, building),
       bays: this.traffic.graph.bays,
+      baysVersion: this.traffic.baysVersion,
       servedRailStationIds: this.servedRailStationIds,
     };
     let life = assessCityLife(inputs);

@@ -104,6 +104,8 @@ export class TrafficSystem {
     };
   }
 
+  baysVersion = 0;
+
   sync(network: RoadNetwork): boolean {
     if (network.version === this.builtVersion) return false;
     this.builtVersion = network.version;
@@ -111,6 +113,7 @@ export class TrafficSystem {
     this.graph = buildLaneGraph(network, network.all());
     this.roadBayCount = this.graph.bays.length;
     this.graph.bays.push(...parkingLotBays(this.graph, this.parkingSites, this.roadBayCount));
+    this.baysVersion++;
     this.walk = buildWalkGraph(network, [...network.all()].filter((tile) => !isUnderground(tile) && structureLevelOf(tile) !== -1), this.graph);
     this.vehicles.underpasses = indexUnderpasses(network.all());
     this.locator = new LinkLocator(this.graph);
@@ -155,6 +158,7 @@ export class TrafficSystem {
     this.parkingSites = sites;
     this.graph.bays.length = this.roadBayCount;
     this.graph.bays.push(...parkingLotBays(this.graph, sites, this.roadBayCount));
+    this.baysVersion++;
     this.vehicles.reattachLotBays(this.graph, this.roadBayCount);
   }
 

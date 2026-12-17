@@ -20,6 +20,7 @@ export interface LifeInputs {
   elapsedMinutes: number;
   reachesRoad(building: Building): boolean;
   bays: BayPosition[];
+  baysVersion?: number;
   services: Record<ServiceKind, ServiceCoverage>;
   servedRailStationIds?: ReadonlySet<number>;
 }
@@ -177,12 +178,108 @@ function bayReach(bay: BayPosition, radiusMetres: number, ownerId: number): numb
   return reach < 0 ? -1 : Math.max(radiusMetres, reach);
 }
 
-function nearbyBays(entrance: { x: number; z: number }, bays: BayPosition[], radiusMetres: number, ownerId: number): number[] {
-  return bays
-    .map((bay) => ({ id: bay.id, distance: bay.lotBuildingId === ownerId ? 0 : Math.hypot(bay.x - entrance.x, bay.z - entrance.z), reach: bayReach(bay, radiusMetres, ownerId) }))
-    .filter((entry) => entry.distance <= entry.reach)
-    .sort((first, second) => first.distance - second.distance)
-    .map((entry) => entry.id);
+const BAY_CELL_METRES = 32;
+
+interface LotBays {
+  lotBuildingId: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  bays: BayPosition[];
+}
+
+interface BayIndex {
+  streetCells: Map<string, BayPosition[]>;
+  lots: LotBays[];
+}
+
+function bayCellKey(cellX: number, cellZ: number): string {
+  return `${cellX},${cellZ}`;
+}
+
+function indexBays(bays: BayPosition[]): BayIndex {
+  const streetCells = new Map<string, BayPosition[]>();
+  const lotsById = new Map<number, LotBays>();
+  for (const bay of bays) {
+    if (bay.lotBuildingId === undefined) {
+      const key = bayCellKey(Math.floor(bay.x / BAY_CELL_METRES), Math.floor(bay.z / BAY_CELL_METRES));
+      const cell = streetCells.get(key);
+      if (cell) cell.push(bay);
+      else streetCells.set(key, [bay]);
+      continue;
+    }
+    let lot = lotsById.get(bay.lotBuildingId);
+    if (!lot) {
+      lot = { lotBuildingId: bay.lotBuildingId, minX: bay.x, maxX: bay.x, minZ: bay.z, maxZ: bay.z, bays: [] };
+      lotsById.set(bay.lotBuildingId, lot);
+    }
+    lot.minX = Math.min(lot.minX, bay.x);
+    lot.maxX = Math.max(lot.maxX, bay.x);
+    lot.minZ = Math.min(lot.minZ, bay.z);
+    lot.maxZ = Math.max(lot.maxZ, bay.z);
+    lot.bays.push(bay);
+  }
+  return { streetCells, lots: [...lotsById.values()] };
+}
+
+function nearbyBays(entrance: { x: number; z: number }, index: BayIndex, radiusMetres: number, ownerId: number): number[] {
+  const found: Array<{ id: number; distance: number }> = [];
+  const firstCellX = Math.floor((entrance.x - radiusMetres) / BAY_CELL_METRES);
+  const lastCellX = Math.floor((entrance.x + radiusMetres) / BAY_CELL_METRES);
+  const firstCellZ = Math.floor((entrance.z - radiusMetres) / BAY_CELL_METRES);
+  const lastCellZ = Math.floor((entrance.z + radiusMetres) / BAY_CELL_METRES);
+  for (let cellX = firstCellX; cellX <= lastCellX; cellX++) {
+    for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ++) {
+      for (const bay of index.streetCells.get(bayCellKey(cellX, cellZ)) ?? []) {
+        const distance = Math.hypot(bay.x - entrance.x, bay.z - entrance.z);
+        if (distance <= radiusMetres) found.push({ id: bay.id, distance });
+      }
+    }
+  }
+  for (const lot of index.lots) {
+    if (lot.lotBuildingId === ownerId) {
+      for (const bay of lot.bays) found.push({ id: bay.id, distance: 0 });
+      continue;
+    }
+    const reach = bayReach(lot.bays[0], radiusMetres, ownerId);
+    if (reach < 0) continue;
+    const gapX = Math.max(0, lot.minX - entrance.x, entrance.x - lot.maxX);
+    const gapZ = Math.max(0, lot.minZ - entrance.z, entrance.z - lot.maxZ);
+    if (Math.hypot(gapX, gapZ) > reach) continue;
+    for (const bay of lot.bays) {
+      const distance = Math.hypot(bay.x - entrance.x, bay.z - entrance.z);
+      if (distance <= reach) found.push({ id: bay.id, distance });
+    }
+  }
+  return found.sort((first, second) => first.distance - second.distance).map((entry) => entry.id);
+}
+
+interface NearbyBayLists {
+  nearby: number[];
+  commuter: number[];
+}
+
+const nearbyBayCache = { version: -1, bays: null as BayPosition[] | null, index: null as BayIndex | null, lists: new Map<string, NearbyBayLists>() };
+
+function cachedNearbyBays(inputs: LifeInputs, building: Building, role: LifeRole, entrance: { x: number; z: number }): NearbyBayLists {
+  const version = inputs.baysVersion ?? -1;
+  if (version < 0 || nearbyBayCache.version !== version || nearbyBayCache.bays !== inputs.bays) {
+    nearbyBayCache.version = version;
+    nearbyBayCache.bays = inputs.bays;
+    nearbyBayCache.index = indexBays(inputs.bays);
+    nearbyBayCache.lists.clear();
+  }
+  const key = `${building.id}|${building.typeId}|${entrance.x}|${entrance.z}`;
+  const cached = version >= 0 ? nearbyBayCache.lists.get(key) : undefined;
+  if (cached) return cached;
+  const index = nearbyBayCache.index!;
+  const lists = {
+    nearby: nearbyBays(entrance, index, WALK_TO_PARKING_METRES, building.id),
+    commuter: role === "home" ? [] : nearbyBays(entrance, index, COMMUTER_WALK_TO_PARKING_METRES, building.id),
+  };
+  if (version >= 0) nearbyBayCache.lists.set(key, lists);
+  return lists;
 }
 
 export function localLivingFactor(nuisance: number, greenery: number): number {
@@ -238,6 +335,7 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     const capacity = role === "home" ? residentCapacity(building.typeId) : role === "work" ? jobCapacity(building.typeId) : 0;
     const entrance = entranceOf(building);
     const isDone = isComplete(building, inputs.elapsedMinutes);
+    const bayLists = cachedNearbyBays(inputs, building, role, entrance);
     byBuilding.set(building.id, {
       buildingId: building.id,
       role,
@@ -248,8 +346,8 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
       roadAccess: inputs.reachesRoad(building),
       entranceX: entrance.x,
       entranceZ: entrance.z,
-      nearbyBayIds: nearbyBays(entrance, inputs.bays, WALK_TO_PARKING_METRES, building.id),
-      commuterBayIds: role === "home" ? [] : nearbyBays(entrance, inputs.bays, COMMUTER_WALK_TO_PARKING_METRES, building.id),
+      nearbyBayIds: bayLists.nearby,
+      commuterBayIds: bayLists.commuter,
       parkingDemand: isDone ? peakParkingDemand(building, capacity) : 0,
       parkingSupply: 0,
       parkingSatisfaction: 0,

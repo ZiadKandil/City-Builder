@@ -385,6 +385,39 @@ function idmAcceleration(profile: Profile, speed: number, desiredSpeed: number, 
   return profile.maxAcceleration * (free - interaction);
 }
 
+type ParkingBay = LaneGraph["bays"][number];
+
+const BAY_LOOKUP_CELL_METRES = 4;
+const SAME_BAY_METRES = 0.5;
+
+function bayLookupKey(x: number, z: number): string {
+  return `${Math.floor(x / BAY_LOOKUP_CELL_METRES)},${Math.floor(z / BAY_LOOKUP_CELL_METRES)}`;
+}
+
+function bayLookup(bays: ParkingBay[]): Map<string, ParkingBay[]> {
+  const cells = new Map<string, ParkingBay[]>();
+  for (const bay of bays) {
+    const key = bayLookupKey(bay.x, bay.z);
+    const cell = cells.get(key);
+    if (cell) cell.push(bay);
+    else cells.set(key, [bay]);
+  }
+  return cells;
+}
+
+function freeBayUnder(cells: Map<string, ParkingBay[]>, position: { x: number; z: number }, taken: Map<number, number>): ParkingBay | undefined {
+  let best: ParkingBay | undefined;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (const bay of cells.get(bayLookupKey(position.x + dx * BAY_LOOKUP_CELL_METRES, position.z + dz * BAY_LOOKUP_CELL_METRES)) ?? []) {
+        if (taken.has(bay.id) || Math.hypot(bay.x - position.x, bay.z - position.z) >= SAME_BAY_METRES) continue;
+        if (!best || bay.id < best.id) best = bay;
+      }
+    }
+  }
+  return best;
+}
+
 export class VehicleSystem {
   vehicles: Vehicle[] = [];
   fleetTarget = 0;
@@ -423,9 +456,10 @@ export class VehicleSystem {
 
   reattachLotBays(graph: LaneGraph, firstLotBayId: number): void {
     for (const bayId of [...this.bayOccupant.keys()]) if (bayId >= firstLotBayId) this.bayOccupant.delete(bayId);
+    const lotBays = bayLookup(graph.bays.filter((candidate) => candidate.id >= firstLotBayId));
     for (const vehicle of this.vehicles) {
       if (vehicle.state === "parked" && vehicle.bayId !== null && vehicle.bayId >= firstLotBayId) {
-        const bay = graph.bays.find((candidate) => candidate.id >= firstLotBayId && Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
+        const bay = freeBayUnder(lotBays, vehicle, this.bayOccupant);
         if (bay) {
           vehicle.bayId = bay.id;
           this.bayOccupant.set(bay.id, vehicle.id);
@@ -2081,6 +2115,7 @@ export class VehicleSystem {
     this.bayOccupant.clear();
     this.attachGraph(graph);
     const survivors: Vehicle[] = [];
+    const allBays = bayLookup(graph.bays);
     for (const vehicle of this.vehicles) {
       vehicle.committedLinkId = null;
       vehicle.laneChangeFromLinkId = null;
@@ -2089,7 +2124,7 @@ export class VehicleSystem {
       vehicle.dwellUntil = 0;
       if (onServiceRoute(vehicle) || vehicle.busBayLateral !== 0) continue;
       if (vehicle.state === "parked") {
-        const bay = graph.bays.find((candidate) => Math.hypot(candidate.x - vehicle.x, candidate.z - vehicle.z) < 0.5 && !this.bayOccupant.has(candidate.id));
+        const bay = freeBayUnder(allBays, vehicle, this.bayOccupant);
         if (bay) {
           vehicle.bayId = bay.id;
           this.bayOccupant.set(bay.id, vehicle.id);
