@@ -1,3 +1,4 @@
+import { METRES_PER_TILE } from "./sim/units";
 import { BUILDING_VIEW_ORDER, type BuildingViewMode } from "./render/buildings/buildingRenderer";
 import { formatClock, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, formatMonthYear, formatShortDate } from "./sim/calendar";
 import { generateCityName, sanitiseCityName } from "./sim/cityNames";
@@ -665,6 +666,7 @@ export class Game {
 
   private refreshTreeClearance(): void {
     const roads = this.simulation.roads;
+    const rails = this.simulation.rails;
     const gate = this.cityGateTile();
     const pillars = gate ? cityGatePillars(gate) : [];
     const insideHighway = (z: number, margin: number) => z > HIGHWAY_NORTH_EDGE_Z - margin && z < HIGHWAY_SOUTH_EDGE_Z + margin;
@@ -674,6 +676,11 @@ export class Game {
       if (lots.some((lot) => tree.x > lot.minX - margin && tree.x < lot.maxX + margin && tree.z > lot.minZ - margin && tree.z < lot.maxZ + margin)) return true;
       if (insideHighway(tree.z, margin)) return true;
       if (pillars.some((pillar) => Math.hypot(pillar.x - tree.x, pillar.z - tree.z) < 3 + margin)) return true;
+      for (const cornerX of [tree.x - margin, tree.x + margin]) {
+        for (const cornerZ of [tree.z - margin, tree.z + margin]) {
+          if (rails.get(Math.floor(cornerX / METRES_PER_TILE), Math.floor(cornerZ / METRES_PER_TILE))) return true;
+        }
+      }
       return roads.size > 0 && pointInsideRoad(roads, tree.x, tree.z, margin);
     });
   }

@@ -438,17 +438,27 @@ export class RoadTools {
     const simulation = this.context.simulation();
     const segment = connectedRailTiles(simulation.rails, coordinate);
     const segmentKeys = new Set(segment.map((entry) => tileKey(entry.x, entry.z)));
-    const line = simulation.railLines.find((candidate) => candidate.tileKeys.some((key) => segmentKeys.has(key)));
+    const networkLines = simulation.railLines.filter((candidate) => candidate.tileKeys.some((key) => segmentKeys.has(key)));
+    const line = networkLines.find((candidate) => candidate.running) ?? networkLines[0];
+    const runningLines = networkLines.filter((candidate) => candidate.running);
     const trains = simulation.traffic.trains;
     const lines: string[] = ["Double track, electrified, for passenger trains."];
     let warning: string | null = null;
-    if (line && line.running) {
-      const roundTripMinutes = Math.round(trains.roundTripSeconds(line.id) / 60);
-      lines.push(`${line.stations.length} stations · ${trains.trainsOnLine(line.id)} train${trains.trainsOnLine(line.id) === 1 ? "" : "s"} · round trip about ${roundTripMinutes} min`);
+    const describe = (candidate: typeof line) => {
+      const trainCount = trains.trainsOnLine(candidate.id);
+      return `${candidate.stations.length} stations · ${trainCount} train${trainCount === 1 ? "" : "s"} · round trip about ${Math.round(trains.roundTripSeconds(candidate.id) / 60)} min`;
+    };
+    if (runningLines.length > 1) {
+      lines.push(`${runningLines.length} train lines share this railway.`);
+      runningLines.forEach((candidate, index) => lines.push(`Line ${index + 1}: ${describe(candidate)}`));
+      const stopped = networkLines.find((candidate) => !candidate.running);
+      if (stopped) warning = stopped.problem;
+    } else if (line && line.running) {
+      lines.push(describe(line));
     } else {
       warning = line?.problem ?? "Build two Train Stations beside this railway (Utility tab) to start trains.";
     }
-    const crossings = line?.crossings.length ?? 0;
+    const crossings = new Set(networkLines.flatMap((candidate) => candidate.crossings.map((crossing) => crossing.tileKey))).size;
     lines.push(crossings > 0 ? `${crossings} level crossing${crossings === 1 ? "" : "s"}: barriers close for each train, cars and walkers wait.` : "No level crossings.");
     this.context.roadCard.show(
       {
@@ -646,7 +656,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "footpath") return "Drag a path for people on foot, on its own or up to a road. Stop beside a road: walkers step onto its pavement. Buildings can face a footpath.";
   if (toolId === "bridge") return "Drag along a road, tile by tile: the tiles you select become a bridge with the same lanes and pavements, rising on 2-tile ramps over the streets below. Or drag over open ground to build a new one.";
   if (toolId === "tunnel") return "Drag along a road, tile by tile: the tiles you select sink into a tunnel with the same lanes, dipping on 2-tile ramps under the streets. Or drag over open ground to build a new one.";
-  if (toolId === RAIL_TOOL_ID) return "Drag a railway in straight lines; corners curve gently. It may cross any straight road at a level crossing. Tap a railway to extend it or remove a tile; drag Remove along it to take out a piece. Then build two Train Stations beside it (Utility tab).";
+  if (toolId === RAIL_TOOL_ID) return "Drag a railway in straight lines; corners curve gently. It may cross any straight road at a level crossing. Start a drag from the middle of a railway to branch off it: each pair of ends with stations becomes its own train line. Tap a railway to extend it or remove a tile; drag Remove along it to take out a piece. Then build two Train Stations beside it (Utility tab).";
   if (toolId === EXTEND_TOOL_ID) return "Drag from the end of the road outwards. New pieces copy its lanes, parking and pavement.";
   if (toolId in ROAD_TOOL_SPECS) return "Drag on the map to draw. Use two fingers to move the map.";
   return "Drag along a road. Use two fingers to move the map.";

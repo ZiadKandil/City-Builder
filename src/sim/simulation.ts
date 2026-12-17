@@ -15,7 +15,7 @@ import { hasStaffCarPark, isParkingBuilding, parkingSiteOf, stallCount, type Par
 import type { ServicePlace, TransitHub, TripPlace, TripPlan } from "./traffic/vehicles";
 import { BUS_DEPOT_TYPE, METRO_STATION_TYPE, RAIL_STATION_TYPE, transitReachMetres } from "./transit/transitNetwork";
 import { RailNetwork } from "./rail/railNetwork";
-import { railLinesOf, type LevelCrossingSite, type RailLineGeometry, type RailStation } from "./rail/railLines";
+import { railLayoutOf, type LevelCrossingSite, type RailLineGeometry, type RailStation, type RailTrackPiece } from "./rail/railLines";
 import { RAIL_UPKEEP_PER_TILE_USD } from "./rail/railTypes";
 import type { RailProposal } from "./rail/railEditing";
 import { crossSectionOf, tileKey } from "./roads/roadTypes";
@@ -73,6 +73,7 @@ export class Simulation {
   readonly buildings: BuildingSet;
   readonly rails: RailNetwork;
   railLines: RailLineGeometry[] = [];
+  railTracks: RailTrackPiece[] = [];
   private railSignature = "";
   private servedRailStationIds = new Set<number>();
   readonly traffic: TrafficSystem;
@@ -211,7 +212,9 @@ export class Simulation {
       const roadCentre = roadCentreOf(this.roads, road);
       crossings.push({ tileKey: tileKey(rail.x, rail.z), x: roadCentre.x, z: roadCentre.z, roadHalfWidth: crossSectionOf(road).corridorHalf });
     }
-    this.railLines = railLinesOf(this.rails.all(), stations, crossings);
+    const layout = railLayoutOf(this.rails.all(), stations, crossings);
+    this.railLines = layout.lines;
+    this.railTracks = layout.tracks;
     this.traffic.trains.setLines(this.railLines);
     this.servedRailStationIds = new Set(this.railLines.filter((line) => line.running).flatMap((line) => line.stations.map((station) => station.buildingId)));
   }

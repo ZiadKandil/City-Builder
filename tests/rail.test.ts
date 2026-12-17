@@ -10,7 +10,7 @@ import { createNewWorld } from "../src/sim/worldState";
 import { Simulation as SimulationClass } from "../src/sim/simulation";
 import { livedInCity, placeFinished } from "./support/livedInCity";
 import { CAR_LENGTH_METRES } from "../src/sim/rail/railLines";
-import { SOUTH } from "../src/sim/roads/roadTypes";
+import { EAST, SOUTH, WEST } from "../src/sim/roads/roadTypes";
 import { STREET_PARKING } from "./support/testCity";
 
 const STEPS_PER_GAME_HOUR = 60 / (0.1 * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED);
@@ -83,7 +83,9 @@ describe("railway", () => {
     const parallelToRoad = proposeRail(railWorld(simulation), planPath({ x: 9, z: 15 }, { x: 14, z: 15 }));
     expect(parallelToRoad.valid).toBe(true);
     const branch = proposeRail(railWorld(simulation), planPath({ x: 12, z: 10 }, { x: 12, z: 13 }));
-    expect(branch.valid).toBe(false);
+    expect(branch.reason ?? "").not.toContain("split");
+    const crossingRails = proposeRail(railWorld(simulation), planPath({ x: 12, z: 10 }, { x: 12, z: 16 }));
+    expect(crossingRails.valid).toBe(false);
     const roadOverRail = proposeRoad(simulation.roads, planPath({ x: 4, z: 11 }, { x: 4, z: 15 }), STREET_PARKING);
     expect(roadOverRail.valid).toBe(true);
     expect(roadOverRail.changes.get("4,13")?.parking).toBe(false);
@@ -157,6 +159,57 @@ describe("railway", () => {
     }
     expect(firstHit).toBeNull();
     expect(closedSteps).toBeGreaterThan(50);
+  }, 240000);
+
+  it("splits a railway into branches and runs a train line for each pair of ends without trains ever meeting", () => {
+    const world = createNewWorld(3, "Branchville", "branch", "2026-12-17T00:00:00.000Z");
+    world.roads = [];
+    const simulation = new SimulationClass(world);
+    expect(layRail(simulation, [0, 30], [34, 30]).valid).toBe(true);
+    const branch = layRail(simulation, [17, 30], [17, 58]);
+    expect(branch.reason).toBeNull();
+    expect(simulation.rails.get(17, 30)!.connections).toBe(EAST | WEST | SOUTH);
+    for (const [from, to] of [[[0, 33], [8, 33]], [[26, 33], [34, 33]], [[20, 46], [20, 56]]] as Array<[[number, number], [number, number]]>) {
+      const street = proposeRoad(simulation.roads, planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] }), STREET_PARKING);
+      expect(street.reason).toBeNull();
+      simulation.applyRoadChanges(street.changes, "street");
+    }
+    const stationAt = (anchor: [number, number], facing: number) => {
+      const proposal = proposeBuilding(simulation, { typeId: "train-station", anchor: { x: anchor[0], z: anchor[1] }, facing: facing as typeof SOUTH, existing: null, newId: simulation.allocateBuildingId(), elapsedMinutes: -100000, variant: 1 });
+      if (!proposal.valid) return null;
+      simulation.applyBuildingChanges(new Map([[proposal.building.id, proposal.building]]), "Train Station");
+      return proposal.building.id;
+    };
+    const placedStations = [stationAt([2, 31], SOUTH), stationAt([28, 31], SOUTH), stationAt([18, 50], EAST) ?? stationAt([18, 50], WEST)];
+    expect(placedStations.every((id) => id !== null)).toBe(true);
+    simulation.refreshInfrastructureStatistics();
+    const running = simulation.railLines.filter((line) => line.running);
+    expect(running.length).toBe(3);
+    for (const id of placedStations) expect(simulation.railLines.some((line) => line.running && line.stations.some((station) => station.buildingId === id))).toBe(true);
+    expect(simulation.traffic.trains.trainCount).toBeGreaterThanOrEqual(3);
+    let closestApproach = Infinity;
+    const linesSeenMoving = new Set<number>();
+    for (let step = 0; step < 2 * STEPS_PER_GAME_HOUR; step++) {
+      simulation.step(0.1);
+      if (step % 3 !== 0) continue;
+      const trains = simulation.traffic.trains.trains(simulation.traffic.time);
+      for (const train of trains) if (!train.dwelling && train.speed > 1) linesSeenMoving.add(train.lineId);
+      for (let first = 0; first < trains.length; first++) {
+        for (let second = first + 1; second < trains.length; second++) {
+          for (const carA of trains[first].cars) {
+            for (const carB of trains[second].cars) {
+              const offsetX = carB.x - carA.x;
+              const offsetZ = carB.z - carA.z;
+              const along = Math.abs(offsetX * carA.headingX + offsetZ * carA.headingZ);
+              const across = Math.abs(-offsetX * carA.headingZ + offsetZ * carA.headingX);
+              if (along < CAR_LENGTH_METRES) closestApproach = Math.min(closestApproach, across);
+            }
+          }
+        }
+      }
+    }
+    expect(linesSeenMoving.size).toBe(3);
+    expect(closestApproach).toBeGreaterThan(2 * TRAIN_HALF_WIDTH_METRES);
   }, 240000);
 
   it("moves commuters near the stations from cars onto trains", () => {

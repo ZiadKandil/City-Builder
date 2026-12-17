@@ -14,7 +14,7 @@ export const PLATFORM_INNER_EDGE_METRES = 3.75;
 export const PLATFORM_HEIGHT_METRES = 0.9;
 export const RAIL_COST_PER_TILE_USD = 3000;
 export const RAIL_UPKEEP_PER_TILE_USD = 18;
-export const MOST_RAIL_CONNECTIONS = 2;
+export const MOST_RAIL_CONNECTIONS = 3;
 
 export function railKey(tile: Pick<RailTile, "x" | "z">): string {
   return tileKey(tile.x, tile.z);

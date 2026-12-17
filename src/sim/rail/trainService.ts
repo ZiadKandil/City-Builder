@@ -1,5 +1,7 @@
 import type { PathSample } from "../traffic/pathGeometry";
 import { TRACK_OFFSET_METRES } from "./railTypes";
+import { DIRECTION_STEP, DIRECTIONS, EAST, HALF_TILE, oppositeDirection, tileCentre, tileKey, WEST } from "../roads/roadTypes";
+import { METRES_PER_TILE } from "../units";
 import { CAR_GAP_METRES, CAR_LENGTH_METRES, CARS_PER_TRAIN, crossoverClearanceMetres, CROSSOVER_LENGTH_METRES, TRAIN_LENGTH_METRES, type RailLineGeometry } from "./railLines";
 
 const CRUISE_SPEED = 22;
@@ -17,6 +19,12 @@ const BARRIER_LOWERING_SECONDS = 6;
 const BARRIER_RAISE_AFTER_TRAIN_SECONDS = 2;
 const BARRIER_RAISING_SECONDS = 5;
 const BOGIE_SPREAD = 0.34;
+const OCCUPANCY_SAMPLE_METRES = 2;
+const BLOCK_SAFETY_SECONDS = 10;
+const OFFSET_SEARCH_STEP_SECONDS = 3;
+const TIMETABLE_CHOICES_TRIED = 8;
+const TIMETABLE_SLACK_STEP = 0.08;
+const SHARED_TRACK_PROBLEM = "Too many lines share this track for their trains to pass safely. Add stations further apart or build a separate line.";
 
 interface Leg {
   forward: boolean;
@@ -28,6 +36,8 @@ interface Leg {
   duration: number;
   crossoverFrom: number;
   crossoverTo: number;
+  departFrom: number;
+  departTo: number;
 }
 
 interface Service {
@@ -36,6 +46,13 @@ interface Service {
   legStarts: number[];
   cycleSeconds: number;
   trainCount: number;
+  offsets: number[];
+}
+
+interface Occupancy {
+  block: string;
+  start: number;
+  end: number;
 }
 
 export interface CarPose {
@@ -72,6 +89,11 @@ export interface CrossoverSpan {
   forwardFrame: boolean;
 }
 
+function wrapInterval(start: number, end: number, period: number): [number, number] {
+  const turns = Math.floor(start / period);
+  return [start - turns * period, end - turns * period];
+}
+
 function smoothStep(value: number): number {
   const clamped = Math.max(0, Math.min(1, value));
   return clamped * clamped * (3 - 2 * clamped);
@@ -87,15 +109,173 @@ export class TrainService {
     this.lines = lines;
     this.services = [];
     this.windows.clear();
+    const groups = new Map<number, Service[]>();
     for (const line of lines) {
       if (!line.running) continue;
-      if (line.closed) {
-        this.addService(line, [this.loopLeg(line, true)]);
-        this.addService(line, [this.loopLeg(line, false)]);
-      } else {
-        this.addService(line, this.shuttleLegs(line));
+      const created = line.closed ? [this.createService(line, [this.loopLeg(line, true)]), this.createService(line, [this.loopLeg(line, false)])] : [this.createService(line, this.shuttleLegs(line))];
+      const group = groups.get(line.componentId) ?? [];
+      group.push(...created);
+      groups.set(line.componentId, group);
+    }
+    for (const group of groups.values()) {
+      const shared = new Set(group.map((service) => service.line.id)).size > 1;
+      const scheduled = shared ? this.shareTimetable(group) : group;
+      this.services.push(...scheduled);
+    }
+    for (const service of this.services) this.registerCrossings(service);
+  }
+
+  private createService(line: RailLineGeometry, legs: Leg[]): Service {
+    const legStarts: number[] = [];
+    let cycle = 0;
+    for (const leg of legs) {
+      legStarts.push(cycle);
+      cycle += leg.duration;
+    }
+    const trainCount = Math.max(1, Math.min(MOST_TRAINS_PER_SERVICE, Math.floor(cycle / SMALLEST_TRAIN_SPACING_SECONDS)));
+    return { line, legs, legStarts, cycleSeconds: cycle, trainCount, offsets: Array.from({ length: trainCount }, (_, index) => (index * cycle) / trainCount) };
+  }
+
+  private stretchTo(service: Service, period: number): void {
+    const lastLeg = service.legs[service.legs.length - 1];
+    const extra = period - service.cycleSeconds;
+    if (extra <= 0) return;
+    lastLeg.dwellAtEnd += extra;
+    lastLeg.duration += extra;
+    service.cycleSeconds = period;
+  }
+
+  private shareTimetable(group: Service[]): Service[] {
+    const wanted = group.map((service) => service.trainCount);
+    const longest = Math.max(...group.map((service) => service.cycleSeconds));
+    const choices = Array.from({ length: TIMETABLE_CHOICES_TRIED }, (_, index) => longest * (1 + index * TIMETABLE_SLACK_STEP));
+    let best: Service[] = [];
+    let bestServices: Service[] = group;
+    for (const period of choices) {
+      const linesEndingAt = new Map<number, number>();
+      const usesArrivalTrack = (stationId: number) => {
+        const before = linesEndingAt.get(stationId) ?? 0;
+        linesEndingAt.set(stationId, before + 1);
+        return before % 2 === 1;
+      };
+      const services = group.map((service) => {
+        const stations = service.line.stations;
+        const atStart = usesArrivalTrack(stations[0].buildingId);
+        const atEnd = usesArrivalTrack(stations[stations.length - 1].buildingId);
+        return this.createService(service.line, this.shuttleLegs(service.line, atStart, atEnd));
+      });
+      const occupancies = services.map((service) => {
+        this.stretchTo(service, period);
+        return this.occupancyOf(service);
+      });
+      const takenBy = services.map(() => new Map<string, Array<[number, number]>>());
+      const othersOf = (index: number) => takenBy.filter((_, other) => other !== index);
+      const claim = (index: number, offsets: number[]) => {
+        const taken = new Map<string, Array<[number, number]>>();
+        for (const offset of offsets) {
+          for (const entry of occupancies[index]) {
+            const list = taken.get(entry.block) ?? [];
+            list.push(wrapInterval(entry.start - offset, entry.end - offset, period));
+            taken.set(entry.block, list);
+          }
+        }
+        takenBy[index] = taken;
+        services[index].trainCount = offsets.length;
+        services[index].offsets = offsets;
+      };
+      const placed = new Set<number>();
+      services.forEach((_, index) => {
+        const offsets = this.fitTrains(occupancies[index], 1, period, othersOf(index));
+        if (!offsets) return;
+        claim(index, offsets);
+        placed.add(index);
+      });
+      for (let more = 2; more <= MOST_TRAINS_PER_SERVICE; more++) {
+        services.forEach((service, index) => {
+          if (!placed.has(index) || wanted[index] < more || service.trainCount !== more - 1) return;
+          const offsets = this.fitTrains(occupancies[index], more, period, othersOf(index), true);
+          if (offsets) claim(index, offsets);
+        });
+      }
+      const placedServices = services.filter((_, index) => placed.has(index));
+      if (placedServices.length > best.length) {
+        best = placedServices;
+        bestServices = services;
+      }
+      if (placedServices.length === services.length) break;
+    }
+    for (const service of bestServices) {
+      if (best.includes(service)) continue;
+      service.line.running = false;
+      service.line.problem = SHARED_TRACK_PROBLEM;
+    }
+    return best;
+  }
+
+  private fitTrains(occupancy: Occupancy[], count: number, period: number, others: Array<Map<string, Array<[number, number]>>>, exactCount = false): number[] | null {
+    const clashes = (offset: number) =>
+      occupancy.some((entry) => {
+        const [start, end] = wrapInterval(entry.start - offset, entry.end - offset, period);
+        for (const taken of others) {
+          for (const [otherStart, otherEnd] of taken.get(entry.block) ?? []) {
+            for (const shift of [-period, 0, period]) if (start < otherEnd + shift && otherStart + shift < end) return true;
+          }
+        }
+        return false;
+      });
+    for (let trains = count; trains >= (exactCount ? count : 1); trains--) {
+      for (let base = 0; base < period / trains; base += OFFSET_SEARCH_STEP_SECONDS) {
+        const offsets = Array.from({ length: trains }, (_, index) => base + (index * period) / trains);
+        if (offsets.every((offset) => !clashes(offset))) return offsets;
       }
     }
+    return null;
+  }
+
+  private occupancyOf(service: Service): Occupancy[] {
+    const byBlock = new Map<string, Occupancy>();
+    const line = service.line;
+    service.legs.forEach((leg, legIndex) => {
+      const legStart = service.legStarts[legIndex];
+      for (let position = leg.headStart - TRAIN_LENGTH_METRES; position <= leg.headEnd; position += OCCUPANCY_SAMPLE_METRES) {
+        const enter = position <= leg.headStart ? 0 : this.timeAtHead(leg, position);
+        const leave = position + TRAIN_LENGTH_METRES >= leg.headEnd ? leg.duration : this.timeAtHead(leg, position + TRAIN_LENGTH_METRES);
+        for (const block of this.blocksAt(line, leg, position)) {
+          const key = `${block}|${legIndex}`;
+          const start = legStart + enter - BLOCK_SAFETY_SECONDS;
+          const end = legStart + leave + BLOCK_SAFETY_SECONDS;
+          const existing = byBlock.get(key);
+          if (existing) {
+            existing.start = Math.min(existing.start, start);
+            existing.end = Math.max(existing.end, end);
+          } else byBlock.set(key, { block, start, end });
+        }
+      }
+    });
+    return [...byBlock.values()];
+  }
+
+  private blocksAt(line: RailLineGeometry, leg: Leg, legPosition: number): string[] {
+    const point = this.pointOnLeg(line, leg, legPosition);
+    const tileX = Math.floor(point.x / METRES_PER_TILE);
+    const tileZ = Math.floor(point.z / METRES_PER_TILE);
+    const key = tileKey(tileX, tileZ);
+    const tile = line.tileConnections.get(key);
+    if (!tile) return [];
+    const both = [`${key}:a`, `${key}:b`];
+    const directions = DIRECTIONS.filter((direction) => (tile.connections & direction) !== 0);
+    if (directions.length > 2 || Math.abs(this.lateralAt(leg, legPosition)) < TRACK_OFFSET_METRES * 0.9) return both;
+    const centreX = tileCentre(tileX);
+    const centreZ = tileCentre(tileZ);
+    if (directions.length === 2 && directions[0] !== oppositeDirection(directions[1])) {
+      const first = DIRECTION_STEP[directions[0]];
+      const second = DIRECTION_STEP[directions[1]];
+      const pivotX = centreX + (first.dx + second.dx) * HALF_TILE;
+      const pivotZ = centreZ + (first.dz + second.dz) * HALF_TILE;
+      return [Math.hypot(point.x - pivotX, point.z - pivotZ) < HALF_TILE ? both[0] : both[1]];
+    }
+    const alongX = (tile.connections & (EAST | WEST)) !== 0;
+    return [(alongX ? point.z - centreZ : point.x - centreX) < 0 ? both[0] : both[1]];
   }
 
   get trainCount(): number {
@@ -124,26 +304,21 @@ export class TrainService {
     for (const service of this.services) {
       if (service.line.closed) continue;
       for (const leg of service.legs) {
-        if (!Number.isFinite(leg.crossoverFrom)) continue;
-        const points: Array<{ x: number; z: number }> = [];
-        for (let position = leg.crossoverFrom - 3; position <= leg.crossoverTo + 3; position += 1) points.push(this.pointOnLeg(service.line, leg, position));
-        tracks.push({ lineId: service.line.id, points });
+        for (const [from, to] of [[leg.crossoverFrom, leg.crossoverTo], [leg.departFrom, leg.departTo]]) {
+          if (!Number.isFinite(from)) continue;
+          const points: Array<{ x: number; z: number }> = [];
+          for (let position = from - 3; position <= to + 3; position += 1) points.push(this.pointOnLeg(service.line, leg, position));
+          tracks.push({ lineId: service.line.id, points });
+        }
       }
     }
     return tracks;
   }
 
-  private addService(line: RailLineGeometry, legs: Leg[]): void {
-    const legStarts: number[] = [];
-    let cycle = 0;
-    for (const leg of legs) {
-      legStarts.push(cycle);
-      cycle += leg.duration;
-    }
-    const trainCount = Math.max(1, Math.min(MOST_TRAINS_PER_SERVICE, Math.floor(cycle / SMALLEST_TRAIN_SPACING_SECONDS)));
-    const service: Service = { line, legs, legStarts, cycleSeconds: cycle, trainCount };
-    this.services.push(service);
-    const offsets = Array.from({ length: trainCount }, (_, index) => (index * cycle) / trainCount);
+  private registerCrossings(service: Service): void {
+    const { line, legs, legStarts } = service;
+    const cycle = service.cycleSeconds;
+    const offsets = service.offsets;
     for (const crossing of line.crossings) {
       legs.forEach((leg, legIndex) => {
         const lineLength = line.centreline.length;
@@ -165,11 +340,11 @@ export class TrainService {
     }
   }
 
-  private speedLimits(line: RailLineGeometry, forward: boolean, crossoverFrom: number, crossoverTo: number, metres: number, headStart: number): Float64Array {
+  private speedLimits(line: RailLineGeometry, forward: boolean, crossovers: Array<[number, number]>, metres: number, headStart: number): Float64Array {
     const length = line.centreline.length;
     const pointLimit = (legPosition: number): number => {
       let limit = CRUISE_SPEED;
-      if (legPosition >= crossoverFrom && legPosition <= crossoverTo) limit = CROSSOVER_SPEED;
+      if (crossovers.some(([from, to]) => legPosition >= from && legPosition <= to)) limit = CROSSOVER_SPEED;
       const wrapped = line.closed ? ((legPosition % length) + length) % length : legPosition;
       const along = forward ? wrapped : length - wrapped;
       for (const curve of line.curves) if (along >= curve.from - 1 && along <= curve.to + 1) limit = Math.min(limit, CURVE_SPEED);
@@ -187,10 +362,10 @@ export class TrainService {
     return limits;
   }
 
-  private buildLeg(line: RailLineGeometry, forward: boolean, headStart: number, headEnd: number, stops: number[], crossoverFrom: number, crossoverTo: number): Leg {
+  private buildLeg(line: RailLineGeometry, forward: boolean, headStart: number, headEnd: number, stops: number[], crossoverFrom: number, crossoverTo: number, departFrom = Infinity, departTo = Infinity): Leg {
     const metres = Math.max(1, Math.ceil(headEnd - headStart));
     const step = (headEnd - headStart) / metres;
-    const speeds = this.speedLimits(line, forward, crossoverFrom, crossoverTo, metres, headStart);
+    const speeds = this.speedLimits(line, forward, [[crossoverFrom, crossoverTo], [departFrom, departTo]], metres, headStart);
     const stopIndices = new Set<number>([0, metres]);
     for (const stop of stops) stopIndices.add(Math.max(1, Math.min(metres - 1, Math.round((stop - headStart) / step))));
     for (const index of stopIndices) speeds[index] = 0;
@@ -201,22 +376,33 @@ export class TrainService {
       const departure = arrival[index - 1] + (index - 1 > 0 && stopIndices.has(index - 1) ? STATION_DWELL_SECONDS : 0);
       arrival[index] = departure + (2 * step) / Math.max(0.05, speeds[index - 1] + speeds[index]);
     }
-    return { forward, headStart, headEnd, arrival, stopIndices, dwellAtEnd: TERMINAL_DWELL_SECONDS, duration: arrival[metres] + TERMINAL_DWELL_SECONDS, crossoverFrom, crossoverTo };
+    return { forward, headStart, headEnd, arrival, stopIndices, dwellAtEnd: TERMINAL_DWELL_SECONDS, duration: arrival[metres] + TERMINAL_DWELL_SECONDS, crossoverFrom, crossoverTo, departFrom, departTo };
   }
 
-  private shuttleLegs(line: RailLineGeometry): Leg[] {
+  private shuttleLegs(line: RailLineGeometry, waitOnArrivalTrackAtStart = false, waitOnArrivalTrackAtEnd = false): Leg[] {
     const length = line.centreline.length;
     const half = TRAIN_LENGTH_METRES / 2;
     const clampHead = (head: number) => Math.max(TRAIN_LENGTH_METRES + 1, Math.min(length - 2, head));
     const forwardStops = line.stations.map((station) => clampHead(station.along + half));
     const backwardStops = [...line.stations].reverse().map((station) => clampHead(length - station.along + half));
-    const legFor = (forward: boolean, stops: number[]) => {
+    const legFor = (forward: boolean, stops: number[], departAfterLeaving: boolean, waitOnArrivalTrack: boolean) => {
       const headStart = stops[0];
       const headEnd = stops[stops.length - 1];
       const crossoverTo = headEnd - TRAIN_LENGTH_METRES - crossoverClearanceMetres();
-      return this.buildLeg(line, forward, headStart, headEnd, stops.slice(1, -1), crossoverTo - CROSSOVER_LENGTH_METRES, crossoverTo);
+      const departFrom = headStart + crossoverClearanceMetres();
+      return this.buildLeg(
+        line,
+        forward,
+        headStart,
+        headEnd,
+        stops.slice(1, -1),
+        waitOnArrivalTrack ? Infinity : crossoverTo - CROSSOVER_LENGTH_METRES,
+        waitOnArrivalTrack ? Infinity : crossoverTo,
+        departAfterLeaving ? departFrom : Infinity,
+        departAfterLeaving ? departFrom + CROSSOVER_LENGTH_METRES : Infinity,
+      );
     };
-    return [legFor(true, forwardStops), legFor(false, backwardStops)];
+    return [legFor(true, forwardStops, waitOnArrivalTrackAtStart, waitOnArrivalTrackAtEnd), legFor(false, backwardStops, waitOnArrivalTrackAtEnd, waitOnArrivalTrackAtStart)];
   }
 
   private loopLeg(line: RailLineGeometry, forward: boolean): Leg {
@@ -257,9 +443,10 @@ export class TrainService {
   }
 
   private lateralAt(leg: Leg, legPosition: number): number {
-    if (!Number.isFinite(leg.crossoverFrom)) return TRACK_OFFSET_METRES;
-    const progress = smoothStep((legPosition - leg.crossoverFrom) / (leg.crossoverTo - leg.crossoverFrom));
-    return TRACK_OFFSET_METRES * (1 - 2 * progress);
+    let side = 1;
+    if (Number.isFinite(leg.departFrom)) side = -1 + 2 * smoothStep((legPosition - leg.departFrom) / (leg.departTo - leg.departFrom));
+    if (Number.isFinite(leg.crossoverFrom) && legPosition > leg.crossoverFrom) side = side - 2 * smoothStep((legPosition - leg.crossoverFrom) / (leg.crossoverTo - leg.crossoverFrom));
+    return TRACK_OFFSET_METRES * side;
   }
 
   private pointOnLeg(line: RailLineGeometry, leg: Leg, legPosition: number): { x: number; z: number } {
@@ -277,7 +464,7 @@ export class TrainService {
     const poses: TrainPose[] = [];
     for (const service of this.services) {
       for (let index = 0; index < service.trainCount; index++) {
-        const cycleTime = (((time + (index * service.cycleSeconds) / service.trainCount) % service.cycleSeconds) + service.cycleSeconds) % service.cycleSeconds;
+        const cycleTime = (((time + service.offsets[index]) % service.cycleSeconds) + service.cycleSeconds) % service.cycleSeconds;
         let legIndex = service.legs.length - 1;
         while (legIndex > 0 && service.legStarts[legIndex] > cycleTime) legIndex--;
         const leg = service.legs[legIndex];

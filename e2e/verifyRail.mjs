@@ -186,6 +186,26 @@ await lookAt(centre(40), centre(40), 70, 0);
 await pause(1200);
 await shot("rl06-rail-across-wide-avenue");
 
+const linesBefore = (await rail()).lines.filter((line) => line.running).length;
+const branched = await page.evaluate(() => [
+  window.cityGame.debugBuildRail([40, 60], [74, 60]),
+  window.cityGame.debugBuildRail([57, 60], [57, 88]),
+  window.cityGame.debugBuildRoad("street", [40, 63], [48, 63]),
+  window.cityGame.debugBuildRoad("street", [66, 63], [74, 63]),
+  window.cityGame.debugBuildRoad("street", [60, 76], [60, 86]),
+  window.cityGame.debugPlaceBuilding("train-station", [42, 61], 4),
+  window.cityGame.debugPlaceBuilding("train-station", [68, 61], 4),
+  window.cityGame.debugPlaceBuilding("train-station", [58, 80], 2),
+]);
+check(branched.every((entry) => entry.valid), `a railway branches off another one ${JSON.stringify(branched)}`);
+await page.evaluate(() => window.cityGame.debugFastForwardHours(1));
+await pause(800);
+const branchedLines = (await rail()).lines.filter((line) => line.running).length - linesBefore;
+check(branchedLines === 3, `each pair of branch ends with stations gets its own train line (${branchedLines})`);
+await lookAt(centre(57), centre(60), 70, 0);
+await pause(1200);
+await shot("rl09-railway-branch");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
 server.stop();

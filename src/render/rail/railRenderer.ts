@@ -4,7 +4,7 @@ import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
 import { mergePainted, paintGeometry } from "../geometryKit";
 import { buildTrainCarGeometry } from "./trainModels";
 import { PolylinePath, type PathSample } from "../../sim/traffic/pathGeometry";
-import { crossSectionOf, parseRoadKey, tileCentre, type RoadTile } from "../../sim/roads/roadTypes";
+import { crossSectionOf, EAST, HALF_TILE, NORTH, parseRoadKey, SOUTH, WEST, tileCentre, type RoadTile } from "../../sim/roads/roadTypes";
 import { roadCentreOf } from "../../sim/roads/roadLayout";
 import { BALLAST_HALF_WIDTH_METRES, LEVEL_CROSSING_HALF_WIDTH_METRES, PLATFORM_HEIGHT_METRES, PLATFORM_INNER_EDGE_METRES, TRACK_GAUGE_METRES, TRACK_OFFSET_METRES } from "../../sim/rail/railTypes";
 import { roadAxisOf } from "../../sim/rail/railEditing";
@@ -205,13 +205,23 @@ export class RailRenderer {
       this.dummy.updateMatrix();
       this.sleepers.setMatrixAt(sleeperCount++, this.dummy.matrix);
     };
-    for (const line of simulation.railLines) {
+    const junctionsDrawn = new Set<string>();
+    for (const line of simulation.railTracks) {
       const path = line.centreline;
+      if (line.junctionTileKey && !junctionsDrawn.has(line.junctionTileKey)) {
+        junctionsDrawn.add(line.junctionTileKey);
+        const { x, z } = parseRoadKey(line.junctionTileKey);
+        const connections = simulation.rails.get(x, z)?.connections ?? 0;
+        const reach = (direction: number) => ((connections & direction) !== 0 ? HALF_TILE : BALLAST_HALF_WIDTH_METRES);
+        const low = { x: tileCentre(x) - reach(WEST), z: tileCentre(z) - reach(NORTH) };
+        const high = { x: tileCentre(x) + reach(EAST), z: tileCentre(z) + reach(SOUTH) };
+        surface.slab([low, { x: high.x, z: low.z }, high, { x: low.x, z: high.z }], 0, BALLAST_TOP, BALLAST_COLOUR, BALLAST_SIDE);
+      }
       const length = path.length;
       const bands: Array<[number, number]> = line.crossings.map((crossing) => [crossing.along - crossing.roadHalfWidth - 0.2, crossing.along + crossing.roadHalfWidth + 0.2]);
       const open = subtractRanges(0, length, bands);
       for (const [from, to] of open) {
-        ribbon(surface, path, from, to, -BALLAST_HALF_WIDTH_METRES, BALLAST_HALF_WIDTH_METRES, 0, BALLAST_TOP, BALLAST_COLOUR, BALLAST_SIDE);
+        if (!line.junctionTileKey) ribbon(surface, path, from, to, -BALLAST_HALF_WIDTH_METRES, BALLAST_HALF_WIDTH_METRES, 0, BALLAST_TOP, BALLAST_COLOUR, BALLAST_SIDE);
         for (const track of [-TRACK_OFFSET_METRES, TRACK_OFFSET_METRES]) {
           for (let along = from + SLEEPER_SPACING / 2; along < to; along += SLEEPER_SPACING) placeSleeper(path, along, track);
           for (const rail of [-TRACK_GAUGE_METRES / 2, TRACK_GAUGE_METRES / 2]) ribbon(surface, path, from, to, track + rail - RAIL_HALF_WIDTH, track + rail + RAIL_HALF_WIDTH, SLEEPER_TOP, RAIL_TOP, STEEL, STEEL_SIDE);
@@ -227,7 +237,7 @@ export class RailRenderer {
       for (const wire of [-TRACK_OFFSET_METRES, TRACK_OFFSET_METRES]) ribbon(surface, path, 0, length, wire - 0.03, wire + 0.03, CONTACT_WIRE_HEIGHT, CONTACT_WIRE_HEIGHT + 0.05, WIRE, WIRE);
       const platformRanges: Array<[number, number]> = line.stations.map((station) => [station.along - PLATFORM_HALF_LENGTH, station.along + PLATFORM_HALF_LENGTH]);
       for (const station of line.stations) this.buildStation(surface, path, station.along, bands);
-      for (let along = MAST_SPACING / 2; along < length; along += MAST_SPACING) {
+      for (let along = MAST_SPACING / 2; along < length && !line.junctionTileKey; along += MAST_SPACING) {
         if (bands.some(([from, to]) => along > from - 3 && along < to + 3)) continue;
         if (platformRanges.some(([from, to]) => along > from - 2 && along < to + 2)) continue;
         sampleAt(path, along, sample);
@@ -246,8 +256,8 @@ export class RailRenderer {
         surface.slab(square(armCentre, 0.08, armHalf), CONTACT_WIRE_HEIGHT + 0.75, CONTACT_WIRE_HEIGHT + 0.9, MAST, MAST);
         for (const wire of [-TRACK_OFFSET_METRES, TRACK_OFFSET_METRES]) surface.slab(square(offset(sample, wire), 0.03, 0.03), CONTACT_WIRE_HEIGHT, CONTACT_WIRE_HEIGHT + 0.8, WIRE, WIRE);
       }
-      if (!line.closed) {
-        for (const along of [0.6, length - 0.6]) {
+      {
+        for (const along of [...(line.bufferAtStart ? [0.6] : []), ...(line.bufferAtEnd ? [length - 0.6] : [])]) {
           for (const track of [-TRACK_OFFSET_METRES, TRACK_OFFSET_METRES]) ribbon(surface, path, along - 0.4, along + 0.4, track - 1.1, track + 1.1, BALLAST_TOP, 1.3, BUFFER, BUFFER);
         }
       }

@@ -38,7 +38,7 @@ const RAIL_CORRIDOR_HALF_METRES = 6.5;
 export const CROSSING_SHAPE_PROBLEM = "A railway can cross a road only on a straight piece, at a right angle.";
 export const CROSSING_CONTROLS_PROBLEM = "Remove the traffic lights, crosswalk, U-turn or roundabout on that road piece first.";
 export const RAIL_TOO_CLOSE_PROBLEM = "Too close to a road. Leave a tile between the railway and wide roads or junctions.";
-const BRANCH_PROBLEM = "Railways can't branch here. Join lines end to end.";
+const BRANCH_PROBLEM = "A railway can split into two branches here, but not three. Railways can't cross each other.";
 const HIGHWAY_PROBLEM = "The highway runs here. Railways stay inside the city.";
 const BUILDING_PROBLEM = "A building is in the way. Remove or move it first.";
 
