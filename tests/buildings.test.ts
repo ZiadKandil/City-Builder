@@ -163,6 +163,10 @@ describe("roads next to buildings", () => {
     expect(widened.valid).toBe(true);
     simulation.applyRoadChanges(widened.changes, "widen");
     widened = proposeUpgrade(simulation.roads, segment, "widen");
+    expect(widened.valid).toBe(true);
+    expect(widened.title).toContain("north");
+    simulation.applyRoadChanges(widened.changes, "widen");
+    widened = proposeUpgrade(simulation.roads, segment, "widen");
     expect(widened.valid).toBe(false);
     expect(widened.blockingBuildingIds).toContain(home.id);
   });

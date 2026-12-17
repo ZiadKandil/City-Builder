@@ -1,4 +1,4 @@
-import { cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, type ArmLayout, type RoundaboutGeometry, type RoadView, type TileLayout } from "../../sim/roads/roadLayout";
+import { cornerCentrelineRadius, layoutTile, roadCentreOf, roundaboutGeometryOf, shiftSideSign, type ArmLayout, type RoundaboutGeometry, type RoadView, type TileLayout } from "../../sim/roads/roadLayout";
 import {
   DIRECTION_STEP,
   DIRECTIONS,
@@ -331,7 +331,7 @@ class RoadSurfaceWriter {
 
   private writeTileSurface(tile: RoadTile, withFurniture = true): void {
     const layout = layoutTile(this.view, tile);
-    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    const centre = roadCentreOf(tile);
     if (layout.shape === "arc-corner") {
       this.writeArcCorner(layout, centre);
       return;
@@ -451,7 +451,8 @@ class RoadSurfaceWriter {
     const frame = frameFor(centre, arm.direction);
     const narrow = arm.section;
     const surface = this.surface;
-    const quad = (lateralStartA: number, lateralEndA: number, lateralStartB: number, lateralEndB: number): PlanarPoint[] => [point(frame, start, lateralStartA), point(frame, end, lateralEndA), point(frame, end, lateralEndB), point(frame, start, lateralStartB)];
+    const endShift = arm.edgeShift * shiftSideSign(layout.tile, arm.direction);
+    const quad = (lateralStartA: number, lateralEndA: number, lateralStartB: number, lateralEndB: number): PlanarPoint[] => [point(frame, start, lateralStartA), point(frame, end, lateralEndA + endShift), point(frame, end, lateralEndB + endShift), point(frame, start, lateralStartB)];
     surface.flatPolygon(quad(-narrow.carriagewayHalf, -wider.carriagewayHalf, narrow.carriagewayHalf, wider.carriagewayHalf), ROAD_HEIGHTS.asphalt, ROAD_COLOURS.asphalt);
     if (narrow.pavementWidth > 0 || wider.pavementWidth > 0) {
       for (const side of [1, -1]) {
@@ -467,7 +468,7 @@ class RoadSurfaceWriter {
     };
     const worldOffset = frame.centre.x * frame.along.x + frame.centre.z * frame.along.z;
     const slantedDashes = (lateralStart: number, lateralEnd: number) => {
-      const lateralAt = (along: number) => lateralStart + ((along - start) / Math.max(end - start, 0.01)) * (lateralEnd - lateralStart);
+      const lateralAt = (along: number) => lateralStart + ((along - start) / Math.max(end - start, 0.01)) * (lateralEnd + endShift - lateralStart);
       for (const [from, to] of dashIntervals(worldOffset + start, worldOffset + end)) {
         const a = from - worldOffset;
         const b = to - worldOffset;

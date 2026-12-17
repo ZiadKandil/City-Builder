@@ -1,7 +1,7 @@
 import { railConflicts, railTilesNear, stripParkingAtLevelCrossings } from "../rail/railEditing";
 import { footprintsOverlap, roadFootprint, tilesWithinConnectionSteps, type Rectangle } from "./roadFootprint";
 import { cityGatePillarRectangles } from "./cityGateLayout";
-import { junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
+import { canShiftRoad, junctionSpacingProblem, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
 import { kindOfLevel, levelOfKind, rampFootOutward, STRUCTURE_NAMES, STRUCTURE_RAMP_TILES, structureIdFor, structureLevelOf, structureMembers, type StructureKind } from "./structures";
@@ -910,10 +910,53 @@ export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade:
     widen: `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}`,
   };
   const proposal = finishProposal(view, changes, upgradedTiles * UPGRADE_COST_PER_TILE_USD[upgrade], upgradedTiles, titles[upgrade], summaries[upgrade], tiles.some((coordinate) => view.get(coordinate.x, coordinate.z)) ? emptyReasons[upgrade] : "Drag along an existing road.");
+  if (!proposal.valid && upgrade === "widen") {
+    const shifted = widenTowardFreeSide(view, tiles, proposal);
+    if (shifted) return shifted;
+  }
   if (!proposal.valid && proposal.blockers.length > 0 && proposal.blockingBuildingIds.length === 0) {
     proposal.reason = upgrade === "widen" ? "Not enough room to widen here. Remove or move what's in the way first." : `Not enough room here. Remove or move what's in the way first.`;
   }
   return proposal;
+}
+
+const LARGEST_ROAD_SHIFT_METRES = 6;
+
+function shiftSideName(tile: RoadTile, sign: number): string {
+  if (tile.connections & (NORTH | SOUTH)) return sign > 0 ? "east" : "west";
+  return sign > 0 ? "south" : "north";
+}
+
+function widenTowardFreeSide(view: RoadView, tiles: TileCoordinate[], centred: RoadProposal): RoadProposal | null {
+  const candidates: RoadProposal[] = [];
+  for (const sign of [1, -1]) {
+    const changes: RoadChanges = new Map();
+    let upgradedTiles = 0;
+    let shiftedTiles = 0;
+    let sideName = "";
+    for (const coordinate of tiles) {
+      const existing = workingTile(view, changes, coordinate.x, coordinate.z);
+      if (!existing || isFootpath(existing)) continue;
+      const before = crossSectionOf(existing);
+      existing.lanesPerDirection++;
+      upgradedTiles++;
+      if (canShiftRoad(existing)) {
+        const growth = crossSectionOf(existing).corridorHalf - before.corridorHalf;
+        const shift = (existing.shift ?? 0) + sign * growth;
+        if (Math.abs(shift) <= LARGEST_ROAD_SHIFT_METRES) {
+          existing.shift = Math.abs(shift) < 0.01 ? undefined : shift;
+          if (existing.shift === undefined) delete existing.shift;
+          shiftedTiles++;
+          sideName = shiftSideName(existing, sign);
+        }
+      }
+      changes.set(tileKey(existing.x, existing.z), existing);
+    }
+    if (shiftedTiles === 0) continue;
+    const proposal = finishProposal(view, changes, upgradedTiles * UPGRADE_COST_PER_TILE_USD.widen, upgradedTiles, `Widen Road toward the ${sideName}`, `+1 lane each way on ${upgradedTiles} tile${upgradedTiles === 1 ? "" : "s"}, shifted ${sideName}`, centred.reason ?? "");
+    if (proposal.valid) candidates.push(proposal);
+  }
+  return candidates[0] ?? null;
 }
 
 export function proposeDemolish(view: RoadView, requestedTiles: TileCoordinate[]): RoadProposal {

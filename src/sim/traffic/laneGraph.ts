@@ -1,5 +1,5 @@
 import { LEVEL_CROSSING_HALF_WIDTH_METRES } from "../rail/railTypes";
-import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, shapeOf, taperSectionToward, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { armTrim, cornerCentrelineRadius, layoutTile, roundaboutGeometryOf, neighbourOf, roadCentreOf, shapeOf, shiftSideSign, taperSectionToward, type RoadView, type TileLayout } from "../roads/roadLayout";
 import {
   armDirections,
   armFlowOf,
@@ -165,6 +165,7 @@ const ROUNDABOUT_JOIN_SEGMENTS = 6;
 const U_TURN_SPEED_LIMIT = 3;
 const U_TURN_THROUGH_RANK = 1;
 const CONTINUING_LANE_RANK = 2;
+const TRANSITION_SEGMENTS = 8;
 const DROPPED_LANE_RANK = 1;
 const U_TURN_RANK = 0;
 
@@ -348,7 +349,7 @@ class LaneGraphBuilder {
   }
 
   private buildTileLinks(tile: RoadTile): void {
-    const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+    const centre = roadCentreOf(tile);
     const layout = layoutTile(this.view, tile);
     if (layout.shape === "straight" && tile.uTurn && !layout.section.oneWay) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
@@ -386,8 +387,11 @@ class LaneGraphBuilder {
       const exitTaper = forwardArm.taper;
       if (entryTaper || exitTaper) {
         const groupKey = `${roadKey(tile)}:${travel}`;
-        const incoming = this.addLaneTransition(tile, centre, travel, from, 0, entryTaper ?? this.upstreamSection(tile, travel), own, speed, `${groupKey}:${entryTaper ? "taper-in" : "in"}`);
-        const outgoing = this.addLaneTransition(tile, centre, travel, 0, to, own, exitTaper ?? own, speed, exitTaper ? `${groupKey}:taper-out` : groupKey);
+        const sideSign = shiftSideSign(tile, travel);
+        const entryShift = backArm.edgeShift * sideSign;
+        const exitShift = forwardArm.edgeShift * sideSign;
+        const incoming = this.addLaneTransition(tile, centre, travel, from, 0, entryTaper ?? this.upstreamSection(tile, travel), own, speed, `${groupKey}:${entryTaper ? "taper-in" : "in"}`, entryShift, 0);
+        const outgoing = this.addLaneTransition(tile, centre, travel, 0, to, own, exitTaper ?? own, speed, exitTaper ? `${groupKey}:taper-out` : groupKey, 0, exitShift);
         this.joinWithinTile(incoming, outgoing);
         continue;
       }
@@ -424,7 +428,7 @@ class LaneGraphBuilder {
     }
   }
 
-  private addLaneTransition(tile: RoadTile, centre: PathPoint, travel: Direction, from: number, to: number, entry: CrossSection, exit: CrossSection, speed: number, groupKey: string): LaneLink[] {
+  private addLaneTransition(tile: RoadTile, centre: PathPoint, travel: Direction, from: number, to: number, entry: CrossSection, exit: CrossSection, speed: number, groupKey: string, startShift: number, endShift: number): LaneLink[] {
     if (to - from < 0.3) return [];
     const along = stepVector(travel);
     const right = rightOf(along);
@@ -442,8 +446,8 @@ class LaneGraphBuilder {
       this.junctions.set(key, junction);
     }
     for (const pair of pairs) {
-      const start = offsetPoint(centre, along, from, right, laneOffset(entry, pair.entry));
-      const end = offsetPoint(centre, along, to, right, laneOffset(exit, pair.lane));
+      const start = offsetPoint(centre, along, from, right, laneOffset(entry, pair.entry) + startShift);
+      const end = offsetPoint(centre, along, to, right, laneOffset(exit, pair.lane) + endShift);
       const continues = entryCount - 1 - pair.entry < exitCount;
       const movement: JunctionMovement | null = lanesDrop
         ? {
@@ -459,7 +463,10 @@ class LaneGraphBuilder {
             laneDrop: true,
           }
         : null;
-      const link = this.addLink(tile, [start, end], speed, pair.lane, exitCount, "straight", lanesDrop ? `${groupKey}:${pair.entry}` : groupKey, movement);
+      const handle = (to - from) * 0.45;
+      const sidestep = Math.abs((laneOffset(entry, pair.entry) + startShift) - (laneOffset(exit, pair.lane) + endShift)) > 0.05;
+      const points = sidestep ? cubicBezierPoints(start, offsetPoint(start, along, handle, along, 0), offsetPoint(end, along, -handle, along, 0), end, TRANSITION_SEGMENTS) : [start, end];
+      const link = this.addLink(tile, points, speed, pair.lane, exitCount, "straight", lanesDrop ? `${groupKey}:${pair.entry}` : groupKey, movement);
       if (!link) continue;
       created.push(link);
       if (lanesDrop && junction) {
@@ -672,12 +679,18 @@ class LaneGraphBuilder {
         const outCount = travelLaneCount(outgoing.section);
         const turn = turnBetween(approach, exit);
         const exitVector = stepVector(exit);
+        const straightAhead = layout.arms.some((other) => other.direction === oppositeDirection(approach)) && this.flow(tile, oppositeDirection(approach)) !== "in";
         for (let lane = 0; lane < inCount; lane++) {
           const isInner = lane === 0;
           const isKerb = lane === inCount - 1;
-          if (inCount > 1 && turn === "left" && !isInner) continue;
-          if (inCount > 1 && turn === "right" && !isKerb) continue;
-          const outLane = tile.roundabout && ring ? (ring.ringLanes === 1 ? outCount - 1 : turn === "right" ? outCount - 1 : turn === "left" ? 0 : kerbRelative(lane, inCount, outCount)) : turn === "left" ? 0 : turn === "right" ? outCount - 1 : kerbRelative(lane, inCount, outCount);
+          const innerHalf = lane < inCount / 2;
+          const mayTurnLeft = isInner || (!straightAhead && innerHalf);
+          const mayTurnRight = isKerb || (!straightAhead && !innerHalf);
+          if (inCount > 1 && turn === "left" && !mayTurnLeft) continue;
+          if (inCount > 1 && turn === "right" && !mayTurnRight) continue;
+          const leftOutLane = Math.min(lane, outCount - 1);
+          const rightOutLane = outCount - 1 - Math.min(inCount - 1 - lane, outCount - 1);
+          const outLane = tile.roundabout && ring ? (ring.ringLanes === 1 ? outCount - 1 : turn === "right" ? outCount - 1 : turn === "left" ? 0 : kerbRelative(lane, inCount, outCount)) : turn === "left" ? leftOutLane : turn === "right" ? rightOutLane : kerbRelative(lane, inCount, outCount);
           const ringLane = ring ? Math.max(0, Math.min(ring.ringLanes - 1, ring.ringLanes - inCount + lane)) : 0;
           const inOffset = laneOffset(incoming.section, lane);
           const outOffset = laneOffset(outgoing.section, outLane);

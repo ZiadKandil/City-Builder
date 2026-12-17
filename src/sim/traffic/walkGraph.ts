@@ -1,4 +1,4 @@
-import { layoutTile, cornerCentrelineRadius, type RoadView, type TileLayout } from "../roads/roadLayout";
+import { layoutTile, cornerCentrelineRadius, roadCentreOf, shiftSideSign, type RoadView, type TileLayout } from "../roads/roadLayout";
 import { armDirections, crossSectionOf, DIRECTION_STEP, DIRECTIONS, isFootpath, isVertical, oppositeDirection, tileCentre, tileKey, roadKey, type CrossSection, type Direction, type RoadTile } from "../roads/roadTypes";
 import { arcPoints, type PathPoint } from "./pathGeometry";
 import { tileElevationAt } from "../roads/structures";
@@ -92,7 +92,7 @@ class WalkGraphBuilder {
         continue;
       }
       const layout = layoutTile(this.view, tile);
-      const centre = { x: tileCentre(tile.x), z: tileCentre(tile.z) };
+      const centre = roadCentreOf(tile);
       if (layout.shape === "straight") this.straight(layout, centre);
       else if (layout.shape === "arc-corner") this.corner(layout, centre);
       else if (layout.shape === "dead-end") this.deadEnd(layout, centre);
@@ -134,9 +134,12 @@ class WalkGraphBuilder {
     if (back.taper || forward.taper) {
       const backLateral = back.taper ? walkLateral(back.taper) : lateral;
       const forwardLateral = forward.taper ? walkLateral(forward.taper) : lateral;
+      const sideSign = shiftSideSign(tile, axis);
+      const backShift = back.edgeShift * sideSign;
+      const forwardShift = forward.edgeShift * sideSign;
       for (const side of [1, -1]) {
-        this.edge(at(centre, along, from, across, side * backLateral), at(centre, along, 0, across, side * lateral), kind);
-        this.edge(at(centre, along, 0, across, side * lateral), at(centre, along, to, across, side * forwardLateral), kind);
+        this.edge(at(centre, along, from, across, side * backLateral + backShift), at(centre, along, 0, across, side * lateral), kind);
+        this.edge(at(centre, along, 0, across, side * lateral), at(centre, along, to, across, side * forwardLateral + forwardShift), kind);
       }
       return;
     }

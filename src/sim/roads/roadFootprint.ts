@@ -1,5 +1,5 @@
-import { layoutTile, neighbourOf, type RoadView } from "./roadLayout";
-import { armDirections, DIRECTION_STEP, HALF_TILE, roadKey, isVertical, reachInTiles, tileCentre, type RoadTile } from "./roadTypes";
+import { layoutTile, neighbourOf, roadCentreOf, type RoadView } from "./roadLayout";
+import { armDirections, DIRECTION_STEP, HALF_TILE, roadKey, isVertical, reachInTiles, type RoadTile } from "./roadTypes";
 
 export interface Rectangle {
   minX: number;
@@ -12,21 +12,25 @@ const OVERLAP_TOLERANCE_METRES = 0.05;
 
 export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
   const layout = layoutTile(view, tile);
-  const centreX = tileCentre(tile.x);
-  const centreZ = tileCentre(tile.z);
+  const shiftedCentre = roadCentreOf(tile);
+  const centreX = shiftedCentre.x;
+  const centreZ = shiftedCentre.z;
   const rectangles: Rectangle[] = [];
   let coreHalf = layout.section.corridorHalf;
   const behindCentre = layout.shape === "dead-end" ? layout.section.pavementWidth : 0;
   for (const arm of layout.arms) {
     coreHalf = Math.max(coreHalf, arm.section.corridorHalf);
-    const half = Math.max(arm.section.corridorHalf, arm.taper?.corridorHalf ?? 0);
+    const ownHalf = arm.section.corridorHalf;
+    const edgeHalf = arm.taper?.corridorHalf ?? ownHalf;
+    const low = Math.min(-ownHalf, arm.edgeShift - edgeHalf);
+    const high = Math.max(ownHalf, arm.edgeShift + edgeHalf);
     const step = DIRECTION_STEP[arm.direction];
     const nearX = centreX - step.dx * behindCentre;
     const nearZ = centreZ - step.dz * behindCentre;
     const farX = centreX + step.dx * HALF_TILE;
     const farZ = centreZ + step.dz * HALF_TILE;
-    if (isVertical(arm.direction)) rectangles.push({ minX: centreX - half, maxX: centreX + half, minZ: Math.min(nearZ, farZ), maxZ: Math.max(nearZ, farZ) });
-    else rectangles.push({ minX: Math.min(nearX, farX), maxX: Math.max(nearX, farX), minZ: centreZ - half, maxZ: centreZ + half });
+    if (isVertical(arm.direction)) rectangles.push({ minX: centreX + low, maxX: centreX + high, minZ: Math.min(nearZ, farZ), maxZ: Math.max(nearZ, farZ) });
+    else rectangles.push({ minX: Math.min(nearX, farX), maxX: Math.max(nearX, farX), minZ: centreZ + low, maxZ: centreZ + high });
   }
   if (layout.shape === "junction" || layout.shape === "arc-corner" || layout.arms.length === 0) {
     rectangles.push({ minX: centreX - coreHalf, maxX: centreX + coreHalf, minZ: centreZ - coreHalf, maxZ: centreZ + coreHalf });

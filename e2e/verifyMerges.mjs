@@ -28,6 +28,27 @@ for (const [name, x, z, height] of [["mg01-taper", 7 * 16, 8, 60], ["mg02-side-s
   await pause(1200);
   await shot(name);
 }
+const widened = await page.evaluate(() => [
+  window.cityGame.debugBuildRoad("street", [0, 12], [10, 12]),
+  window.cityGame.debugBuildRoad("street", [0, 8], [0, 16]),
+  window.cityGame.debugBuildRoad("street", [10, 8], [10, 16]),
+  window.cityGame.debugPlaceBuilding("apartment-building", [2, 13]),
+  window.cityGame.debugPlaceBuilding("apartment-building", [5, 13]),
+  window.cityGame.debugWidenConnectedRoad(5, 12),
+  window.cityGame.debugWidenConnectedRoad(5, 12),
+]);
+check(widened.every((entry) => entry.valid), `a street with flats along one side widens toward its free side ${JSON.stringify(widened)}`);
+const shifted = await page.evaluate(() => window.cityGame.debugState.world.roads.find((tile) => tile.x === 5 && tile.z === 12));
+check(shifted && shifted.shift < 0 && shifted.lanesPerDirection === 3, `the widened street moved north, away from the flats (${JSON.stringify(shifted)})`);
+await page.evaluate(() => window.cityGame.debugFastForwardHours(1));
+await pause(1500);
+const afterWidening = await page.evaluate(() => window.cityGame.debugTraffic());
+check(afterWidening.vehicles.filter((vehicle) => vehicle.stoppedSeconds > 120).length === 0, "nobody is stuck on the shifted street");
+await lookAt(1 * 16 + 4, 12 * 16, 75);
+await page.evaluate(() => window.cityGame.debugLookAt(1 * 16 + 4, 12 * 16, 75, 2));
+await pause(1200);
+await shot("mg04-widened-toward-free-side");
+
 check(consoleErrors.length === 0, `no console errors ${JSON.stringify(consoleErrors)}`);
 await browser.close();
 server.stop();
