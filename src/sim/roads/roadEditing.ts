@@ -36,6 +36,7 @@ import {
 export interface TileCoordinate {
   x: number;
   z: number;
+  level?: number;
 }
 
 export type RoadUpgrade = "pavement" | "parking" | "widen";
@@ -315,10 +316,10 @@ function directionBetween(from: TileCoordinate, to: TileCoordinate): Direction {
   throw new Error("Path tiles are not adjacent.");
 }
 
-function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number): RoadTile | undefined {
-  const key = tileKey(x, z);
+function workingTile(view: RoadView, changes: RoadChanges, x: number, z: number, level = 0): RoadTile | undefined {
+  const key = level ? layerKey(x, z, level) : tileKey(x, z);
   if (changes.has(key)) return changes.get(key) ?? undefined;
-  const existing = view.get(x, z);
+  const existing = level ? view.getAt?.(x, z, level) : view.get(x, z);
   return existing ? { ...existing } : undefined;
 }
 
@@ -457,6 +458,10 @@ function onlyFootConnectionChanged(before: RoadTile, after: RoadTile): boolean {
   return tilesEqual({ ...before, connections: before.connections | outward }, { ...after, connections: after.connections | outward });
 }
 
+function onlyProfileChanged(before: RoadTile, next: RoadTile): boolean {
+  return tilesEqual(before, { ...next, lanesPerDirection: before.lanesPerDirection, pavement: before.pavement });
+}
+
 function guardStructures(view: RoadView, changes: RoadChanges): { reason: string; blockers: RoadTile[] } | null {
   const removedStructures = new Map<number, RoadTile>();
   const joinedPartWay: RoadTile[] = [];
@@ -467,7 +472,7 @@ function guardStructures(view: RoadView, changes: RoadChanges): { reason: string
       removedStructures.set(before.structureId, before);
       continue;
     }
-    if (!tilesEqual(before, next) && !onlyFootConnectionChanged(before, next)) joinedPartWay.push(before);
+    if (!tilesEqual(before, next) && !onlyFootConnectionChanged(before, next) && !onlyProfileChanged(before, next)) joinedPartWay.push(before);
   }
   for (const [, member] of removedStructures) {
     for (const tile of structureMembers(view, member)) {
@@ -879,23 +884,43 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
   return finishProposal(view, changes, costUsd, path.length, title, `${path.length} tile${path.length === 1 ? "" : "s"}`, "This road is already here.");
 }
 
-export function proposeUpgrade(view: RoadView, tiles: TileCoordinate[], upgrade: RoadUpgrade): RoadProposal {
+function directionToward(from: TileCoordinate, to: TileCoordinate): Direction | null {
+  return DIRECTIONS.find((direction) => DIRECTION_STEP[direction].dx === to.x - from.x && DIRECTION_STEP[direction].dz === to.z - from.z) ?? null;
+}
+
+function onStructureLevels(view: RoadView, tiles: TileCoordinate[]): TileCoordinate[] {
+  return tiles.map((coordinate, index) => {
+    if (coordinate.level !== undefined) return coordinate;
+    const directions = [tiles[index - 1], tiles[index + 1]].filter((other): other is TileCoordinate => other !== undefined).map((other) => directionToward(coordinate, other)).filter((direction): direction is Direction => direction !== null);
+    if (directions.length === 0) return coordinate;
+    const ground = view.get(coordinate.x, coordinate.z);
+    if (ground && directions.every((direction) => ground.connections & direction)) return coordinate;
+    for (const level of [1, -1]) {
+      const raised = view.getAt?.(coordinate.x, coordinate.z, level);
+      if (raised && directions.every((direction) => raised.connections & direction)) return { ...coordinate, level };
+    }
+    return coordinate;
+  });
+}
+
+export function proposeUpgrade(view: RoadView, requestedTiles: TileCoordinate[], upgrade: RoadUpgrade): RoadProposal {
+  const tiles = onStructureLevels(view, requestedTiles);
   const changes: RoadChanges = new Map();
   let upgradedTiles = 0;
   for (const coordinate of tiles) {
-    const existing = workingTile(view, changes, coordinate.x, coordinate.z);
+    const existing = workingTile(view, changes, coordinate.x, coordinate.z, coordinate.level);
     if (!existing || isFootpath(existing)) continue;
-    if (upgrade === "pavement" && !existing.pavement) {
+    if (upgrade === "pavement" && !existing.pavement && structureLevelOf(existing) !== -1) {
       existing.pavement = true;
       upgradedTiles++;
-    } else if (upgrade === "parking" && !existing.parking) {
+    } else if (upgrade === "parking" && !existing.parking && existing.structureId === undefined) {
       existing.parking = true;
       upgradedTiles++;
     } else if (upgrade === "widen") {
       existing.lanesPerDirection++;
       upgradedTiles++;
     }
-    changes.set(tileKey(existing.x, existing.z), existing);
+    changes.set(roadKey(existing), existing);
   }
   const titles: Record<RoadUpgrade, string> = { pavement: "Add Pavement", parking: "Add Parking Lanes", widen: "Widen Road" };
   const emptyReasons: Record<RoadUpgrade, string> = {
@@ -1187,21 +1212,26 @@ export function proposeOneWay(view: RoadView, tile: RoadTile): RoadProposal {
   return finishProposal(view, changes, nextState === "two-way" ? 0 : price * 2, stretch.tiles.length, title, summaries[nextState], "Nothing to change here.");
 }
 
+function continuesProfile(first: RoadTile, second: RoadTile): boolean {
+  if (first.structureId === undefined && second.structureId === undefined) return sameProfile(first, second);
+  return first.kind === second.kind && first.lanesPerDirection === second.lanesPerDirection;
+}
+
 export function connectedRoadTiles(view: RoadView, tile: RoadTile): TileCoordinate[] {
   const isPassThrough = (candidate: RoadTile) => armDirections(candidate.connections).length <= 2;
-  const result: TileCoordinate[] = [{ x: tile.x, z: tile.z }];
+  const coordinateOf = (candidate: RoadTile): TileCoordinate => (candidate.level ? { x: candidate.x, z: candidate.z, level: candidate.level } : { x: candidate.x, z: candidate.z });
+  const result: TileCoordinate[] = [coordinateOf(tile)];
   if (!isPassThrough(tile)) return result;
-  const visited = new Set<string>([tileKey(tile.x, tile.z)]);
+  const visited = new Set<string>([roadKey(tile)]);
   const pending: RoadTile[] = [tile];
   while (pending.length > 0) {
     const current = pending.pop()!;
     for (const direction of armDirections(current.connections)) {
-      const step = DIRECTION_STEP[direction];
-      const next = view.get(current.x + step.dx, current.z + step.dz);
-      if (!next || visited.has(tileKey(next.x, next.z))) continue;
-      if (!isPassThrough(next) || !sameProfile(next, tile)) continue;
-      visited.add(tileKey(next.x, next.z));
-      result.push({ x: next.x, z: next.z });
+      const next = neighbourOf(view, current, direction);
+      if (!next || visited.has(roadKey(next))) continue;
+      if (!isPassThrough(next) || !continuesProfile(next, tile)) continue;
+      visited.add(roadKey(next));
+      result.push(coordinateOf(next));
       pending.push(next);
     }
   }

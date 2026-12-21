@@ -6,7 +6,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation, SIMULATION_STEP_SECONDS } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad, pathFollowsRoad } from "./sim/roads/roadEditing";
 import { topmostTileAt, type StructureKind } from "./sim/roads/structures";
 import { Vector3 } from "three";
 import { proposeRail } from "./sim/rail/railEditing";
@@ -310,7 +310,7 @@ export class Game {
     const path = planPath({ x: from[0], z: from[1] }, { x: to[0], z: to[1] });
     const startTile = roads.get(from[0], from[1]);
     const spec: RoadBuildSpec = startTile && startTile.structureId === undefined ? { kind: startTile.kind, lanesPerDirection: startTile.lanesPerDirection, pavement: startTile.pavement, parking: false, costPerTileUsd: 0 } : { kind: roadKind, parking: false, costPerTileUsd: 0 };
-    const proposal = proposeStructure(roads, path, spec, kind, 0);
+    const proposal = pathFollowsRoad(roads, path) ? proposeStructureOverRoad(roads, path, kind, 0) : proposeStructure(roads, path, spec, kind, 0);
     if (proposal.valid) {
       this.simulation.applyRoadChanges(proposal.changes, proposal.title);
       this.handleRoadsChanged(proposal.changes.keys());

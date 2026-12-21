@@ -632,10 +632,14 @@ class RoadSurfaceWriter {
         ROAD_COLOURS.asphalt,
       );
     };
-    const verticalHalf = armHalf([1, 4]);
-    const horizontalHalf = armHalf([2, 8]);
-    asphaltRect(-verticalHalf, verticalHalf, -extent[1], extent[4]);
-    asphaltRect(-extent[8], extent[2], -horizontalHalf, horizontalHalf);
+    const northHalf = armHalf([1]) || armHalf([4]);
+    const southHalf = armHalf([4]) || armHalf([1]);
+    const eastHalf = armHalf([2]) || armHalf([8]);
+    const westHalf = armHalf([8]) || armHalf([2]);
+    asphaltRect(-northHalf, northHalf, -extent[1], 0);
+    asphaltRect(-southHalf, southHalf, 0, extent[4]);
+    asphaltRect(0, extent[2], -eastHalf, eastHalf);
+    asphaltRect(-extent[8], 0, -westHalf, westHalf);
     for (const arm of layout.arms) {
       for (const other of layout.arms) {
         if ((arm.direction === 1 || arm.direction === 4) === (other.direction === 1 || other.direction === 4) || arm.direction === 2 || arm.direction === 8) continue;

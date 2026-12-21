@@ -1,3 +1,4 @@
+import type { OpenJobReason, VacantHomeReason } from "./life/cityLife";
 import type { CityStatistics, ServiceCoverage } from "./worldState";
 
 export type MetricId = "safety" | "health" | "education" | "jobs" | "housing" | "traffic" | "parking" | "fun" | "environment" | "prosperity" | "community" | "water" | "power";
@@ -69,6 +70,38 @@ function utilitySummary(score: number, name: string, builders: string): string {
 const TRANSIT_TRAFFIC_BONUS = 0.4;
 const CIRCLING_SHARE_FLOOR = 20;
 const CIRCLING_PENALTY_PER_SHARE = 200;
+
+const VACANT_HOME_EXPLANATIONS: Record<VacantHomeReason, string> = {
+  "no-power": "power has run out. Build more power (Utility tab).",
+  "no-water": "water has run out. Build more water (Utility tab).",
+  "no-jobs": "there are no jobs for more people. Build offices, shops or industry.",
+  "no-road": "they have no road at the front door.",
+  appeal: "people don't want to live there yet. Schools, hospitals, police, fire, parks and parking nearby attract them; noisy industry and traffic put them off.",
+  "moving-in": "people are moving in right now.",
+};
+
+const OPEN_JOB_EXPLANATIONS: Record<OpenJobReason, string> = {
+  "no-workers": "there aren't enough residents to fill them. Build more homes.",
+  "hard-to-reach": "workers can't get there easily. Add parking nearby or a metro, train or bus stop.",
+  "no-road": "the workplace has no road at its door.",
+  hiring: "they are hiring right now.",
+};
+
+function reasonLines<Reason extends string>(tally: Partial<Record<Reason, number>> | undefined, explanations: Record<Reason, string>, noun: string, most: number): string[] {
+  return (Object.entries(tally ?? {}) as Array<[Reason, number]>)
+    .filter(([, count]) => Math.round(count) > 0)
+    .sort((first, second) => second[1] - first[1])
+    .slice(0, most)
+    .map(([reason, count]) => `${Math.round(count).toLocaleString("en-US")} ${noun} because ${explanations[reason]}`);
+}
+
+export function vacantHomeLines(statistics: Pick<CityStatistics, "vacantHomesBy">, most = 2): string[] {
+  return reasonLines(statistics.vacantHomesBy, VACANT_HOME_EXPLANATIONS, "empty", most);
+}
+
+export function openJobLines(statistics: Pick<CityStatistics, "openJobsBy">, most = 2): string[] {
+  return reasonLines(statistics.openJobsBy, OPEN_JOB_EXPLANATIONS, "open", most);
+}
 
 export function commuteText(statistics: Pick<CityStatistics, "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent"> & Partial<Pick<CityStatistics, "commuteRailPercent">>): string {
   const parts = [`${statistics.commuteWalkPercent}% walk`, `${statistics.commuteCarPercent}% car`];
@@ -157,8 +190,8 @@ export function computeCityMetrics(statistics: CityStatistics): CityMetric[] {
     ]),
     metric("health", "Health", hasResidents ? healthScore : null, hasResidents ? serviceSummary(healthScore, "People get care quickly.", "Hospitals are crowded; some people wait long.", "Hospitals can't treat everyone.") : noResidents, [coverageLine("hospital care", services.health, statistics.population)]),
     metric("education", "Education", hasResidents ? educationScore : null, hasResidents ? serviceSummary(educationScore, "Children have school places.", "Schools are crowded.", "Children lack school places.") : noResidents, [coverageLine("schooling", services.education, statistics.population)]),
-    metric("jobs", "Jobs", hasResidents ? jobsScore : null, hasResidents ? `${percentText(unemploymentPercent)} of workers are unemployed.` : noResidents, [`${statistics.jobsFilled.toLocaleString("en-US")} of ${statistics.jobsTotal.toLocaleString("en-US")} jobs filled · ${openJobs.toLocaleString("en-US")} open.`]),
-    metric("housing", "Housing", hasResidents ? housingScore : null, hasResidents ? (vacancyPercent < 2 ? "Homes are full; newcomers can't move in." : "Homes are available for newcomers.") : "No homes yet.", [`${vacantHomes.toLocaleString("en-US")} of ${statistics.housingCapacity.toLocaleString("en-US")} homes vacant.`]),
+    metric("jobs", "Jobs", hasResidents ? jobsScore : null, hasResidents ? `${percentText(unemploymentPercent)} of workers are unemployed.` : noResidents, [`${statistics.jobsFilled.toLocaleString("en-US")} of ${statistics.jobsTotal.toLocaleString("en-US")} jobs filled · ${openJobs.toLocaleString("en-US")} open.`, ...openJobLines(statistics, 3)]),
+    metric("housing", "Housing", hasResidents ? housingScore : null, hasResidents ? (vacancyPercent < 2 ? "Homes are full; newcomers can't move in." : vacancyPercent <= 20 ? "Homes are available for newcomers." : "Too many homes stand empty.") : "No homes yet.", [`${vacantHomes.toLocaleString("en-US")} of ${statistics.housingCapacity.toLocaleString("en-US")} homes vacant.`, ...vacantHomeLines(statistics, 3)]),
     metric("traffic", "Traffic", hasResidents ? trafficScore : null, hasResidents ? (trafficScore >= 75 ? "Traffic flows well." : "Roads are congested.") : noResidents, [`Congestion ${percentText(statistics.trafficCongestionPercent)}.`, `Commutes: ${commuteText(statistics)}.`, ...(transitPercent === 0 ? ["A Bus Depot, Metro Stations or Train Stations on a railway (Utility tab) take cars off the road."] : [])]),
     metric("parking", "Parking", hasResidents ? parkingScore : null, hasResidents ? (statistics.parkingTotal === 0 ? "No parking: nobody can drive." : parkingScore >= 75 ? "Drivers find spaces easily." : "Drivers circle looking for spaces.") : noResidents, [
       `${statistics.parkingUsed.toLocaleString("en-US")} of ${statistics.parkingTotal.toLocaleString("en-US")} bays in use · about ${statistics.parkingDemand.toLocaleString("en-US")} needed.`,

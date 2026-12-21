@@ -88,6 +88,15 @@ export interface CityLifeAssessment {
   greenery: number;
   water: UtilityBalance;
   power: UtilityBalance;
+  vacantHomesBy: Partial<Record<VacantHomeReason, number>>;
+  openJobsBy: Partial<Record<OpenJobReason, number>>;
+}
+
+export type VacantHomeReason = "no-road" | "no-jobs" | "no-water" | "no-power" | "appeal" | "moving-in";
+export type OpenJobReason = "no-road" | "hard-to-reach" | "no-workers" | "hiring";
+
+function addTo<Reason extends string>(tally: Partial<Record<Reason, number>>, reason: Reason, amount: number): void {
+  if (amount > 0) tally[reason] = (tally[reason] ?? 0) + amount;
 }
 
 export const WALK_TO_PARKING_METRES = 96;
@@ -97,7 +106,7 @@ export const CARS_PER_RESIDENT = 0.4;
 export const CARS_PER_WORKER = 0.6;
 export const CARS_PER_DAILY_VISITOR = 0.02;
 export const WORKFORCE_SHARE = 0.55;
-export const ALLOWED_UNEMPLOYMENT = 0.08;
+export const ALLOWED_UNEMPLOYMENT = 0.05;
 const STAFFING_WITHOUT_PARKING = 0.8;
 const METRO_MOBILITY = 1;
 const BUS_MOBILITY = 0.75;
@@ -260,23 +269,115 @@ interface NearbyBayLists {
   commuter: number[];
 }
 
-const nearbyBayCache = { version: -1, bays: null as BayPosition[] | null, index: null as BayIndex | null, lists: new Map<string, NearbyBayLists>() };
+interface CachedBayLists extends NearbyBayLists {
+  entrance: { x: number; z: number };
+  ownerId: number;
+  searchMetres: number;
+}
+
+const nearbyBayCache = { version: -1, bays: null as BayPosition[] | null, index: null as BayIndex | null, lists: new Map<string, CachedBayLists>() };
+
+function bayPositionKey(bay: BayPosition): string {
+  return `${Math.round(bay.x * 100)}|${Math.round(bay.z * 100)}|${bay.lotBuildingId ?? ""}`;
+}
+
+function streetCellSignatures(index: BayIndex): Map<string, string> {
+  const signatures = new Map<string, string>();
+  for (const [key, bays] of index.streetCells) signatures.set(key, bays.map(bayPositionKey).sort().join(";"));
+  return signatures;
+}
+
+function lotSignatures(index: BayIndex): Map<number, { signature: string; lot: LotBays }> {
+  const signatures = new Map<number, { signature: string; lot: LotBays }>();
+  for (const lot of index.lots) signatures.set(lot.lotBuildingId, { signature: `${lotReach(lot.lotBuildingId)}#${lot.bays.map(bayPositionKey).sort().join(";")}`, lot });
+  return signatures;
+}
+
+function changedKeys<Key, Value>(before: Map<Key, Value>, after: Map<Key, Value>, same: (first: Value, second: Value) => boolean): Key[] {
+  const changed: Key[] = [];
+  for (const [key, value] of before) {
+    const now = after.get(key);
+    if (now === undefined || !same(value, now)) changed.push(key);
+  }
+  for (const key of after.keys()) if (!before.has(key)) changed.push(key);
+  return changed;
+}
+
+function lotTouches(lot: LotBays, entry: CachedBayLists): boolean {
+  if (lot.lotBuildingId === entry.ownerId) return true;
+  const reach = Math.max(entry.searchMetres, lotReach(lot.lotBuildingId));
+  const gapX = Math.max(0, lot.minX - entry.entrance.x, entry.entrance.x - lot.maxX);
+  const gapZ = Math.max(0, lot.minZ - entry.entrance.z, entry.entrance.z - lot.maxZ);
+  return Math.hypot(gapX, gapZ) <= reach;
+}
+
+function cellTouches([cellX, cellZ]: [number, number], entry: CachedBayLists): boolean {
+  return cellX >= Math.floor((entry.entrance.x - entry.searchMetres) / BAY_CELL_METRES)
+    && cellX <= Math.floor((entry.entrance.x + entry.searchMetres) / BAY_CELL_METRES)
+    && cellZ >= Math.floor((entry.entrance.z - entry.searchMetres) / BAY_CELL_METRES)
+    && cellZ <= Math.floor((entry.entrance.z + entry.searchMetres) / BAY_CELL_METRES);
+}
+
+function carryListsToNewBays(previousBays: BayPosition[], previousIndex: BayIndex, bays: BayPosition[], index: BayIndex): void {
+  const newIdByPosition = new Map<string, number>();
+  for (const bay of bays) {
+    const key = bayPositionKey(bay);
+    if (newIdByPosition.has(key)) {
+      nearbyBayCache.lists.clear();
+      return;
+    }
+    newIdByPosition.set(key, bay.id);
+  }
+  const newIdByPreviousId = new Map<number, number>();
+  for (const bay of previousBays) {
+    const newId = newIdByPosition.get(bayPositionKey(bay));
+    if (newId !== undefined) newIdByPreviousId.set(bay.id, newId);
+  }
+  const changedCells = changedKeys(streetCellSignatures(previousIndex), streetCellSignatures(index), (first, second) => first === second).map((key) => key.split(",").map(Number) as [number, number]);
+  const previousLots = lotSignatures(previousIndex);
+  const currentLots = lotSignatures(index);
+  const changedLots = changedKeys(previousLots, currentLots, (first, second) => first.signature === second.signature).flatMap((id) => [previousLots.get(id)?.lot, currentLots.get(id)?.lot]).filter((lot): lot is LotBays => lot !== undefined);
+  const remap = (ids: number[]): number[] | null => {
+    const mapped: number[] = [];
+    for (const id of ids) {
+      const newId = newIdByPreviousId.get(id);
+      if (newId === undefined) return null;
+      mapped.push(newId);
+    }
+    return mapped;
+  };
+  for (const [key, entry] of nearbyBayCache.lists) {
+    if (changedCells.some((cell) => cellTouches(cell, entry)) || changedLots.some((lot) => lotTouches(lot, entry))) {
+      nearbyBayCache.lists.delete(key);
+      continue;
+    }
+    const nearby = remap(entry.nearby);
+    const commuter = remap(entry.commuter);
+    if (!nearby || !commuter) nearbyBayCache.lists.delete(key);
+    else nearbyBayCache.lists.set(key, { ...entry, nearby, commuter });
+  }
+}
 
 function cachedNearbyBays(inputs: LifeInputs, building: Building, role: LifeRole, entrance: { x: number; z: number }): NearbyBayLists {
   const version = inputs.baysVersion ?? -1;
   if (version < 0 || nearbyBayCache.version !== version || nearbyBayCache.bays !== inputs.bays) {
+    const index = indexBays(inputs.bays);
+    if (version >= 0 && nearbyBayCache.bays && nearbyBayCache.index) carryListsToNewBays(nearbyBayCache.bays, nearbyBayCache.index, inputs.bays, index);
+    else nearbyBayCache.lists.clear();
     nearbyBayCache.version = version;
     nearbyBayCache.bays = inputs.bays;
-    nearbyBayCache.index = indexBays(inputs.bays);
-    nearbyBayCache.lists.clear();
+    nearbyBayCache.index = index;
   }
   const key = `${building.id}|${building.typeId}|${entrance.x}|${entrance.z}`;
   const cached = version >= 0 ? nearbyBayCache.lists.get(key) : undefined;
   if (cached) return cached;
   const index = nearbyBayCache.index!;
-  const lists = {
+  const lists: CachedBayLists = {
     nearby: nearbyBays(entrance, index, WALK_TO_PARKING_METRES, building.id),
     commuter: role === "home" ? [] : nearbyBays(entrance, index, COMMUTER_WALK_TO_PARKING_METRES, building.id),
+    entrance: { ...entrance },
+    ownerId: building.id,
+    searchMetres: role === "home" ? WALK_TO_PARKING_METRES : COMMUTER_WALK_TO_PARKING_METRES,
   };
   if (version >= 0) nearbyBayCache.lists.set(key, lists);
   return lists;
@@ -392,8 +493,21 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
   const desiredPopulation = homes.reduce((total, home) => total + home.target, 0);
   const binding = limits.reduce((tightest, limit) => (limit.allowed < tightest.allowed ? limit : tightest));
   const limitFactor = desiredPopulation > binding.allowed ? binding.allowed / desiredPopulation : 1;
+  const vacantHomesBy: Partial<Record<VacantHomeReason, number>> = {};
   for (const home of homes) {
+    const appealTarget = home.target;
     home.target = Math.floor(home.target * limitFactor);
+    if (home.complete) {
+      const vacant = Math.max(0, home.capacity - home.occupants);
+      if (home.blocker === "no-road" || home.blocker === "no-jobs" || home.blocker === "no-water" || home.blocker === "no-power") addTo(vacantHomesBy, home.blocker, vacant);
+      else {
+        const movingIn = Math.min(vacant, Math.max(0, home.target - home.occupants));
+        const heldBack = Math.min(vacant - movingIn, Math.max(0, Math.ceil(appealTarget) - home.target));
+        addTo(vacantHomesBy, "moving-in", movingIn);
+        addTo(vacantHomesBy, binding.blocker as VacantHomeReason, heldBack);
+        addTo(vacantHomesBy, "appeal", vacant - movingIn - heldBack);
+      }
+    }
     if (!home.blocker && limitFactor < 0.98 && home.occupants >= home.target) home.blocker = binding.blocker === "no-jobs" ? "jobs-full" : binding.blocker;
     if (!home.blocker && home.nearbyBayIds.length === 0 && !home.privateParking && !home.metroAccess && !home.railAccess && !home.busAccess) home.blocker = "no-parking";
   }
@@ -405,10 +519,30 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     else if (!life.roadAccess) life.blocker = "no-road";
     return life.blocker ? 0 : life.capacity * workplaceStaffingShare(life);
   });
-  const staffableTotal = staffable.reduce((total, value) => total + value, 0);
-  const fillFactor = staffableTotal > 0 ? Math.min(1, workforce / staffableTotal) : 0;
+  const priorities = workplaces.map((life) => staffingPriorityOf(typeIdOf(inputs, life.buildingId)));
+  const fillFactors = new Map<StaffingPriority, number>();
+  let unassignedWorkers = workforce;
+  for (const priority of STAFFING_PRIORITIES) {
+    const wanted = staffable.reduce((total, value, index) => total + (priorities[index] === priority ? value : 0), 0);
+    const factor = wanted > 0 ? Math.min(1, unassignedWorkers / wanted) : 1;
+    fillFactors.set(priority, factor);
+    unassignedWorkers = Math.max(0, unassignedWorkers - wanted * factor);
+  }
+  const openJobsBy: Partial<Record<OpenJobReason, number>> = {};
   workplaces.forEach((life, index) => {
+    const fillFactor = fillFactors.get(priorities[index])!;
     life.target = Math.floor(staffable[index] * fillFactor);
+    if (life.complete) {
+      const open = Math.max(0, life.capacity - life.occupants);
+      if (life.blocker === "no-road") addTo(openJobsBy, "no-road", open);
+      else {
+        const hiring = Math.min(open, Math.max(0, life.target - life.occupants));
+        const noWorkers = Math.min(open - hiring, Math.max(0, Math.ceil(staffable[index]) - life.target));
+        addTo(openJobsBy, "hiring", hiring);
+        addTo(openJobsBy, "no-workers", noWorkers);
+        addTo(openJobsBy, "hard-to-reach", open - hiring - noWorkers);
+      }
+    }
     if (!life.blocker && population === 0) life.blocker = "no-homes";
     else if (!life.blocker && life.target < life.capacity * 0.95 && fillFactor < 1) life.blocker = "no-workers";
     else if (!life.blocker && life.nearbyBayIds.length === 0 && life.commuterBayIds.length === 0 && !life.metroAccess && !life.railAccess && !life.busAccess) life.blocker = "no-parking";
@@ -455,11 +589,30 @@ export function assessCityLife(inputs: LifeInputs): CityLifeAssessment {
     greenery,
     water: { supply: Math.round(water.supply), demand: Math.round(water.demand) },
     power: { supply: Math.round(power.supply * 10) / 10, demand: Math.round(power.demand * 10) / 10 },
+    vacantHomesBy,
+    openJobsBy,
   };
 }
 
+const typeIdsByBuildings = new WeakMap<Building[], Map<number, string>>();
+
 function typeIdOf(inputs: LifeInputs, buildingId: number): string {
-  return inputs.buildings.find((building) => building.id === buildingId)!.typeId;
+  let typeIds = typeIdsByBuildings.get(inputs.buildings);
+  if (!typeIds) {
+    typeIds = new Map(inputs.buildings.map((building) => [building.id, building.typeId]));
+    typeIdsByBuildings.set(inputs.buildings, typeIds);
+  }
+  return typeIds.get(buildingId)!;
+}
+
+type StaffingPriority = "utility" | "public-service" | "business";
+
+const STAFFING_PRIORITIES: StaffingPriority[] = ["utility", "public-service", "business"];
+
+function staffingPriorityOf(typeId: string): StaffingPriority {
+  const definition = definitionOf(typeId);
+  if ((definition.waterSupplyCubicMetresPerDay ?? 0) > 0 || (definition.powerSupplyMegawatts ?? 0) > 0) return "utility";
+  return specOf(typeId).servesResidents > 0 ? "public-service" : "business";
 }
 
 function shareBaysByDemand(byBuilding: Map<number, BuildingLife>): void {

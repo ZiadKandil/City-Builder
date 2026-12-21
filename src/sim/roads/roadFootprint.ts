@@ -1,4 +1,4 @@
-import { armEdgeDistance, layoutTile, neighbourOf, roadCentreOf, roundaboutGeometryOf, type RoadView } from "./roadLayout";
+import { armEdgeDistance, cachedPerTile, layoutTile, neighbourOf, roadCentreOf, roundaboutGeometryOf, type RoadView } from "./roadLayout";
 import { armDirections, DIRECTION_STEP, HALF_TILE, roadKey, isVertical, reachInTiles, type RoadTile } from "./roadTypes";
 
 const ROUNDABOUT_FOOTPRINT_SLICES = 6;
@@ -12,7 +12,13 @@ export interface Rectangle {
 
 const OVERLAP_TOLERANCE_METRES = 0.05;
 
+const footprintCaches = new WeakMap<RoadView, { version: number; entries: Map<RoadTile, Rectangle[]> }>();
+
 export function roadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
+  return cachedPerTile(footprintCaches, view, tile, () => computeRoadFootprint(view, tile));
+}
+
+function computeRoadFootprint(view: RoadView, tile: RoadTile): Rectangle[] {
   const layout = layoutTile(view, tile);
   const shiftedCentre = roadCentreOf(view, tile);
   const centreX = shiftedCentre.x;

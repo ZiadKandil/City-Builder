@@ -288,7 +288,38 @@ export function parkingBaysOf(view: RoadView, tile: RoadTile): number {
   return bays;
 }
 
+interface VersionedCache<Value> {
+  version: number;
+  entries: Map<RoadTile, Value>;
+}
+
+function versionOf(view: RoadView): number | null {
+  const version = (view as { version?: unknown }).version;
+  return typeof version === "number" ? version : null;
+}
+
+export function cachedPerTile<Value>(caches: WeakMap<RoadView, VersionedCache<Value>>, view: RoadView, tile: RoadTile, compute: () => Value): Value {
+  const version = versionOf(view);
+  if (version === null) return compute();
+  let cache = caches.get(view);
+  if (!cache || cache.version !== version) {
+    cache = { version, entries: new Map() };
+    caches.set(view, cache);
+  }
+  const cached = cache.entries.get(tile);
+  if (cached !== undefined) return cached;
+  const value = compute();
+  cache.entries.set(tile, value);
+  return value;
+}
+
+const layoutCaches = new WeakMap<RoadView, VersionedCache<TileLayout>>();
+
 export function layoutTile(view: RoadView, tile: RoadTile): TileLayout {
+  return cachedPerTile(layoutCaches, view, tile, () => computeTileLayout(view, tile));
+}
+
+function computeTileLayout(view: RoadView, tile: RoadTile): TileLayout {
   const shape = shapeOf(tile);
   const section = crossSectionOf(tile);
   const arms: ArmLayout[] = [];

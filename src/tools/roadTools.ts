@@ -531,7 +531,7 @@ export class RoadTools {
       return;
     }
     const segment = connectedRoadTiles(roads, tile);
-    const segmentTiles = segment.map((coordinate) => roads.get(coordinate.x, coordinate.z)!).filter(Boolean);
+    const segmentTiles = segment.map((coordinate) => (coordinate.level ? roads.getAt(coordinate.x, coordinate.z, coordinate.level) : roads.get(coordinate.x, coordinate.z))).filter((entry): entry is RoadTile => entry !== undefined);
     const tileCount = segment.length;
     if (isFootpath(tile)) {
       const walkers = this.context.simulation().traffic.pedestrians.pedestrians.filter((walker) => Math.abs(walker.x - tileCentre(tile.x)) < 64 && Math.abs(walker.z - tileCentre(tile.z)) < 64).length;
@@ -591,6 +591,7 @@ export class RoadTools {
     const level = structureLevelOf(tile) ?? 1;
     const name = STRUCTURE_NAMES[kindOfLevel(level)];
     const members = structureMembers(roads, tile);
+    const stretch = connectedRoadTiles(roads, tile);
     const spanCount = members.filter((member) => member.level).length;
     const flow = this.context.simulation().traffic.flowOnTiles(new Set(members.map((member) => roadKey(member))));
     const flowText = flow.vehicles === 0 ? `Flow: ${FLOW_DESCRIPTIONS.empty}.` : `Flow: ${FLOW_DESCRIPTIONS[flow.level]} · ${flow.vehicles} vehicle${flow.vehicles === 1 ? "" : "s"}.`;
@@ -601,9 +602,13 @@ export class RoadTools {
         title: `${name} · ${spanCount} tile${spanCount === 1 ? "" : "s"} + ramps`,
         lines: [`${describeLanes(tile)} · ${placeText}`, flowText],
         warning: null,
-        actions: [{ id: "remove-structure", label: name, detail: "Remove", enabled: true }],
+        actions: [
+          { id: "widen", label: "Widen", detail: formatUsd(UPGRADE_COST_PER_TILE_USD.widen * stretch.length), enabled: true },
+          ...(level === 1 ? [{ id: "pavement", label: "Pavement", detail: tile.pavement ? "Built" : formatUsd(UPGRADE_COST_PER_TILE_USD.pavement * stretch.length), enabled: !tile.pavement }] : []),
+          { id: "remove-structure", label: name, detail: "Remove", enabled: true },
+        ],
       },
-      (actionId) => this.applyInspectorAction(actionId, [{ x: tile.x, z: tile.z }], tile),
+      (actionId) => this.applyInspectorAction(actionId, actionId === "remove-structure" ? [{ x: tile.x, z: tile.z }] : stretch, tile),
       () => this.closeInspector(),
     );
   }

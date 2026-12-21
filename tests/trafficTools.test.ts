@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { planPath, proposeDemolish, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
+import { connectedRoadTiles, proposeUpgrade, planPath, proposeDemolish, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, proposeTrafficControl, type TrafficControl } from "../src/sim/roads/roadEditing";
 import type { StructureKind } from "../src/sim/roads/structures";
 import { NORTH, SOUTH, EAST, WEST } from "../src/sim/roads/roadTypes";
 import { roundaboutGeometryOf } from "../src/sim/roads/roadLayout";
 import { migrateSave } from "../src/save/migrations";
-import type { RoadNetwork } from "../src/sim/roads/roadNetwork";
+import { RoadNetwork as RoadNetworkForStructures, type RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { TrafficSystem } from "../src/sim/traffic/trafficSystem";
 import { AVENUE, build, STREET, testCity } from "./support/testCity";
 import { overlappingVehiclePairs } from "./support/trafficChecks";
@@ -298,5 +298,41 @@ describe("bridges and tunnels made from selected road tiles", () => {
     expect(network.get(8, 0)!.connections).toBe(EAST | WEST);
     expect(network.get(8, 0)!.kind).toBe("avenue");
     expect(convert(network, [-6, -7], [-6, -7], "bridge").reason).toContain("no room for the ramps");
+  });
+});
+
+describe("widening bridges and tunnels", () => {
+  for (const kind of ["bridge", "tunnel"] as StructureKind[]) {
+    it(`widens a road together with its ${kind}`, () => {
+      const network = new RoadNetworkForStructures();
+      build(network, [0, 0], [20, 0]);
+      build(network, [10, -5], [10, 5]);
+      const path = planPath({ x: 6, z: 0 }, { x: 14, z: 0 });
+      const structure = proposeStructureOverRoad(network, path, kind, 0);
+      expect(structure.valid).toBe(true);
+      network.apply(structure.changes);
+      const stretch = connectedRoadTiles(network, network.get(2, 0)!);
+      expect(stretch.some((coordinate) => coordinate.level !== undefined)).toBe(true);
+      expect(stretch.some((coordinate) => coordinate.x === 20)).toBe(true);
+      const widened = proposeUpgrade(network, stretch, "widen");
+      expect(widened.valid, widened.reason ?? "").toBe(true);
+      network.apply(widened.changes);
+      const level = kind === "bridge" ? 1 : -1;
+      for (const x of [9, 10, 11]) expect(network.getAt(x, 0, level)!.lanesPerDirection).toBe(2);
+      expect(network.get(10, 0)!.lanesPerDirection).toBe(1);
+      expect(network.get(20, 0)!.lanesPerDirection).toBe(2);
+    });
+  }
+
+  it("widens the bridge when dragging along it rather than the road below", () => {
+    const network = new RoadNetworkForStructures();
+    build(network, [0, 0], [20, 0]);
+    build(network, [10, -5], [10, 5]);
+    network.apply(proposeStructureOverRoad(network, planPath({ x: 6, z: 0 }, { x: 14, z: 0 }), "bridge", 0).changes);
+    const widened = proposeUpgrade(network, planPath({ x: 0, z: 0 }, { x: 20, z: 0 }), "widen");
+    expect(widened.valid, widened.reason ?? "").toBe(true);
+    network.apply(widened.changes);
+    expect(network.getAt(10, 0, 1)!.lanesPerDirection).toBe(2);
+    expect(network.get(10, 0)!.lanesPerDirection).toBe(1);
   });
 });

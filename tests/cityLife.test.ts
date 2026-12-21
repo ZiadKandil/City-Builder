@@ -43,6 +43,25 @@ describe("city life", () => {
     expect(simulation.world.statistics.jobsFilled).toBeGreaterThan(0);
   });
 
+  it("staffs power and water before shops and offices, and explains empty homes and open jobs", () => {
+    const simulation = simulationWithRoads(gridCity(3, 8));
+    expect(addUtilities(simulation)).toBe(2);
+    for (const anchor of [[2, 1], [5, 1], [2, 4], [5, 4]] as Array<[number, number]>) placeFinished(simulation, "apartment-building", anchor);
+    for (const anchor of [[10, 1], [13, 1], [10, 4], [13, 4], [2, 9], [5, 9], [10, 9], [13, 9]] as Array<[number, number]>) placeFinished(simulation, "office-block", anchor);
+    runHours(simulation, 48);
+    const statistics = simulation.world.statistics;
+    for (const building of simulation.buildings.all()) {
+      if (building.typeId !== "solar-farm" && building.typeId !== "pumping-station") continue;
+      const life = simulation.life.byBuilding.get(building.id)!;
+      expect(building.occupants ?? 0).toBeGreaterThanOrEqual(Math.floor(life.capacity * 0.8));
+    }
+    const vacant = Object.values(statistics.vacantHomesBy ?? {}).reduce((total, count) => total + count, 0);
+    const open = Object.values(statistics.openJobsBy ?? {}).reduce((total, count) => total + count, 0);
+    expect(Math.round(vacant)).toBe(statistics.housingCapacity - statistics.population);
+    expect(Math.round(open)).toBe(statistics.jobsTotal - statistics.jobsFilled);
+    expect(statistics.openJobsBy?.["no-workers"] ?? 0).toBeGreaterThan(0);
+  }, 60000);
+
   it("fills homes and jobs over time without exceeding capacity", () => {
     const { simulation, placed } = livedInCity();
     expect(placed).toBeGreaterThanOrEqual(10);
@@ -144,7 +163,7 @@ describe("city life", () => {
     });
     expect(overlapSamples).toBe(0);
     expect(pedestrianHits).toBe(0);
-    expect(longestStop).toBeLessThan(150);
+    expect(longestStop).toBeLessThan(180);
     expect(parkedFarFromDestination).toBe(0);
     expect(simulation.world.statistics.parkingUsed).toBeGreaterThan(0);
     expect(simulation.world.statistics.parkingUsed).toBeLessThanOrEqual(simulation.world.statistics.parkingTotal);

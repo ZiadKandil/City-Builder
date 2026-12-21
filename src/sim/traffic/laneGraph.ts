@@ -928,32 +928,63 @@ class LaneGraphBuilder {
   private computeConflicts(): void {
     for (const junction of this.junctions.values()) {
       const links = junction.links.map((id) => this.links[id]);
-      for (let first = 0; first < links.length; first++) {
-        for (let second = first + 1; second < links.length; second++) {
-          const a = links[first];
-          const b = links[second];
-          const sameStart = Math.hypot(a.path.start.x - b.path.start.x, a.path.start.z - b.path.start.z) < 0.3;
-          if (sameStart) continue;
-          const sameEnd = Math.hypot(a.path.end.x - b.path.end.x, a.path.end.z - b.path.end.z) < 0.3;
-          const closest = sameEnd ? 0 : minimumDistanceBetween(a.path, b.path, 0.75).distance;
-          const conflictClearance = a.junction!.roundabout ? ROUNDABOUT_CONFLICT_CLEARANCE_METRES : CONFLICT_CLEARANCE_METRES;
-          const largeClearance = a.junction!.roundabout ? ROUNDABOUT_LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES : LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES;
-          if (closest < conflictClearance) {
-            a.junction!.conflicts.push(b.id);
-            b.junction!.conflicts.push(a.id);
-          } else if (closest < largeClearance && (a.turn !== "straight" || b.turn !== "straight" || a.junction!.roundabout || closestCrossingApproach(a.path, b.path) < largeClearance)) {
-            a.junction!.largeVehicleConflicts.push(b.id);
-            b.junction!.largeVehicleConflicts.push(a.id);
-          } else {
-            continue;
-          }
-          const clearance = closest < conflictClearance ? conflictClearance : largeClearance;
-          a.junction!.conflictClearedAlong.set(b.id, sameEnd ? a.path.length : lastAlongNear(a.path, b.path, clearance));
-          b.junction!.conflictClearedAlong.set(a.id, sameEnd ? b.path.length : lastAlongNear(b.path, a.path, clearance));
-        }
+      const signature = junctionConflictSignature(links);
+      let local = rememberedJunctionConflicts.get(signature);
+      if (!local) {
+        local = junctionConflictsOf(links);
+        if (rememberedJunctionConflicts.size >= MOST_REMEMBERED_JUNCTIONS) rememberedJunctionConflicts.clear();
+        rememberedJunctionConflicts.set(signature, local);
       }
+      local.forEach((entry, index) => {
+        const own = links[index].junction!;
+        for (const other of entry.conflicts) own.conflicts.push(links[other].id);
+        for (const other of entry.largeVehicleConflicts) own.largeVehicleConflicts.push(links[other].id);
+        for (const [other, along] of entry.clearedAlong) own.conflictClearedAlong.set(links[other].id, along);
+      });
     }
   }
+}
+
+interface LocalJunctionConflicts {
+  conflicts: number[];
+  largeVehicleConflicts: number[];
+  clearedAlong: Array<[number, number]>;
+}
+
+const MOST_REMEMBERED_JUNCTIONS = 20000;
+const rememberedJunctionConflicts = new Map<string, LocalJunctionConflicts[]>();
+
+function junctionConflictSignature(links: LaneLink[]): string {
+  return links.map((link) => `${link.junction!.roundabout ? "R" : ""}${link.turn}:${link.path.points.map((point) => `${point.x.toFixed(3)},${point.z.toFixed(3)}`).join(" ")}`).join("|");
+}
+
+function junctionConflictsOf(links: LaneLink[]): LocalJunctionConflicts[] {
+  const local: LocalJunctionConflicts[] = links.map(() => ({ conflicts: [], largeVehicleConflicts: [], clearedAlong: [] }));
+  for (let first = 0; first < links.length; first++) {
+    for (let second = first + 1; second < links.length; second++) {
+      const a = links[first];
+      const b = links[second];
+      const sameStart = Math.hypot(a.path.start.x - b.path.start.x, a.path.start.z - b.path.start.z) < 0.3;
+      if (sameStart) continue;
+      const sameEnd = Math.hypot(a.path.end.x - b.path.end.x, a.path.end.z - b.path.end.z) < 0.3;
+      const closest = sameEnd ? 0 : minimumDistanceBetween(a.path, b.path, 0.75).distance;
+      const conflictClearance = a.junction!.roundabout ? ROUNDABOUT_CONFLICT_CLEARANCE_METRES : CONFLICT_CLEARANCE_METRES;
+      const largeClearance = a.junction!.roundabout ? ROUNDABOUT_LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES : LARGE_VEHICLE_CONFLICT_CLEARANCE_METRES;
+      if (closest < conflictClearance) {
+        local[first].conflicts.push(second);
+        local[second].conflicts.push(first);
+      } else if (closest < largeClearance && (a.turn !== "straight" || b.turn !== "straight" || a.junction!.roundabout || closestCrossingApproach(a.path, b.path) < largeClearance)) {
+        local[first].largeVehicleConflicts.push(second);
+        local[second].largeVehicleConflicts.push(first);
+      } else {
+        continue;
+      }
+      const clearance = closest < conflictClearance ? conflictClearance : largeClearance;
+      local[first].clearedAlong.push([second, sameEnd ? a.path.length : lastAlongNear(a.path, b.path, clearance)]);
+      local[second].clearedAlong.push([first, sameEnd ? b.path.length : lastAlongNear(b.path, a.path, clearance)]);
+    }
+  }
+  return local;
 }
 
 export function buildLaneGraph(view: RoadView, tiles: Iterable<RoadTile>): LaneGraph {

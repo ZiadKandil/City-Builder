@@ -10,6 +10,7 @@ import { connectedRoadTiles, planPath, proposeRoad, proposeTrafficControl, propo
 import { rectanglesOverlap, roadFootprint } from "../src/sim/roads/roadFootprint";
 import { solidRectangle } from "../src/sim/buildings/buildingTypes";
 import { Simulation } from "../src/sim/simulation";
+import { buildRoadSurface } from "../src/render/roads/roadGeometryBuilder";
 import { createNewWorld } from "../src/sim/worldState";
 import { placeFinished } from "./support/livedInCity";
 
@@ -210,3 +211,49 @@ describe("side streets meeting a divided avenue", () => {
     expect(longestStop).toBeLessThan(140);
   }, 60000);
 });
+
+function topSurfaceHeight(positions: number[], x: number, z: number): number | null {
+  let top: number | null = null;
+  for (let index = 0; index < positions.length; index += 9) {
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = positions.slice(index, index + 9);
+    const determinant = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+    if (Math.abs(determinant) < 1e-9) continue;
+    const first = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / determinant;
+    const second = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / determinant;
+    const third = 1 - first - second;
+    if (first < 0 || second < 0 || third < 0) continue;
+    const height = first * ay + second * by + third * cy;
+    if (top === null || height > top) top = height;
+  }
+  return top;
+}
+
+describe("junctions between roads of different widths", () => {
+  it("leave no bare asphalt beside the pavement where a widened road meets a narrow one", () => {
+    const network = new RoadNetwork();
+    build(network, [0, 0], [14, 0]);
+    build(network, [0, -4], [0, 4]);
+    build(network, [7, -4], [7, 4]);
+    build(network, [14, -4], [14, 4]);
+    for (const [x, z] of [[3, 0], [3, 0], [7, 2]]) {
+      const widened = proposeUpgrade(network, connectedRoadTiles(network, network.get(x, z)!), "widen");
+      expect(widened.valid).toBe(true);
+      network.apply(widened.changes);
+    }
+    const positions: number[] = (buildRoadSurface(network, network.all()).surface as unknown as { positions: number[] }).positions;
+    const graph = buildLaneGraph(network, network.all());
+    const centreX = tileCentre(7);
+    const centreZ = tileCentre(0);
+    const bare: string[] = [];
+    for (let z = centreZ - 22; z <= centreZ + 22; z += 1) {
+      for (let x = centreX - 22; x <= centreX + 22; x += 1) {
+        const height = topSurfaceHeight(positions, x, z);
+        if (height === null || height > 0.1) continue;
+        if (graph.links.some((link) => link.path.closestDistanceTo({ x, z }).distance < 2.5)) continue;
+        bare.push(`${x},${z}`);
+      }
+    }
+    expect(bare.length, bare.join(" ")).toBeLessThanOrEqual(2);
+  });
+});
+

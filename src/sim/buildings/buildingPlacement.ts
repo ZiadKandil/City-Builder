@@ -115,7 +115,26 @@ export function forecourtRectangle(roads: RoadView, building: Pick<Building, "ty
   return depth >= SMALLEST_FORECOURT_METRES ? forecourt : null;
 }
 
+const roadReachCaches = new WeakMap<RoadView, { version: number; answers: Map<string, boolean> }>();
+
 export function reachesRoad(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): boolean {
+  const version = (roads as { version?: unknown }).version;
+  if (typeof version !== "number") return computeReachesRoad(roads, building);
+  let cache = roadReachCaches.get(roads);
+  if (!cache || cache.version !== version) {
+    cache = { version, answers: new Map() };
+    roadReachCaches.set(roads, cache);
+  }
+  const key = `${building.typeId}|${building.facing}|${building.x}|${building.z}`;
+  let answer = cache.answers.get(key);
+  if (answer === undefined) {
+    answer = computeReachesRoad(roads, building);
+    cache.answers.set(key, answer);
+  }
+  return answer;
+}
+
+function computeReachesRoad(roads: RoadView, building: Pick<Building, "typeId" | "facing" | "x" | "z">): boolean {
   return frontTiles(building).some((tile) => !!accessRoadAt(roads, tile.x, tile.z)) || widenedRoadAtFront(roads, building) !== null;
 }
 

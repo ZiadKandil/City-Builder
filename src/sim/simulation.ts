@@ -265,6 +265,8 @@ export class Simulation {
     statistics.jobsFilled = life.employed;
     statistics.parkingDemand = life.parkingDemand;
     statistics.homesWithoutParking = life.homesWithoutParking;
+    statistics.vacantHomesBy = life.vacantHomesBy;
+    statistics.openJobsBy = life.openJobsBy;
     statistics.commuteWalkPercent = life.commute.walkPercent;
     statistics.commuteCarPercent = life.commute.carPercent;
     statistics.commuteMetroPercent = life.commute.metroPercent;

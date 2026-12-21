@@ -1,3 +1,4 @@
+import type { OpenJobReason, VacantHomeReason } from "./life/cityLife";
 import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
 import type { Building } from "./buildings/buildingTypes";
 import type { RailTile } from "./rail/railTypes";
@@ -42,6 +43,8 @@ export interface CityStatistics {
   parkingDemand: number;
   circlingDrivers: number;
   homesWithoutParking: number;
+  vacantHomesBy?: Partial<Record<VacantHomeReason, number>>;
+  openJobsBy?: Partial<Record<OpenJobReason, number>>;
   commuteWalkPercent: number;
   commuteCarPercent: number;
   commuteMetroPercent: number;

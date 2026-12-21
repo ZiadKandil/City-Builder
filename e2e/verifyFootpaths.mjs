@@ -84,7 +84,7 @@ check(rampStart?.kind === "street" && untouched?.ramp !== undefined, `the first 
 await page.waitForTimeout(15000);
 let carsOnBridge = 0;
 let walkersOnFootpath = 0;
-for (let sample = 0; sample < 20; sample++) {
+for (let sample = 0; sample < 40 && (carsOnBridge === 0 || walkersOnFootpath === 0 || sample < 20); sample++) {
   const state = await traffic();
   carsOnBridge += state.vehicles.filter((vehicle) => vehicle.elevation > 6 && Math.abs(vehicle.x - centre(2)) < 8).length;
   walkersOnFootpath += state.pedestrians.filter((walker) => Math.abs(walker.x - centre(-3)) < 2 && walker.z > centre(1) && walker.z < centre(5)).length;
@@ -100,6 +100,27 @@ await shot("f1-footpath");
 await lookAt(centre(2), centre(0), 120, 1);
 await page.waitForTimeout(500);
 await shot("f2-bridge-from-road");
+
+await page.evaluate(() => document.querySelectorAll(".info-card.visible .tray-close").forEach((element) => element.click()));
+await lookAt(centre(2), centre(-1), 90, 0);
+await page.waitForTimeout(500);
+const deckPoint = await screenOf(2, -0.9);
+await page.mouse.click(deckPoint.x, deckPoint.y);
+await page.waitForTimeout(400);
+const widenOffered = await page.locator('[data-testid="road-action-widen"]').isVisible().catch(() => false);
+check(widenOffered, "the bridge card offers Widen");
+if (widenOffered) {
+  await tap("road-action-widen");
+  await page.waitForTimeout(600);
+  const widenedDeck = await layeredRoadAt(2, 0, 1);
+  const avenueBelow = await layeredRoadAt(2, 0, 0);
+  const rampFoot = await layeredRoadAt(2, -4, 0);
+  check(widenedDeck?.lanesPerDirection === 2 && rampFoot?.lanesPerDirection === 2 && avenueBelow?.kind === "avenue" && avenueBelow?.lanesPerDirection === 2, `widening a bridge widens its deck and ramps but not the road beneath ${JSON.stringify({ widenedDeck, rampFoot, avenueBelow })}`);
+  await page.waitForTimeout(800);
+  await shot("f3-widened-bridge");
+}
+await page.evaluate(() => document.querySelectorAll(".info-card.visible .tray-close").forEach((element) => element.click()));
+await page.waitForTimeout(300);
 
 const towers = await page.evaluate(() => [
   window.cityGame.debugPlaceBuilding("apartment-tower", [4, 1], null, true),

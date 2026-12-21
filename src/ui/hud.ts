@@ -1,5 +1,5 @@
 import { formatSignedUsd, formatUsd } from "../sim/catalog";
-import { commuteText } from "../sim/cityMetrics";
+import { commuteText, openJobLines, vacantHomeLines } from "../sim/cityMetrics";
 import type { CityStatistics, GameSpeed } from "../sim/worldState";
 import { createElement, escapeHtml, formatCount, onPress, setTextIfChanged } from "./dom";
 import { icon, ICONS } from "./icons";
@@ -188,7 +188,7 @@ export class Hud {
         const utilities = statistics.housingCapacity > 0 ? [`Water ${Math.round(statistics.waterDemand).toLocaleString("en-US")} of ${Math.round(statistics.waterSupply).toLocaleString("en-US")} m³/day · power ${statistics.powerDemand} of ${statistics.powerSupply} MW.`] : [];
         return {
           title: `${statistics.population.toLocaleString("en-US")} residents`,
-          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`, ...waiting, ...utilities, ...commute] : ["No homes yet. Build roads, then apartments."],
+          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`, ...(waiting.length > 0 ? waiting : vacantHomeLines(statistics)), ...utilities, ...commute] : ["No homes yet. Build roads, then apartments."],
         };
       }
       case "jobs":
@@ -198,6 +198,7 @@ export class Hud {
             statistics.jobsTotal > 0
               ? [
                   `${(statistics.jobsTotal - statistics.jobsFilled).toLocaleString("en-US")} jobs still open.`,
+                  ...openJobLines(statistics),
                   statistics.workforce > 0 ? `${Math.round(Math.max(0, ((statistics.workforce - statistics.jobsFilled) / statistics.workforce) * 100))}% of ${statistics.workforce.toLocaleString("en-US")} workers are unemployed.` : "Workers come from the homes you build.",
                 ]
               : ["No workplaces yet. Shops, offices and factories add jobs."],
