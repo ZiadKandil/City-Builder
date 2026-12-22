@@ -1,3 +1,4 @@
+import type { Biome, LandTile } from "./land/landTypes";
 import type { OpenJobReason, VacantHomeReason } from "./life/cityLife";
 import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
 import type { Building } from "./buildings/buildingTypes";
@@ -68,6 +69,8 @@ export interface WorldState {
   roads: RoadTile[];
   rails: RailTile[];
   buildings: Building[];
+  land: LandTile[];
+  biome: Biome;
 }
 
 export function createEmptyStatistics(): CityStatistics {
@@ -107,7 +110,7 @@ export function createEmptyServiceCoverage(): Record<ServiceKind, ServiceCoverag
   return services;
 }
 
-export function createNewWorld(seed: number, cityName: string, cityId: string, nowIso: string): WorldState {
+export function createNewWorld(seed: number, cityName: string, cityId: string, nowIso: string, biome: Biome = "grassland"): WorldState {
   return {
     cityId,
     cityName,
@@ -120,6 +123,8 @@ export function createNewWorld(seed: number, cityName: string, cityId: string, n
     roads: createEntranceAvenue(),
     rails: [],
     buildings: [],
+    land: [],
+    biome,
   };
 }
 

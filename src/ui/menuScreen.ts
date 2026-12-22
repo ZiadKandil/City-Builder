@@ -2,10 +2,11 @@ import { NAMED_SLOT_IDS, slotLabel, type SaveFile, type SlotId } from "../save/s
 import type { SaveListing } from "../save/saveStorage";
 import { createElement, escapeHtml, formatCount, onPress } from "./dom";
 import { icon } from "./icons";
+import { BIOME_DETAILS, BIOME_LABELS, BIOMES, type Biome } from "../sim/land/landTypes";
 
 export interface MenuHandlers {
   onContinue: () => void;
-  onNewGame: () => void;
+  onNewGame: (biome: Biome) => void;
   onLoad: (slotId: SlotId) => void;
   onSave: (slotId: SlotId) => void;
   onResume: () => void;
@@ -14,7 +15,7 @@ export interface MenuHandlers {
   mostRecentSave: () => Promise<SaveFile | null>;
 }
 
-type MenuView = "start" | "load" | "city" | "save";
+type MenuView = "start" | "load" | "city" | "save" | "land";
 
 export const GAME_TITLE = "City Builder";
 
@@ -104,7 +105,7 @@ export class MenuScreen {
           continueButton.dataset.testid = "continue-button";
           items.push(continueButton);
         }
-        const newGame = this.button("New Game", "plus", () => this.handlers.onNewGame(), recent ? "" : "primary", "Fresh green land by the highway");
+        const newGame = this.button("New Game", "plus", () => void this.show("land"), recent ? "" : "primary", "Pick your land: meadows, forest, desert or snow");
         newGame.dataset.testid = "new-game-button";
         items.push(newGame);
         const load = this.button("Load City", "folder", () => void this.show("load"));
@@ -118,9 +119,18 @@ export class MenuScreen {
         const save = this.button("Save City", "save", () => void this.show("save"));
         save.dataset.testid = "save-city-button";
         const load = this.button("Load City", "folder", () => void this.show("load"));
-        const newGame = this.button("New Game", "plus", () => this.handlers.onNewGame());
+        const newGame = this.button("New Game", "plus", () => void this.show("land"));
+        newGame.dataset.testid = "new-game-button";
         const main = this.button("Main Menu", "home", () => this.handlers.onMainMenu());
         return [this.heading("City Menu", null), resume, save, load, newGame, main];
+      }
+      case "land": {
+        const choices = BIOMES.map((biome) => {
+          const choice = this.button(BIOME_LABELS[biome], "land", () => this.handlers.onNewGame(biome), biome === "grassland" ? "primary" : "", BIOME_DETAILS[biome]);
+          choice.dataset.testid = `biome-${biome}`;
+          return choice;
+        });
+        return [this.heading("Choose Your Land", this.inGame ? "city" : "start"), ...choices];
       }
       case "save": {
         const listings = await this.handlers.listSaves(NAMED_SLOT_IDS);

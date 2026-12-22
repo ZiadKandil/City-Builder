@@ -1,6 +1,7 @@
 import type { Rectangle } from "./roadFootprint";
 import { isHighwayConnection } from "../highway/highwayLayout";
 import type { RailView } from "../rail/railNetwork";
+import type { LandView } from "../land/landTypes";
 import {
   armDirections,
   CORNER_CENTRELINE_RADIUS_METRES,
@@ -36,6 +37,7 @@ export interface RoadView {
   widestCorridorHalf?(): number;
   buildingsBlocking?(rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>): number[];
   railView?(): RailView | null;
+  landView?(): LandView | null;
 }
 
 export type TileShape = "straight" | "dead-end" | "arc-corner" | "junction";

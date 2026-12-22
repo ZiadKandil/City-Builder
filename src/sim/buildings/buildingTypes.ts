@@ -13,6 +13,7 @@ export interface Building {
   constructionStartMinutes: number;
   variant: number;
   occupants?: number;
+  grown?: boolean;
   fit?: Rectangle;
   forecourt?: Rectangle;
 }
@@ -48,6 +49,8 @@ function venue(floors: number, constructionHours: number, servesResidents: numbe
 }
 
 export const BUILDING_SPECS: Record<string, BuildingSpec> = {
+  house: spec(2, 4, null, 0, { usesCrane: false, privateParking: true, heightMetres: 8 }),
+  townhouses: spec(3, 6, null, 0, { usesCrane: false, heightMetres: 10 }),
   "apartment-building": spec(6, 10),
   "apartment-tower": spec(16, 20),
   "residential-skyscraper": spec(42, 36),

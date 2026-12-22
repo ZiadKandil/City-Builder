@@ -11,6 +11,7 @@ export interface DockHandlers {
 }
 
 const CATEGORY_ICONS: Record<ToolCategory, IconName> = {
+  land: "land",
   roads: "roads",
   traffic: "traffic",
   homes: "homes",
@@ -121,7 +122,7 @@ export class Dock {
     card.innerHTML = `
       <span class="tool-name">${escapeHtml(tool.name)}</span>
       <span class="tool-cost">${escapeHtml(describeCost(tool))}</span>
-      ${tool.upkeepMonthlyUsd > 0 ? `<span class="tool-upkeep">Upkeep ${escapeHtml(formatUsd(tool.upkeepMonthlyUsd))}${upkeepUnit}</span>` : `<span class="tool-upkeep">Drag over roads</span>`}
+      ${tool.upkeepMonthlyUsd > 0 ? `<span class="tool-upkeep">Upkeep ${escapeHtml(formatUsd(tool.upkeepMonthlyUsd))}${upkeepUnit}</span>` : `<span class="tool-upkeep">${tool.category === "land" ? "Drag to paint" : "Drag over roads"}</span>`}
       ${people.length ? `<span class="tool-people">${escapeHtml(people.slice(0, 2).join(" · "))}</span>` : ""}
       ${tool.unlocked ? "" : `<span class="tool-lock">${icon("lock")}Not yet available</span>`}`;
     onPress(card, () => this.handlers.onToolChosen(tool));

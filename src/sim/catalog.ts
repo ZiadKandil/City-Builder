@@ -1,4 +1,4 @@
-export type ToolCategory = "roads" | "traffic" | "homes" | "work" | "services" | "utilities" | "fun" | "places";
+export type ToolCategory = "land" | "roads" | "traffic" | "homes" | "work" | "services" | "utilities" | "fun" | "places";
 
 export type CostUnit = "tile" | "each" | "lane-tile";
 
@@ -21,6 +21,7 @@ export interface ToolDefinition {
 }
 
 export const CATEGORY_LABELS: Record<ToolCategory, string> = {
+  land: "Land",
   roads: "Roads",
   traffic: "Traffic",
   homes: "Homes",
@@ -31,13 +32,28 @@ export const CATEGORY_LABELS: Record<ToolCategory, string> = {
   places: "Parks",
 };
 
-export const CATEGORY_ORDER: ToolCategory[] = ["roads", "traffic", "homes", "work", "services", "utilities", "fun", "places"];
+export const CATEGORY_ORDER: ToolCategory[] = ["land", "roads", "traffic", "homes", "work", "services", "utilities", "fun", "places"];
 
 function tool(definition: Omit<ToolDefinition, "unlocked"> & { unlocked?: boolean }): ToolDefinition {
   return { unlocked: false, ...definition };
 }
 
 export const TOOL_CATALOG: ToolDefinition[] = [
+  tool({ id: "zone-homes", category: "land", unlocked: true, name: "Home Zone", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "zone-shops", category: "land", unlocked: true, name: "Shop Zone", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "zone-industry", category: "land", unlocked: true, name: "Industry Zone", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "zone-remove", category: "land", unlocked: true, name: "Remove Zone", costUsd: 0, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-raise", category: "land", unlocked: true, name: "Raise Land", costUsd: 700, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-lower", category: "land", unlocked: true, name: "Lower Land", costUsd: 500, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-flatten", category: "land", unlocked: true, name: "Flatten", costUsd: 500, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-lake", category: "land", unlocked: true, name: "Lake", costUsd: 350, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-river", category: "land", unlocked: true, name: "River", costUsd: 350, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-grass", category: "land", unlocked: true, name: "Grass", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-forest", category: "land", unlocked: true, name: "Forest", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-desert", category: "land", unlocked: true, name: "Desert Sand", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-beach", category: "land", unlocked: true, name: "Beach", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-snow", category: "land", unlocked: true, name: "Snow", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-rock", category: "land", unlocked: true, name: "Rock", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "footpath", category: "roads", unlocked: true, name: "Footpath", costUsd: 250, costUnit: "tile", upkeepMonthlyUsd: 1 }),
   tool({ id: "small-street", category: "roads", unlocked: true, name: "Small Street", costUsd: 600, costUnit: "tile", upkeepMonthlyUsd: 4 }),
   tool({ id: "street", category: "roads", unlocked: true, name: "Street", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 6 }),
@@ -61,6 +77,8 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "parking-lot", category: "traffic", unlocked: true, name: "Parking Lot", costUsd: 65000, costUnit: "each", upkeepMonthlyUsd: 450, parkingBays: 52, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 12 }),
   tool({ id: "parking-garage", category: "traffic", unlocked: true, name: "Parking Garage", costUsd: 18000000, costUnit: "each", upkeepMonthlyUsd: 12000, parkingBays: 720, footprintTiles: { width: 2, depth: 3 }, influenceRadiusTiles: 18 }),
 
+  tool({ id: "house", category: "homes", unlocked: true, name: "House", costUsd: 32000, costUnit: "each", upkeepMonthlyUsd: 40, residents: 4, footprintTiles: { width: 1, depth: 1 } }),
+  tool({ id: "townhouses", category: "homes", unlocked: true, name: "Townhouses", costUsd: 95000, costUnit: "each", upkeepMonthlyUsd: 150, residents: 14, footprintTiles: { width: 2, depth: 1 } }),
   tool({ id: "apartment-building", category: "homes", unlocked: true, name: "Apartment Building", costUsd: 85000, costUnit: "each", upkeepMonthlyUsd: 400, residents: 120, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "apartment-tower", category: "homes", unlocked: true, name: "Apartment Tower", costUsd: 240000, costUnit: "each", upkeepMonthlyUsd: 1100, residents: 320, footprintTiles: { width: 2, depth: 2 } }),
   tool({ id: "residential-skyscraper", category: "homes", unlocked: true, name: "Residential Skyscraper", costUsd: 780000, costUnit: "each", upkeepMonthlyUsd: 3600, residents: 900, footprintTiles: { width: 2, depth: 2 } }),

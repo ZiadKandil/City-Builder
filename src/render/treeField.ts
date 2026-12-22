@@ -2,6 +2,7 @@ import { Color, DynamicDrawUsage, InstancedMesh, Matrix4, MeshStandardMaterial, 
 import { generateTreesInChunk, TREE_SPECIES, VEGETATION_CHUNK_METRES, type TreeInstance, type TreeSpecies } from "../sim/vegetation";
 import { buildTreeGeometry, type DetailLevel } from "./treeModels";
 import type { CameraRig } from "./cameraRig";
+import type { LandView } from "../sim/land/landTypes";
 
 const CAPACITY_PER_SPECIES = 9000;
 const FAR_DETAIL_VIEW_HEIGHT_METRES = 420;
@@ -19,6 +20,9 @@ export class TreeField {
   private detail: DetailLevel = "near";
   private readonly material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
   private hiddenTreeFilter: ((tree: TreeInstance) => boolean) | null = null;
+
+  private land: LandView | null = null;
+  private landVersion = -1;
 
   constructor(scene: Scene, private seed: number) {
     for (const species of TREE_SPECIES) {
@@ -38,6 +42,14 @@ export class TreeField {
 
   setHiddenTreeFilter(filter: ((tree: TreeInstance) => boolean) | null): void {
     this.hiddenTreeFilter = filter;
+    this.visibleRangeKey = "";
+  }
+
+  setLand(land: LandView): void {
+    if (this.land === land && this.landVersion === land.version) return;
+    this.land = land;
+    this.landVersion = land.version;
+    this.chunkCache.clear();
     this.visibleRangeKey = "";
   }
 
@@ -71,7 +83,7 @@ export class TreeField {
     const key = `${chunkX},${chunkZ}`;
     let trees = this.chunkCache.get(key);
     if (!trees) {
-      trees = generateTreesInChunk(this.seed, chunkX, chunkZ);
+      trees = generateTreesInChunk(this.seed, chunkX, chunkZ, this.land ?? undefined);
       this.chunkCache.set(key, trees);
     }
     return trees;
@@ -105,7 +117,7 @@ export class TreeField {
       const tree = trees[index];
       rotation.setFromAxisAngle(up, tree.yawRadians);
       scale.setScalar(tree.scale);
-      position.set(tree.x, 0, tree.z);
+      position.set(tree.x, tree.y ?? 0, tree.z);
       matrix.compose(position, rotation, scale);
       active.setMatrixAt(index, matrix);
       tint.setHSL(0.24 + (tree.tint - 0.5) * 0.06, 0.25, 0.92 + (tree.tint - 0.5) * 0.16);

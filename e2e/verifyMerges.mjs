@@ -9,6 +9,7 @@ const pause = (ms) => page.waitForTimeout(ms);
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await page.locator('[data-testid="new-game-button"]').click();
+await page.locator('[data-testid="biome-grassland"]').click();
 await pause(800);
 const built = await page.evaluate(() => [
   window.cityGame.debugBuildRoad("avenue", [0, 0], [6, 0]),

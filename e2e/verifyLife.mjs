@@ -38,6 +38,7 @@ const LAYOUT = [
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await pause(800);
 
 const empty = await life();

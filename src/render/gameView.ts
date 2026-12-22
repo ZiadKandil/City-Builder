@@ -10,6 +10,8 @@ import { CityGateRenderer } from "./cityGateRenderer";
 import { BuildingRenderer } from "./buildings/buildingRenderer";
 import { QualityGovernor } from "./qualityGovernor";
 import { RailRenderer } from "./rail/railRenderer";
+import { TerrainRenderer } from "./terrainRenderer";
+import { groundWaterTime } from "./ground";
 
 
 export class GameView {
@@ -25,6 +27,7 @@ export class GameView {
   readonly cityGate: CityGateRenderer;
   readonly buildings: BuildingRenderer;
   readonly quality: QualityGovernor;
+  readonly terrain: TerrainRenderer;
   private readonly ground: Mesh;
 
   constructor(readonly canvas: HTMLCanvasElement, seed: number) {
@@ -42,6 +45,7 @@ export class GameView {
     this.lighting = new SceneLighting(this.scene);
     this.ground = createGround();
     this.scene.add(this.ground);
+    this.terrain = new TerrainRenderer(this.scene);
     this.trees = new TreeField(this.scene, seed);
     this.roads = new RoadRenderer(this.scene);
     this.highway = new HighwayRenderer(this.scene);
@@ -68,6 +72,7 @@ export class GameView {
     const rig = this.cameraRig;
     rig.update(deltaSeconds);
     followTarget(this.ground, rig.target);
+    groundWaterTime.value = (groundWaterTime.value + deltaSeconds) % 1000;
     this.lighting.followView(rig.target, rig.viewHeightMetres, rig.aspect);
     this.trees.update(rig);
     this.renderer.render(this.scene, rig.camera);

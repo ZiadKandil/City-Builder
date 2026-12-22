@@ -5,6 +5,9 @@ import type { GameSpeed, WorldState } from "./worldState";
 import { RoadNetwork, type RoadChanges } from "./roads/roadNetwork";
 import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
+import { LandMap } from "./land/landMap";
+import { growZones, zoneDemand, type ZoneDemand } from "./growth/zoneGrowth";
+import type { LandProposal } from "./land/landEditing";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
 import { constructionMinutes, definitionOf, isComplete, specOf, type Building, type BuildingChanges } from "./buildings/buildingTypes";
@@ -52,13 +55,14 @@ const RESIDENTS_PER_AMBULANCE = 700;
 const WALKERS_PER_RESIDENT = 0.065;
 const METRES_OF_PAVEMENT_PER_BACKGROUND_WALKER = 150;
 
-export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
+export type SimulationEvent = { type: "buildings-grown"; buildings: Building[] } | { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
 
 export interface UndoResult {
   label: string;
   changedKeys: string[];
   buildingsChanged: boolean;
   railsChanged: boolean;
+  landChanged: boolean;
 }
 
 const MOST_POLLUTION_ABSORBED = 0.6;
@@ -83,6 +87,7 @@ export class Simulation {
   private lifeHour: number;
   life!: CityLifeAssessment;
   readonly undoHistory = new UndoHistory();
+  readonly land: LandMap;
 
   constructor(public world: WorldState) {
     world.buildings ??= [];
@@ -91,6 +96,10 @@ export class Simulation {
     world.rails ??= [];
     this.rails = new RailNetwork(world.rails);
     this.roads.rails = this.rails;
+    world.land ??= [];
+    world.biome ??= "grassland";
+    this.land = new LandMap(world.biome, world.land);
+    this.roads.land = this.land;
     this.roads.buildingLookup = (rectangles, tiles) => {
       const ids = new Set(buildingsOverlappingRectangles(this.buildings, rectangles).map((building) => building.id));
       for (const tile of tiles) {
@@ -143,9 +152,25 @@ export class Simulation {
     return this.buildings.nextId();
   }
 
+  applyLandProposal(proposal: LandProposal): void {
+    const before = this.land.apply(proposal.changes);
+    this.undoHistory.push({ label: proposal.title, roadsBefore: new Map(), buildingsBefore: new Map(), landBefore: before });
+    this.syncLand();
+  }
+
+  syncLand(): void {
+    this.world.land = this.land.serialise();
+    this.roads.touch();
+  }
+
   undo(): UndoResult | null {
     const entry = this.undoHistory.pop();
     if (!entry) return null;
+    const landBefore = entry.landBefore ?? new Map();
+    if (landBefore.size > 0) {
+      this.land.apply(landBefore);
+      this.syncLand();
+    }
     const railsBefore = entry.railsBefore ?? new Map();
     if (railsBefore.size > 0) {
       this.rails.apply(railsBefore);
@@ -160,7 +185,7 @@ export class Simulation {
       this.buildings.apply(entry.buildingsBefore);
       this.syncBuildings();
     }
-    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys(), ...railsBefore.keys()], buildingsChanged: entry.buildingsBefore.size > 0, railsChanged: railsBefore.size > 0 };
+    return { label: entry.label, changedKeys: [...entry.roadsBefore.keys(), ...railsBefore.keys()], buildingsChanged: entry.buildingsBefore.size > 0, railsChanged: railsBefore.size > 0, landChanged: landBefore.size > 0 };
   }
 
   syncBuildings(): void {
@@ -232,7 +257,39 @@ export class Simulation {
     return sites;
   }
 
+  zoneDemand: ZoneDemand = { homes: 0, shops: 0, industry: 0 };
+
+  private growCity(hours: number): void {
+    const elapsed = this.world.elapsedGameMinutes;
+    const all = [...this.buildings.all()];
+    this.zoneDemand = zoneDemand(this.world.statistics, all, all.filter((building) => !isComplete(building, elapsed)));
+    if (hours <= 0) return;
+    const zoneTiles = [...this.land.all()].filter((tile) => tile.zone);
+    if (zoneTiles.length === 0) return;
+    const grown = growZones(
+      {
+        roads: this.roads,
+        buildings: this.buildings,
+        rails: this.rails,
+        zoneTiles: () => zoneTiles,
+        zoneAt: (x, z) => this.land.zoneAt(x, z),
+        buildingAt: (x, z) => this.buildings.atTile(x, z),
+        allocateId: () => this.buildings.nextId(),
+        place: (building) => this.buildings.apply(new Map([[building.id, building]])),
+      },
+      this.zoneDemand,
+      this.world.statistics.population,
+      hours,
+      elapsed,
+      this.world.seed,
+    );
+    if (grown.length === 0) return;
+    this.syncBuildings();
+    this.emit({ type: "buildings-grown", buildings: grown });
+  }
+
   refreshLife(hours: number): void {
+    this.growCity(hours);
     const buildings = [...this.buildings.all()];
     const currentResidents = buildings.reduce((total, building) => total + (definitionOf(building.typeId).residents ? building.occupants ?? 0 : 0), 0);
     const services = serviceCapacities(buildings, this.world.elapsedGameMinutes, currentResidents);

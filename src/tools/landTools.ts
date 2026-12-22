@@ -1,0 +1,195 @@
+import { findTool, formatUsd, type ToolDefinition } from "../sim/catalog";
+import { planPath } from "../sim/roads/roadEditing";
+import { proposeLandEdit, rectangleTiles, riverTiles, type LandBrush, type LandCoordinate, type LandProposal } from "../sim/land/landEditing";
+import { METRES_PER_TILE } from "../sim/units";
+import type { Surface } from "../sim/land/landTypes";
+import type { Simulation } from "../sim/simulation";
+import type { CameraRig } from "../render/cameraRig";
+import type { TerrainRenderer } from "../render/terrainRenderer";
+import type { ActiveToolBar } from "../ui/activeToolBar";
+import type { Toaster } from "../ui/toaster";
+import type { RoadRenderer } from "../render/roads/roadRenderer";
+
+const SURFACE_TOOLS: Record<string, Surface> = {
+  "land-grass": "grass",
+  "land-forest": "forest",
+  "land-desert": "desert",
+  "land-beach": "beach",
+  "land-snow": "snow",
+  "land-rock": "rock",
+};
+
+const SHAPE_TOOLS: Record<string, LandBrush> = {
+  "zone-homes": { kind: "zone", zone: "homes" },
+  "zone-shops": { kind: "zone", zone: "shops" },
+  "zone-industry": { kind: "zone", zone: "industry" },
+  "zone-remove": { kind: "zone", zone: null },
+  "land-raise": { kind: "raise" },
+  "land-lower": { kind: "lower" },
+  "land-flatten": { kind: "flatten" },
+  "land-lake": { kind: "lake" },
+  "land-river": { kind: "river" },
+};
+
+const FIRST_USE_HINTS: Record<string, string> = {
+  "zone-homes": "Drag beside roads to zone for homes. Houses and apartments appear on their own when people want to move in.",
+  "zone-shops": "Drag beside roads to zone for shops and offices. They open when residents need somewhere to shop and work.",
+  "zone-industry": "Drag beside roads to zone for industry. Workshops and factories appear when people need jobs. Keep it away from homes: it's noisy.",
+  "zone-remove": "Drag to remove zoning. Buildings already standing stay.",
+  "land-raise": "Drag a box to raise the land one step. Drag again over the middle to build a taller mountain.",
+  "land-lower": "Drag over hills to bring them down one step.",
+  "land-flatten": "Drag to make land flat and dry again: removes hills, lakes and rivers.",
+  "land-lake": "Drag a box to dig a lake. Roads cross water only on bridges.",
+  "land-river": "Drag a line to dig a river two tiles wide. Use the Bridge tool to cross it.",
+};
+
+const VALID_BRUSH_COLOUR = 0x9cf07a;
+const WATER_BRUSH_COLOUR = 0x5ec8ff;
+const INVALID_BRUSH_COLOUR = 0xff4a3a;
+const ZONE_BRUSH_COLOURS = { homes: 0x5fe07a, shops: 0x58b4ff, industry: 0xffc040 } as const;
+
+export interface LandToolContext {
+  simulation: () => Simulation;
+  cameraRig: CameraRig;
+  terrain: TerrainRenderer;
+  roadRenderer: RoadRenderer;
+  activeToolBar: ActiveToolBar;
+  toaster: Toaster;
+  showBlockingBuildings: (buildingIds: number[]) => void;
+  onLandChanged: () => void;
+  onToolChanged: (tool: ToolDefinition | null) => void;
+}
+
+export function isLandTool(tool: ToolDefinition): boolean {
+  return tool.id in SURFACE_TOOLS || tool.id in SHAPE_TOOLS;
+}
+
+export function landBrushFor(toolId: string): LandBrush | null {
+  const surface = SURFACE_TOOLS[toolId];
+  if (surface) return { kind: "surface", surface };
+  return SHAPE_TOOLS[toolId] ?? null;
+}
+
+export function landTilesFor(brush: LandBrush, start: LandCoordinate, end: LandCoordinate): LandCoordinate[] {
+  return brush.kind === "river" ? riverTiles(planPath(start, end)) : rectangleTiles(start, end);
+}
+
+export function landProposalFor(simulation: Simulation, toolId: string, start: LandCoordinate, end: LandCoordinate): LandProposal | null {
+  const brush = landBrushFor(toolId);
+  if (!brush) return null;
+  const world = { land: simulation.land, roads: simulation.roads, rails: simulation.rails, buildingAt: (x: number, z: number) => simulation.buildings.atTile(x, z)?.id };
+  return proposeLandEdit(world, brush, landTilesFor(brush, start, end));
+}
+
+export class LandTools {
+  private activeTool: ToolDefinition | null = null;
+  private dragStart: LandCoordinate | null = null;
+  private dragEnd: LandCoordinate | null = null;
+  private proposal: LandProposal | null = null;
+  private hintShown = new Set<string>();
+
+  constructor(private readonly context: LandToolContext) {}
+
+  get tool(): ToolDefinition | null {
+    return this.activeTool;
+  }
+
+  select(tool: ToolDefinition): void {
+    if (this.activeTool?.id === tool.id) {
+      this.deselect();
+      return;
+    }
+    this.clearPreview();
+    this.activeTool = tool;
+    this.context.activeToolBar.show(tool.name);
+    this.context.onToolChanged(tool);
+    if (!this.hintShown.has(tool.id)) {
+      this.hintShown.add(tool.id);
+      this.context.toaster.show(FIRST_USE_HINTS[tool.id] ?? `Drag a box to paint ${tool.name.toLowerCase()}. The tool stays on until you close it.`);
+    }
+  }
+
+  deselect(): void {
+    this.clearPreview();
+    this.activeTool = null;
+    this.context.activeToolBar.hide();
+    this.context.onToolChanged(null);
+  }
+
+  private tileAt(screenX: number, screenY: number): LandCoordinate | null {
+    const ground = this.context.cameraRig.screenToGround(screenX, screenY);
+    if (!ground) return null;
+    return { x: Math.floor(ground.x / METRES_PER_TILE), z: Math.floor(ground.z / METRES_PER_TILE) };
+  }
+
+  dragStartAt(screenX: number, screenY: number): void {
+    if (!this.activeTool) return;
+    const tile = this.tileAt(screenX, screenY);
+    if (!tile) return;
+    this.dragStart = tile;
+    this.dragEnd = tile;
+    this.refresh(screenX, screenY);
+  }
+
+  dragMoveTo(screenX: number, screenY: number): void {
+    if (!this.dragStart) return;
+    const tile = this.tileAt(screenX, screenY);
+    if (!tile || (this.dragEnd && tile.x === this.dragEnd.x && tile.z === this.dragEnd.z)) return;
+    this.dragEnd = tile;
+    this.refresh(screenX, screenY);
+  }
+
+  dragEndAt(screenX: number, screenY: number): void {
+    if (!this.dragStart) return;
+    this.dragMoveTo(screenX, screenY);
+    const proposal = this.proposal;
+    this.clearPreview();
+    if (!proposal) return;
+    if (!proposal.valid) {
+      this.context.toaster.show(proposal.reason ?? "The land can't be changed here.");
+      return;
+    }
+    this.context.simulation().applyLandProposal(proposal);
+    this.context.onLandChanged();
+    this.context.toaster.show(proposal.costUsd > 0 ? `${proposal.title} · ${proposal.summary} · ${formatUsd(proposal.costUsd)}` : `${proposal.title} · ${proposal.summary}`);
+  }
+
+  dragCancel(): void {
+    this.clearPreview();
+  }
+
+  private refresh(screenX: number, screenY: number): void {
+    const tool = this.activeTool;
+    if (!tool || !this.dragStart || !this.dragEnd) return;
+    const simulation = this.context.simulation();
+    const brush = landBrushFor(tool.id);
+    if (!brush) return;
+    const tiles = landTilesFor(brush, this.dragStart, this.dragEnd);
+    const proposal = landProposalFor(simulation, tool.id, this.dragStart, this.dragEnd);
+    this.proposal = proposal;
+    const valid = proposal?.valid ?? false;
+    const colour = !valid && proposal?.tileCount ? INVALID_BRUSH_COLOUR : brush.kind === "zone" && brush.zone ? ZONE_BRUSH_COLOURS[brush.zone] : brush.kind === "lake" || brush.kind === "river" ? WATER_BRUSH_COLOUR : VALID_BRUSH_COLOUR;
+    this.context.terrain.showBrush(simulation.land, tiles, colour);
+    this.context.roadRenderer.showHighlights(simulation.roads, proposal?.blockingRoads ?? [], []);
+    this.context.showBlockingBuildings(proposal?.blockingBuildingIds ?? []);
+    if (proposal) {
+      const text = proposal.valid ? `${proposal.title} · ${proposal.summary}${proposal.costUsd > 0 ? ` · ${formatUsd(proposal.costUsd)}` : ""}` : (proposal.reason ?? "Not possible here");
+      this.context.activeToolBar.showDragLabel(text.length > 70 ? `${text.slice(0, 67)}…` : text, screenX, screenY, proposal.valid);
+    }
+  }
+
+  private clearPreview(): void {
+    this.dragStart = null;
+    this.dragEnd = null;
+    this.proposal = null;
+    this.context.terrain.showBrush(null, [], VALID_BRUSH_COLOUR);
+    this.context.activeToolBar.hideDragLabel();
+    const roads = this.context.simulation().roads;
+    this.context.roadRenderer.showHighlights(roads, [], []);
+    this.context.showBlockingBuildings([]);
+  }
+}
+
+export function landToolCost(toolId: string): number {
+  return findTool(toolId)?.costUsd ?? 0;
+}

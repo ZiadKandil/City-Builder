@@ -1,6 +1,7 @@
 import { GRADE_LABELS, type CityMetric, type MetricId } from "../sim/cityMetrics";
 import { createElement, escapeHtml, onPress } from "./dom";
 import { icon } from "./icons";
+import type { ZoneDemand } from "../sim/growth/zoneGrowth";
 
 export interface CityReportSnapshot {
   metrics: CityMetric[];
@@ -9,6 +10,16 @@ export interface CityReportSnapshot {
   liveabilityRank: number;
   safetyRank: number;
   totalCities: number;
+  demand?: ZoneDemand;
+}
+
+const DEMAND_LABELS: Array<[keyof ZoneDemand, string]> = [["homes", "Homes"], ["shops", "Shops"], ["industry", "Industry"]];
+
+function demandWord(value: number): string {
+  if (value > 0.6) return "High";
+  if (value > 0.25) return "Some";
+  if (value > 0.05) return "Low";
+  return "None";
 }
 
 export class CityReport {
@@ -61,7 +72,10 @@ export class CityReport {
     const happiness = snapshot.happinessPercent === null ? "–" : `${snapshot.happinessPercent}%`;
     const headerHtml = `<strong>City Report</strong><span>Happiness ${happiness} · World #${snapshot.overallRank} · Safest #${snapshot.safetyRank} of ${snapshot.totalCities}</span>`;
     if (this.header.innerHTML !== headerHtml) this.header.innerHTML = headerHtml;
-    const rows = snapshot.metrics.map((metric) => this.rowHtml(metric)).join("");
+    const demand = snapshot.demand
+      ? `<div class="demand-row" data-testid="zone-demand"><span class="demand-title">Zone demand</span>${DEMAND_LABELS.map(([key, label]) => `<span class="demand-item demand-${key}"><span class="demand-name">${label}</span><span class="demand-bar"><span style="width:${Math.round(Math.max(0, snapshot.demand![key]) * 100)}%"></span></span><span class="demand-word">${demandWord(snapshot.demand![key])}</span></span>`).join("")}</div>`
+      : "";
+    const rows = demand + snapshot.metrics.map((metric) => this.rowHtml(metric)).join("");
     if (rows !== this.lastRenderedHtml) {
       this.lastRenderedHtml = rows;
       this.list.innerHTML = rows;

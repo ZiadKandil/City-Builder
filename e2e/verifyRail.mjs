@@ -37,6 +37,7 @@ const LAYOUT = [
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await pause(800);
 const roads = await page.evaluate(([block, lines]) => {
   const results = [window.cityGame.debugBuildRoad("street", [0, -8], [0, 0])];

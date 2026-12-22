@@ -8,6 +8,7 @@ const lookAt = (x, z, height, turns) => page.evaluate(([x, z, height, turns]) =>
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await page.locator('[data-testid="new-game-button"]').click();
+await page.locator('[data-testid="biome-grassland"]').click();
 await page.waitForTimeout(800);
 
 const BLOCKS = 8;

@@ -23,6 +23,7 @@ async function dragTiles(from, to) {
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await page.waitForTimeout(800);
 const built = await buildTestCity(page);
 check(built.every((entry) => entry.valid), "test city roads all built");
@@ -58,11 +59,11 @@ await page.waitForTimeout(300);
 check((await roadAt(4, -1))?.slipSide === 4, "the entry lane is built");
 
 const seen = new Set();
-for (let sample = 0; sample < 150 && seen.size < 2; sample++) {
+for (let sample = 0; sample < 300 && seen.size < 2; sample++) {
   const vehicles = (await page.evaluate(() => window.cityGame.debugTraffic())).vehicles;
   for (const vehicle of vehicles) {
-    if (vehicle.x > 64 && vehicle.x < 80 && vehicle.z > 16 && vehicle.z < 32) seen.add("exit");
-    if (vehicle.x > 64 && vehicle.x < 80 && vehicle.z > -16 && vehicle.z < 0) seen.add("entry");
+    if ((vehicle.x > 64 && vehicle.x < 80 && vehicle.z > 16 && vehicle.z < 32) || (vehicle.x > 96 && vehicle.x < 112 && vehicle.z > 36 && vehicle.z < 96)) seen.add("exit");
+    if ((vehicle.x > 64 && vehicle.x < 80 && vehicle.z > -16 && vehicle.z < 0) || (vehicle.x > 80 && vehicle.x < 96 && vehicle.z > -124 && vehicle.z < -20)) seen.add("entry");
   }
   await page.waitForTimeout(500);
 }

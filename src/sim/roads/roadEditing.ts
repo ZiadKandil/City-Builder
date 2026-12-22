@@ -5,6 +5,7 @@ import { canShiftJunction, canShiftRoad, junctionSpacingProblem, layoutTile, nei
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
 import { branchParentProblem, parentTravelFor } from "./branchLanes";
+import { landProblemFor } from "../land/landTypes";
 import { kindOfLevel, levelOfKind, rampFootOutward, STRUCTURE_NAMES, STRUCTURE_RAMP_TILES, structureIdFor, structureLevelOf, structureMembers, type StructureKind } from "./structures";
 import { findTool } from "../catalog";
 import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
@@ -381,8 +382,18 @@ export function validateChanges(view: RoadView, changes: RoadChanges): { valid: 
   const proposed = new OverlayRoadView(view, changes);
   const blockers = new Map<string, RoadTile>();
   let reason: string | null = null;
+  const land = view.landView?.() ?? null;
   for (const [, tile] of changes) {
     if (!tile) continue;
+    const landProblem = tile.level === -1 ? null : landProblemFor(land, tile.x, tile.z);
+    if (landProblem === "water" && tile.level !== 1) {
+      reason ??= "Roads cross water only on a bridge. Pick the Bridge tool and drag across the water.";
+      blockers.set(roadKey(tile), tile);
+    }
+    if (landProblem === "mountain") {
+      reason ??= "Roads can't climb this mountain. Pick the Tunnel tool and drag through it, or flatten the land first.";
+      blockers.set(roadKey(tile), tile);
+    }
     const spacingBlocker = junctionSpacingProblem(proposed, tile);
     if (spacingBlocker) {
       reason ??= "Junctions are too close together for a road this wide.";

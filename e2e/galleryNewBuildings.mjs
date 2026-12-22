@@ -18,6 +18,7 @@ const GROUPS = [
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await page.locator('[data-testid="new-game-button"]').click();
+await page.locator('[data-testid="biome-grassland"]').click();
 await pause(800);
 let offsetZ = 0;
 for (const [name, entries] of GROUPS) {

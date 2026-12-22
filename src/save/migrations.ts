@@ -133,6 +133,13 @@ function addRailways(save: Record<string, unknown>): Record<string, unknown> {
   return save;
 }
 
+function addLand(save: Record<string, unknown>): Record<string, unknown> {
+  const world = save.world as { land?: unknown; biome?: unknown };
+  if (!Array.isArray(world.land)) world.land = [];
+  if (typeof world.biome !== "string") world.biome = "grassland";
+  return save;
+}
+
 export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   1: addCityAspectStatistics,
   2: addRoadNetwork,
@@ -145,6 +152,7 @@ export const SAVE_MIGRATIONS: Record<number, SaveMigration> = {
   9: removeCityBuses,
   10: addPublicTransport,
   11: addRailways,
+  12: addLand,
 };
 
 export class SaveTooNewError extends Error {

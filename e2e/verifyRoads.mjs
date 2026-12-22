@@ -34,6 +34,7 @@ async function clippedCardText() {
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await page.waitForTimeout(800);
 const built = await buildTestCity(page);
 check(built.every((entry) => entry.valid), `test city roads all built ${JSON.stringify(built.filter((entry) => !entry.valid))}`);

@@ -3,6 +3,7 @@ import type { Rectangle } from "./roadFootprint";
 
 export type BuildingBlockLookup = (rectangles: Rectangle[], tiles: Array<{ x: number; z: number }>) => number[];
 import type { RailView } from "../rail/railNetwork";
+import type { LandView } from "../land/landTypes";
 import { crossSectionOf, layerKey, roadKey, tileKey, type RoadTile } from "./roadTypes";
 
 export type RoadChanges = Map<string, RoadTile | null>;
@@ -12,6 +13,7 @@ export class RoadNetwork implements RoadView {
   version = 0;
   buildingLookup: BuildingBlockLookup | null = null;
   rails: RailView | null = null;
+  land: LandView | null = null;
   private widestCache = { version: -1, value: 0 };
 
   constructor(initial: RoadTile[] = []) {
@@ -41,6 +43,10 @@ export class RoadNetwork implements RoadView {
 
   railView(): RailView | null {
     return this.rails;
+  }
+
+  landView(): LandView | null {
+    return this.land;
   }
 
   touch(): void {
@@ -102,5 +108,9 @@ export class OverlayRoadView implements RoadView {
 
   railView(): RailView | null {
     return this.base.railView?.() ?? null;
+  }
+
+  landView(): LandView | null {
+    return this.base.landView?.() ?? null;
   }
 }

@@ -82,7 +82,40 @@ function shrub(detail: DetailLevel): BufferGeometry {
   ]);
 }
 
-const BUILDERS: Record<TreeSpecies, (detail: DetailLevel) => BufferGeometry> = { broadleaf, conifer, columnar, birch, shrub };
+function palm(detail: DetailLevel): BufferGeometry {
+  const frond = 0x4f8a2c;
+  const trunkHeight = 7;
+  const bentTrunk = new CylinderGeometry(0.2, 0.3, trunkHeight, detail === "near" ? 6 : 4, 4, true);
+  bentTrunk.translate(0, trunkHeight / 2, 0);
+  const positions = bentTrunk.getAttribute("position");
+  for (let index = 0; index < positions.count; index++) positions.setX(index, positions.getX(index) + (positions.getY(index) / trunkHeight) ** 2 * 0.9);
+  const parts = [paintGeometry(bentTrunk, 0x8a6f4d)];
+  const fronds = detail === "near" ? 7 : 4;
+  for (let index = 0; index < fronds; index++) {
+    const angle = (index / fronds) * Math.PI * 2;
+    const leaf = new ConeGeometry(0.55, 3.6, 3, 1);
+    leaf.rotateZ(-Math.PI / 2 - 0.35);
+    leaf.translate(1.7, 0, 0);
+    leaf.rotateY(angle);
+    leaf.translate(0.9, trunkHeight, 0);
+    parts.push(paintGeometry(leaf, shadeColour(frond, (index % 3) * 0.03)));
+  }
+  return mergePainted(parts);
+}
+
+function cactus(detail: DetailLevel): BufferGeometry {
+  const green = 0x5d8a3c;
+  const segments = detail === "near" ? 7 : 4;
+  const column = (radius: number, height: number, x: number, y: number) => {
+    const geometry = new CylinderGeometry(radius * 0.85, radius, height, segments, 1);
+    geometry.translate(x, y + height / 2, 0);
+    return paintGeometry(geometry, green);
+  };
+  if (detail === "far") return mergePainted([column(0.45, 3.4, 0, 0)]);
+  return mergePainted([column(0.45, 3.6, 0, 0), column(0.28, 1.3, 0.75, 1.6), column(0.28, 0.5, 0.45, 1.5), column(0.26, 1.1, -0.7, 1.1), column(0.26, 0.45, -0.42, 1.0)]);
+}
+
+const BUILDERS: Record<TreeSpecies, (detail: DetailLevel) => BufferGeometry> = { broadleaf, conifer, columnar, birch, shrub, palm, cactus };
 
 export function buildTreeGeometry(species: TreeSpecies, detail: DetailLevel): BufferGeometry {
   return BUILDERS[species](detail);

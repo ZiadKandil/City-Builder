@@ -1,3 +1,4 @@
+import { landProblemFor, type LandView } from "../land/landTypes";
 import { isHighwayConnection, isHighwayRow } from "../highway/highwayLayout";
 import { footprintsOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
 import type { RoadView } from "../roads/roadLayout";
@@ -15,6 +16,7 @@ export interface RailWorld {
   roads: RoadView;
   rails: RailView;
   buildingAt(x: number, z: number): number | undefined;
+  land?: LandView | null;
 }
 
 export interface RailProposal {
@@ -133,6 +135,8 @@ function emptyProposal(title: string, reason: string): RailProposal {
 export function proposeRail(world: RailWorld, path: TileCoordinate[]): RailProposal {
   const title = "Railway";
   if (path.length < 2) return emptyProposal(title, "Drag along the ground to lay track.");
+  const landProblem = path.map((coordinate) => landProblemFor(world.land ?? world.roads.landView?.(), coordinate.x, coordinate.z)).find((problem) => problem !== null);
+  if (landProblem) return emptyProposal(title, landProblem === "water" ? "Railways can't cross water. Lay the track around the lake or river." : "Railways can't climb mountains. Lay the track around it or flatten the land.");
   const changes: RailChanges = new Map();
   const tileAt = (coordinate: TileCoordinate): RailTile => changes.get(tileKey(coordinate.x, coordinate.z)) ?? world.rails.get(coordinate.x, coordinate.z) ?? { x: coordinate.x, z: coordinate.z, connections: 0 };
   for (let index = 0; index < path.length; index++) {

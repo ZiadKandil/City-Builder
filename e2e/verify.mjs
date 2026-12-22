@@ -57,6 +57,7 @@ await shot("01-start-menu");
 check((await page.locator('[data-testid="continue-button"]').count()) === 0, "fresh install shows no Continue button");
 
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await page.waitForTimeout(1500);
 let current = await state();
 check(current.playing, "New Game starts playing with one tap");
@@ -155,6 +156,7 @@ check(current.world.cityName === "Test Harbour" && current.world.elapsedGameMinu
 await tap("menu-button");
 await page.waitForTimeout(200);
 await page.locator(".menu-button", { hasText: "New Game" }).click();
+await page.locator('[data-testid="biome-forest"]').click();
 await page.waitForTimeout(600);
 check((await state()).world.cityName !== "Test Harbour", "New Game from the city menu starts fresh without prompts");
 await tap("menu-button");

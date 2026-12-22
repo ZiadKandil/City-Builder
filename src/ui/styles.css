@@ -238,7 +238,7 @@ body.in-game .ui-layer > * {
   right: 0;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(9, 1fr);
+  grid-template-columns: repeat(10, 1fr);
   padding: 0 calc(var(--safe-right) + 2px) var(--safe-bottom) calc(var(--safe-left) + 2px);
   background: var(--panel-solid);
   border-top: 1px solid var(--line);
@@ -262,9 +262,9 @@ body.in-game .ui-layer > * {
 }
 
 .dock-label {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
-  letter-spacing: -0.1px;
+  letter-spacing: -0.2px;
   white-space: nowrap;
 }
 
@@ -969,4 +969,62 @@ body.tray-open .active-tool {
 .card-button.card-rotate {
   flex: 0 0 auto;
   padding: 0 12px;
+}
+
+.demand-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.demand-title {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.demand-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.demand-name {
+  font-weight: 600;
+}
+
+.demand-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.demand-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.demand-homes .demand-bar span {
+  background: #5fe07a;
+}
+
+.demand-shops .demand-bar span {
+  background: #58b4ff;
+}
+
+.demand-industry .demand-bar span {
+  background: #ffc040;
+}
+
+.demand-word {
+  font-size: 11px;
+  color: var(--text-dim);
 }

@@ -20,6 +20,7 @@ export const ICONS = {
   undo: svg('<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10h10a5 5 0 0 1 0 10H11"/>'),
   close: svg('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'),
   lock: svg('<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>'),
+  land: svg('<path d="M2.5 19.5 9 8.5l3.6 5.6 2.4-3.3 6.5 8.7z"/><path d="M7.4 11.2 9 12.3l1.6-1.1"/>'),
   roads: svg('<path d="M8 3.5 5 20.5M16 3.5l3 17"/><path d="M12 4.5v2.5M12 10.8v2.4M12 17v2.5"/>'),
   traffic: svg('<rect x="8" y="2.8" width="8" height="15.4" rx="2.6"/><circle cx="12" cy="6.6" r="1.4"/><circle cx="12" cy="10.5" r="1.4"/><circle cx="12" cy="14.4" r="1.4"/><path d="M12 18.2v3"/>'),
   homes: svg('<rect x="5" y="3.5" width="14" height="17" rx="1"/><path d="M8.5 7.5h2M13.5 7.5h2M8.5 11h2M13.5 11h2M8.5 14.5h2M13.5 14.5h2M10.5 20.5v-2.7h3v2.7"/>'),

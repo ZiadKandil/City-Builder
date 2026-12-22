@@ -1,3 +1,4 @@
+import { landProblemFor } from "../land/landTypes";
 import { isHighwayRow } from "../highway/highwayLayout";
 import { cityGatePillarRectangles } from "../roads/cityGateLayout";
 import { rectanglesOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
@@ -231,6 +232,9 @@ function refused(problem: PlacementProblem): PlacementAssessment {
 function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: number | null): PlacementAssessment {
   const tiles = footprintTiles(candidate);
   if (tiles.some((tile) => isHighwayRow(tile.z))) return refused({ reason: "The highway runs here. Build beside a city road.", blockingBuildings: [], blockingRoads: [] });
+  const land = world.roads.landView?.() ?? null;
+  const landProblem = tiles.map((tile) => landProblemFor(land, tile.x, tile.z)).find((problem) => problem !== null);
+  if (landProblem) return refused({ reason: landProblem === "water" ? "Buildings can't stand in water. Build on dry land." : "Buildings can't stand on a mountain slope. Flatten the land first.", blockingBuildings: [], blockingRoads: [] });
   const roadsOnLot = tiles.flatMap((tile) => [world.roads.get(tile.x, tile.z), world.roads.getAt?.(tile.x, tile.z, 1)]).filter((tile): tile is RoadTile => !!tile);
   if (world.rails && tiles.some((tile) => world.rails!.get(tile.x, tile.z))) return refused({ reason: "A railway runs here. Build beside it instead.", blockingBuildings: [], blockingRoads: [] });
   if (roadsOnLot.length > 0) return refused({ reason: "A road is in the way. Move it next to the road instead.", blockingBuildings: [], blockingRoads: roadsOnLot });

@@ -30,6 +30,7 @@ async function tapTile(x, z) {
 
 await page.waitForSelector('[data-testid="new-game-button"]');
 await tap("new-game-button");
+await page.locator('[data-testid="biome-grassland"]').click();
 await page.waitForTimeout(2500);
 await shot("h01-new-city-by-the-highway");
 check((await roadAt(0, -11))?.kind === "avenue", "a new city starts with an entrance avenue joined to the highway");
