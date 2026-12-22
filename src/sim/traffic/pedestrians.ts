@@ -24,6 +24,7 @@ export interface Pedestrian {
   onAsphalt: boolean;
   waitingSeconds: number;
   errand: boolean;
+  replanAtNextNode: boolean;
   x: number;
   z: number;
   headingX: number;
@@ -179,7 +180,9 @@ export class PedestrianSystem {
     const overshoot = pedestrian.progress - walk.edges[pedestrian.edgeId].length;
     const atNode = pedestrian.toNode;
     if (pedestrian.path.length === 0) {
-      if (pedestrian.errand || this.pedestrians.length > this.target || this.random() < 0.3) {
+      const replanning = pedestrian.replanAtNextNode;
+      pedestrian.replanAtNextNode = false;
+      if (!replanning && (pedestrian.errand || this.pedestrians.length > this.target || this.random() < 0.3)) {
         pedestrian.progress = walk.edges[pedestrian.edgeId].length;
         pedestrian.state = "vanishing";
         return;
@@ -326,6 +329,7 @@ export class PedestrianSystem {
         onAsphalt: edge.kind !== "pavement",
         waitingSeconds: 0,
         errand: false,
+        replanAtNextNode: false,
         x: 0,
         z: 0,
         headingX: 1,
@@ -398,6 +402,7 @@ export class PedestrianSystem {
       onAsphalt: edge.kind !== "pavement",
       waitingSeconds: 0,
       errand: goalNode !== null,
+      replanAtNextNode: false,
       x: 0,
       z: 0,
       headingX: 1,
@@ -445,7 +450,8 @@ export class PedestrianSystem {
       pedestrian.progress = Math.min(edge.length, Math.hypot(pedestrian.x - from.x, pedestrian.z - from.z));
       pedestrian.state = pedestrian.state === "waiting" ? "walking" : pedestrian.state;
       pedestrian.errand = false;
-      this.choosePath(pedestrian, walk, pedestrian.toNode);
+      pedestrian.path = [];
+      pedestrian.replanAtNextNode = true;
       survivors.push(pedestrian);
     }
     this.pedestrians = survivors;

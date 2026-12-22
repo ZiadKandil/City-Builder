@@ -22,6 +22,7 @@ export interface RoadTile {
   ramp?: RampInfo;
   structureId?: number;
   shift?: number;
+  slipSide?: Direction;
 }
 
 export type StructureLevel = 1 | -1;

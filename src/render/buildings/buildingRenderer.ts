@@ -314,11 +314,11 @@ export class BuildingRenderer {
     this.overlayRoot.add(this.selection);
   }
 
-  showBlockers(buildings: Building[]): void {
+  showBlockers(buildings: Building[], colour = 0xff3b2f): void {
     this.blockers = this.clearOverlay(this.blockers);
     if (buildings.length === 0) return;
     const group = new Group();
-    const material = new MeshBasicMaterial({ color: 0xff3b2f, transparent: true, opacity: 0.38, depthWrite: false });
+    const material = new MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.38, depthWrite: false });
     buildings.forEach((entry, index) => {
       const solid = solidRectangle(entry);
       const height = Math.max(3, Math.min(40, buildingModel(entry.typeId, entry.variant).heightMetres)) + 0.6;

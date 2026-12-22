@@ -6,7 +6,7 @@ import { createRandom, randomSeed } from "./sim/random";
 import { Simulation, SIMULATION_STEP_SECONDS } from "./sim/simulation";
 import { createNewWorld, type GameSpeed, type WorldState } from "./sim/worldState";
 import { findTool, type ToolDefinition } from "./sim/catalog";
-import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad, pathFollowsRoad } from "./sim/roads/roadEditing";
+import { connectedRoadTiles, planPath, proposeCityGate, proposeSlipRoads, proposeRoad, proposeTrafficControl, proposeStructure, proposeStructureRemoval, proposeUpgrade, type RoadBuildSpec, type TrafficControl, proposeStructureOverRoad, pathFollowsRoad, proposeBranchLane, planBranchLanePath } from "./sim/roads/roadEditing";
 import { topmostTileAt, type StructureKind } from "./sim/roads/structures";
 import { Vector3 } from "three";
 import { proposeRail } from "./sim/rail/railEditing";
@@ -35,12 +35,15 @@ import { findHighwayConnections, HIGHWAY_NORTH_EDGE_Z, HIGHWAY_SOUTH_EDGE_Z } fr
 import { cityGatePillars } from "./sim/roads/cityGateLayout";
 import type { Direction, RoadTile } from "./sim/roads/roadTypes";
 import { proposeBuilding } from "./sim/buildings/buildingPlacement";
-import { constructionMinutes, constructionProgress, definitionOf, lotRectangle } from "./sim/buildings/buildingTypes";
+import { buildingCentre, constructionMinutes, constructionProgress, definitionOf, lotRectangle, type Building } from "./sim/buildings/buildingTypes";
+import { PROBLEM_NOUNS, problemBuildingIds, type ProblemKind } from "./sim/life/cityLife";
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
 const SPEED_CYCLE: GameSpeed[] = [1, 2, 4, 0];
 const MENU_BACKDROP_DRIFT_METRES_PER_SECOND = 6;
+const PROBLEM_HIGHLIGHT_COLOUR = 0xffb020;
+const PROBLEM_VIEW_HEIGHT_METRES = 130;
 
 function createCityId(): string {
   return `city-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
@@ -51,6 +54,13 @@ const BUILDING_VIEW_MESSAGES: Record<BuildingViewMode, string> = {
   "see-through": "Buildings see-through: streets and cars show behind them.",
   low: "Buildings lowered: the whole street plan is visible.",
 };
+
+function describeTimeAway(gameMinutes: number): string {
+  const hours = Math.round(gameMinutes / 60);
+  if (hours < 1) return `${Math.max(1, Math.round(gameMinutes))} game minutes`;
+  if (hours < 48) return `${hours} game hour${hours === 1 ? "" : "s"}`;
+  return `${Math.round(hours / 24)} game days`;
+}
 
 export class Game {
   private simulation: Simulation;
@@ -68,6 +78,7 @@ export class Game {
   private readonly overlay: HTMLElement;
   private readonly gestures: MapGestures;
   private lastFrameTime = performance.now();
+  private hiddenSince: number | null = null;
   private lastHudRefresh = 0;
   private lastAutosave = performance.now();
   private playing = false;
@@ -90,6 +101,7 @@ export class Game {
       onOpenMenu: () => void this.openCityMenu(),
       onRenameCity: () => this.renameCard.open(this.simulation.world.cityName, (name) => this.renameCity(name)),
       onCycleSpeed: () => this.cycleSpeed(),
+      onShowProblem: (kind) => this.showProblemBuildings(kind),
     });
     this.dock = new Dock(overlay, {
       onToolChosen: (tool) => this.chooseTool(tool),
@@ -176,8 +188,14 @@ export class Game {
     window.visualViewport?.addEventListener("resize", () => this.view.resize());
     new ResizeObserver(() => this.view.resize()).observe(this.view.canvas);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") void this.autosave();
+      if (document.visibilityState === "hidden") {
+        this.hiddenSince ??= Date.now();
+        void this.autosave();
+        return;
+      }
+      this.returnFromBackground();
     });
+    window.addEventListener("pageshow", () => this.returnFromBackground());
     window.addEventListener("pagehide", () => void this.autosave());
     this.setPlaying(false);
     void this.menu.openStart();
@@ -214,6 +232,8 @@ export class Game {
         ? proposeCityGate(roads, { x: to[0], z: to[1] }, currentGate)
         : toolId === "slip-roads"
           ? proposeSlipRoads(roads, { x: to[0], z: to[1] })
+          : toolId === "slip-lane"
+            ? proposeBranchLane(roads, planBranchLanePath(roads, { x: from[0], z: from[1] }, { x: to[0], z: to[1] }), tool.costUsd)
           : toolId === "bridge" || toolId === "tunnel"
             ? proposeStructureOverRoad(roads, path, toolId, tool.costUsd)
           : proposeUpgrade(roads, path, toolId === "add-pavement" ? "pavement" : toolId === "add-parking-lanes" ? "parking" : "widen");
@@ -372,6 +392,33 @@ export class Game {
     return { ...this.frameTimings, pixelRatio: this.view.quality.pixelRatio, drawCalls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures, vehicles: this.simulation.traffic.vehicles.vehicles.length, pedestrians: this.simulation.traffic.pedestrians.pedestrians.length };
   }
 
+  private problemTour: { kind: ProblemKind; index: number } | null = null;
+
+  private showProblemBuildings(kind: ProblemKind): void {
+    const ids = problemBuildingIds(this.simulation.life, kind);
+    if (ids.length === 0) {
+      this.clearProblemBuildings();
+      this.toaster.show(`No ${PROBLEM_NOUNS[kind]} right now.`);
+      return;
+    }
+    const index = this.problemTour?.kind === kind ? (this.problemTour.index + 1) % ids.length : 0;
+    this.problemTour = { kind, index };
+    const buildings = ids.map((id) => this.simulation.buildings.get(id)).filter((building): building is Building => building !== undefined);
+    const focus = buildings[index];
+    if (!focus) return;
+    this.view.buildings.showBlockers([focus, ...buildings.filter((building) => building !== focus)], PROBLEM_HIGHLIGHT_COLOUR);
+    const centre = buildingCentre(focus);
+    const camera = this.view.cameraRig.snapshot();
+    this.view.cameraRig.restore({ ...camera, targetX: centre.x, targetZ: centre.z, viewHeightMetres: Math.min(camera.viewHeightMetres, PROBLEM_VIEW_HEIGHT_METRES) });
+    this.toaster.show(`${index + 1} of ${ids.length} ${PROBLEM_NOUNS[kind]}: ${definitionOf(focus.typeId).name}.${ids.length > 1 ? " Tap Show again for the next." : ""}`);
+  }
+
+  private clearProblemBuildings(): void {
+    if (!this.problemTour) return;
+    this.problemTour = null;
+    this.view.buildings.showBlockers([]);
+  }
+
   private frame = (now: number): void => {
     const deltaSeconds = Math.min(0.1, (now - this.lastFrameTime) / 1000);
     const frameGapMs = now - this.lastFrameTime;
@@ -528,11 +575,30 @@ export class Game {
     this.toaster.show(`Welcome to ${world.cityName}. Start by building roads.`);
   }
 
+  private returnFromBackground(): void {
+    if (document.visibilityState !== "visible" || this.hiddenSince === null) return;
+    const awaySeconds = (Date.now() - this.hiddenSince) / 1000;
+    this.hiddenSince = null;
+    if (!this.playing) return;
+    const awayMinutes = this.simulation.catchUpTimeAway(awaySeconds);
+    this.afterTimeAway(awayMinutes);
+    if (awayMinutes > 0) this.toaster.show(`${describeTimeAway(awayMinutes)} passed while you were away.`);
+  }
+
+  private afterTimeAway(awayMinutes: number): void {
+    if (awayMinutes <= 0) return;
+    this.lastFrameTime = performance.now();
+    this.refreshTreeClearance();
+    this.refreshHud();
+  }
+
   private async continueLatest(): Promise<void> {
     const latest = await this.storage.mostRecent(["auto", ...NAMED_SLOT_IDS]);
     if (!latest) return this.startNewGame();
     this.activateWorld(latest.world);
-    this.toaster.show(`Welcome back to ${latest.world.cityName}.`);
+    const awayMinutes = this.simulation.catchUpTimeAway((Date.now() - new Date(latest.savedAtIso).getTime()) / 1000);
+    this.afterTimeAway(awayMinutes);
+    this.toaster.show(`Welcome back to ${latest.world.cityName}.${awayMinutes > 0 ? ` ${describeTimeAway(awayMinutes)} passed while you were away.` : ""}`);
   }
 
   private async loadSlot(slotId: SlotId): Promise<void> {
@@ -621,6 +687,7 @@ export class Game {
   private handleMapTap(screenX: number, screenY: number): void {
     if (this.roadTools.tool || this.buildingTools.isActive) return;
     this.closeReport();
+    this.clearProblemBuildings();
     if (this.buildingTools.inspectAt(screenX, screenY)) {
       this.roadTools.closeInspector();
       return;

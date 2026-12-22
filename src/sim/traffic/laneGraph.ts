@@ -23,6 +23,7 @@ import {
   isFootpath,
 } from "../roads/roadTypes";
 import { tileElevationAt } from "../roads/structures";
+import { branchLaneOf, branchLanePath, facesBranch, type BranchLane } from "../roads/branchLanes";
 import { PARKING_BAY_LENGTH_METRES, PARKING_LANE_WIDTH_METRES, VEHICLE_DIMENSIONS } from "../units";
 import { findHighwayConnections, rampSegments, type Carriageway, type RampRole } from "../highway/highwayLayout";
 import { appendPoints, arcPoints, cubicBezierPoints, minimumDistanceBetween, offsetPoint, PolylinePath, rightOf, type PathPoint, type PathSample } from "./pathGeometry";
@@ -367,12 +368,22 @@ class LaneGraphBuilder {
 
   private buildTileLinks(tile: RoadTile): void {
     const centre = roadCentreOf(this.view, tile);
+    const branch = tile.slipSide !== undefined ? branchLaneOf(this.view, tile) : null;
+    if (branch) {
+      this.buildBranchLane(branch);
+      return;
+    }
     const layout = layoutTile(this.view, tile);
     if (layout.shape === "straight" && tile.uTurn && !layout.section.oneWay) this.buildUTurnGap(layout, centre);
     else if (layout.shape === "straight") this.buildStraight(layout, centre);
     else if (layout.shape === "arc-corner") this.buildCorner(layout, centre);
     else if (layout.shape === "dead-end") this.buildDeadEnd(layout, centre);
     else this.buildJunction(layout, centre);
+  }
+
+  private buildBranchLane(branch: BranchLane): void {
+    const turn: TurnKind = branch.exit === branch.sideSign > 0 ? "right" : "left";
+    this.addLink(branch.tile, branchLanePath(branch), SPEED_LIMIT_METRES_PER_SECOND[branch.parent.kind], 0, 1, turn, `${roadKey(branch.tile)}:branch`, null);
   }
 
   private upstreamSection(tile: RoadTile, travel: Direction): CrossSection {
@@ -600,6 +611,7 @@ class LaneGraphBuilder {
     const along = stepVector(travel);
     const right = rightOf(along);
     const bayLateral = side * (section.carriagewayHalf - PARKING_LANE_WIDTH_METRES / 2);
+    if (facesBranch(this.view, layout.tile, { x: right.x * side, z: right.z * side })) return;
     for (const arm of layout.arms) {
       if (arm.parkingBuildOut || arm.end - arm.start < PARKING_BAY_LENGTH_METRES - 0.1) continue;
       const sign = arm.direction === travel ? 1 : -1;

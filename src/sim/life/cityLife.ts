@@ -722,3 +722,38 @@ export function advanceOccupancy(buildings: Building[], assessment: CityLifeAsse
   }
   return changed;
 }
+
+export type ProblemKind = "homes-no-road" | "homes-unattractive" | "homes-no-parking" | "work-no-road" | "work-hard-to-reach";
+
+export const PROBLEM_NOUNS: Record<ProblemKind, string> = {
+  "homes-no-road": "homes with no road at the door",
+  "homes-unattractive": "homes people don't want yet",
+  "homes-no-parking": "homes with no parking nearby",
+  "work-no-road": "workplaces with no road at the door",
+  "work-hard-to-reach": "workplaces that are hard to reach",
+};
+
+const HELD_BACK_CITYWIDE: Array<LifeBlocker | null> = ["no-power", "no-water", "no-jobs", "jobs-full"];
+
+function hasProblem(life: BuildingLife, kind: ProblemKind): boolean {
+  if (!life.complete) return false;
+  switch (kind) {
+    case "homes-no-road":
+      return life.role === "home" && !life.roadAccess;
+    case "homes-unattractive":
+      return life.role === "home" && life.roadAccess && !HELD_BACK_CITYWIDE.includes(life.blocker) && life.target < life.capacity && life.occupants < life.capacity;
+    case "homes-no-parking":
+      return life.role === "home" && life.nearbyBayIds.length === 0 && !life.privateParking;
+    case "work-no-road":
+      return life.role === "work" && !life.roadAccess;
+    case "work-hard-to-reach":
+      return life.role === "work" && life.roadAccess && workplaceStaffingShare(life) < 0.999 && life.occupants < life.capacity;
+  }
+}
+
+export function problemBuildingIds(assessment: Pick<CityLifeAssessment, "byBuilding">, kind: ProblemKind): number[] {
+  return [...assessment.byBuilding.values()]
+    .filter((life) => hasProblem(life, kind))
+    .sort((first, second) => second.capacity - second.occupants - (first.capacity - first.occupants) || first.buildingId - second.buildingId)
+    .map((life) => life.buildingId);
+}

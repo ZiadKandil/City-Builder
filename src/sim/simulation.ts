@@ -26,6 +26,8 @@ export const SIMULATION_STEP_SECONDS = 0.1;
 const MAX_STEPS_PER_ADVANCE = 20;
 const TRAFFIC_STATISTICS_INTERVAL_SECONDS = 1;
 const MAXIMUM_CATCH_UP_HOURS = 24;
+const MAXIMUM_AWAY_GAME_MINUTES = 30 * 24 * 60;
+const MINIMUM_AWAY_REAL_SECONDS = 5;
 const BACKGROUND_METRES_PER_VISITOR_CAR = 450;
 const MAXIMUM_BACKGROUND_CARS = 30;
 const JOBS_PER_ERRAND_VEHICLE = 40;
@@ -369,6 +371,26 @@ export class Simulation {
 
   setSpeed(speed: GameSpeed): void {
     this.world.speed = speed;
+  }
+
+  catchUpTimeAway(realSeconds: number): number {
+    if (this.world.speed === 0 || !(realSeconds >= MINIMUM_AWAY_REAL_SECONDS)) return 0;
+    const awayMinutes = Math.min(realSeconds * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED * this.world.speed, MAXIMUM_AWAY_GAME_MINUTES);
+    const target = this.world.elapsedGameMinutes + awayMinutes;
+    while (this.world.elapsedGameMinutes < target) {
+      const previousMinutes = this.world.elapsedGameMinutes;
+      this.world.elapsedGameMinutes = Math.min(target, previousMinutes + MAXIMUM_CATCH_UP_HOURS * 60);
+      this.announceCompletions(previousMinutes);
+      const hour = Math.floor(this.world.elapsedGameMinutes / 60);
+      if (hour !== this.lifeHour) {
+        const hours = Math.min(MAXIMUM_CATCH_UP_HOURS, hour - this.lifeHour);
+        this.lifeHour = hour;
+        this.refreshLife(hours);
+      }
+    }
+    this.accumulatedSeconds = 0;
+    this.warmUpTraffic();
+    return awayMinutes;
   }
 
   advance(realSeconds: number): number {

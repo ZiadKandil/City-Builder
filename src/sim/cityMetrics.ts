@@ -87,20 +87,28 @@ const OPEN_JOB_EXPLANATIONS: Record<OpenJobReason, string> = {
   hiring: "they are hiring right now.",
 };
 
-function reasonLines<Reason extends string>(tally: Partial<Record<Reason, number>> | undefined, explanations: Record<Reason, string>, noun: string, most: number): string[] {
+function reasonEntries<Reason extends string>(tally: Partial<Record<Reason, number>> | undefined, explanations: Record<Reason, string>, noun: string, most: number): Array<{ reason: Reason; text: string }> {
   return (Object.entries(tally ?? {}) as Array<[Reason, number]>)
     .filter(([, count]) => Math.round(count) > 0)
     .sort((first, second) => second[1] - first[1])
     .slice(0, most)
-    .map(([reason, count]) => `${Math.round(count).toLocaleString("en-US")} ${noun} because ${explanations[reason]}`);
+    .map(([reason, count]) => ({ reason, text: `${Math.round(count).toLocaleString("en-US")} ${noun} because ${explanations[reason]}` }));
+}
+
+export function vacantHomeReasons(statistics: Pick<CityStatistics, "vacantHomesBy">, most = 2): Array<{ reason: VacantHomeReason; text: string }> {
+  return reasonEntries(statistics.vacantHomesBy, VACANT_HOME_EXPLANATIONS, "empty", most);
+}
+
+export function openJobReasons(statistics: Pick<CityStatistics, "openJobsBy">, most = 2): Array<{ reason: OpenJobReason; text: string }> {
+  return reasonEntries(statistics.openJobsBy, OPEN_JOB_EXPLANATIONS, "open", most);
 }
 
 export function vacantHomeLines(statistics: Pick<CityStatistics, "vacantHomesBy">, most = 2): string[] {
-  return reasonLines(statistics.vacantHomesBy, VACANT_HOME_EXPLANATIONS, "empty", most);
+  return vacantHomeReasons(statistics, most).map((entry) => entry.text);
 }
 
 export function openJobLines(statistics: Pick<CityStatistics, "openJobsBy">, most = 2): string[] {
-  return reasonLines(statistics.openJobsBy, OPEN_JOB_EXPLANATIONS, "open", most);
+  return openJobReasons(statistics, most).map((entry) => entry.text);
 }
 
 export function commuteText(statistics: Pick<CityStatistics, "commuteWalkPercent" | "commuteCarPercent" | "commuteMetroPercent" | "commuteBusPercent"> & Partial<Pick<CityStatistics, "commuteRailPercent">>): string {

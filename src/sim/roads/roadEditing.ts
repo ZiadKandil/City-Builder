@@ -4,6 +4,7 @@ import { cityGatePillarRectangles } from "./cityGateLayout";
 import { canShiftJunction, canShiftRoad, junctionSpacingProblem, layoutTile, neighbourOf, parkingBaysOf, type RoadView } from "./roadLayout";
 import { OverlayRoadView, type RoadChanges } from "./roadNetwork";
 import { crossingRows, type UnderpassKind } from "./underpass";
+import { branchParentProblem, parentTravelFor } from "./branchLanes";
 import { kindOfLevel, levelOfKind, rampFootOutward, STRUCTURE_NAMES, STRUCTURE_RAMP_TILES, structureIdFor, structureLevelOf, structureMembers, type StructureKind } from "./structures";
 import { findTool } from "../catalog";
 import { connectionFromTile, connectionsTooClose, HIGHWAY_CONNECTION_SPACING_TILES, HIGHWAY_FIRST_ROW, HIGHWAY_LAST_ROW, highwayDirectionFromRow, isHighwayConnection, isHighwayRow, NORTH_CONNECTION_ROW, SOUTH_CONNECTION_ROW } from "../highway/highwayLayout";
@@ -18,6 +19,7 @@ import {
   NORTH,
   SOUTH,
   EAST,
+  WEST,
   oppositeDirection,
   reachInTiles,
   ROAD_KIND_RANK,
@@ -884,6 +886,69 @@ export function proposeRoad(view: RoadView, requestedPath: TileCoordinate[], spe
   return finishProposal(view, changes, costUsd, path.length, title, `${path.length} tile${path.length === 1 ? "" : "s"}`, "This road is already here.");
 }
 
+export const BRANCH_LANE_TITLE = "Slip Lane";
+
+export function planBranchLanePath(view: RoadView, start: TileCoordinate, end: TileCoordinate): TileCoordinate[] {
+  const besideEastWestRoad = [NORTH, SOUTH].some((direction) => view.get(start.x + DIRECTION_STEP[direction].dx, start.z + DIRECTION_STEP[direction].dz)?.connections === (EAST | WEST));
+  const besideNorthSouthRoad = [EAST, WEST].some((direction) => view.get(start.x + DIRECTION_STEP[direction].dx, start.z + DIRECTION_STEP[direction].dz)?.connections === (NORTH | SOUTH));
+  if (besideEastWestRoad === besideNorthSouthRoad) return planPath(start, end);
+  const corner = besideEastWestRoad ? { x: end.x, z: start.z } : { x: start.x, z: end.z };
+  if (corner.x === start.x && corner.z === start.z) return planPath(start, end);
+  return [...planPath(start, corner), ...planPath(corner, end).slice(1)];
+}
+
+export function proposeBranchLane(view: RoadView, path: TileCoordinate[], costPerTileUsd: number): RoadProposal {
+  const title = BRANCH_LANE_TITLE;
+  const refuse = (reason: string, blockers: RoadTile[] = []) => refusedProposal(title, path.length, reason, blockers);
+  if (path.length < 2) return refuse("Start beside a straight road, drag a little along it, then away to where the slip lane should join another road.");
+  const start = path[0];
+  if (view.get(start.x, start.z)) return refuse("Start the slip lane on empty ground right beside a road.");
+  const far = directionBetween(start, path[1]);
+  let side: Direction | null = null;
+  let problem: string | null = null;
+  for (const candidate of DIRECTIONS) {
+    if ((candidate === NORTH || candidate === SOUTH) === (far === NORTH || far === SOUTH)) continue;
+    const step = DIRECTION_STEP[candidate];
+    const parent = view.get(start.x + step.dx, start.z + step.dz);
+    if (!parent) continue;
+    const issue = branchParentProblem(view, parent, oppositeDirection(candidate));
+    if (!issue) {
+      side = candidate;
+      break;
+    }
+    problem ??= issue;
+  }
+  if (side === null) return refuse(problem ?? "Start the slip lane right beside a straight street or avenue, then drag along it.");
+  const last = path[path.length - 1];
+  const lastTile = view.get(last.x, last.z);
+  if (!lastTile || isFootpath(lastTile)) return refuse("Keep dragging until the slip lane meets another road, so its traffic has somewhere to go.");
+  const crossed = path.slice(1, -1).map((coordinate) => view.get(coordinate.x, coordinate.z)).filter((tile): tile is RoadTile => !!tile);
+  if (crossed.length > 0) return refuse("A slip lane cannot cross other roads. Stop it at the first road it meets.", crossed);
+  const sideStep = DIRECTION_STEP[side];
+  const parent = view.get(start.x + sideStep.dx, start.z + sideStep.dz)!;
+  const flow = parentTravelFor(parent, oppositeDirection(side))!;
+  const exit = far === flow.travel;
+  const base = proposeRoad(view, path, { kind: "small-street", parking: false, pavement: false, lanesPerDirection: 1, costPerTileUsd });
+  if (!base.valid) return { ...base, title };
+  const changes = base.changes;
+  const behind = oppositeDirection(far);
+  const branchTile = changes.get(tileKey(start.x, start.z));
+  if (!branchTile) return refuse("Start the slip lane on empty ground right beside a road.");
+  if (branchTile.connections & behind) {
+    branchTile.connections &= ~behind;
+    const behindStep = DIRECTION_STEP[behind];
+    changes.delete(tileKey(start.x + behindStep.dx, start.z + behindStep.dz));
+  }
+  branchTile.slipSide = side;
+  path.slice(0, -1).forEach((coordinate, index) => {
+    const tile = changes.get(tileKey(coordinate.x, coordinate.z));
+    if (!tile) return;
+    tile.oneWayFrom = exit ? (index === 0 ? behind : directionBetween(coordinate, path[index - 1])) : directionBetween(coordinate, path[index + 1]);
+  });
+  const summary = `${exit ? "Exit" : "Entry"} · ${path.length - 1} tile${path.length === 2 ? "" : "s"}`;
+  return finishProposal(view, changes, base.costUsd, path.length - 1, title, summary, "This slip lane is already here.");
+}
+
 function directionToward(from: TileCoordinate, to: TileCoordinate): Direction | null {
   return DIRECTIONS.find((direction) => DIRECTION_STEP[direction].dx === to.x - from.x && DIRECTION_STEP[direction].dz === to.z - from.z) ?? null;
 }
@@ -1086,7 +1151,9 @@ export interface OrderedStretch {
 }
 
 export function orderedStretch(view: RoadView, tile: RoadTile): OrderedStretch | null {
-  const members = connectedRoadTiles(view, tile).map((coordinate) => view.get(coordinate.x, coordinate.z)!).filter(Boolean);
+  const members = connectedRoadTiles(view, tile)
+    .map((coordinate) => view.get(coordinate.x, coordinate.z)!)
+    .filter((member) => !!member && (member.slipSide === undefined || member === tile));
   const inside = new Set(members.map((member) => tileKey(member.x, member.z)));
   const pointsInside = (member: RoadTile, direction: Direction) => {
     const step = DIRECTION_STEP[direction];
@@ -1120,7 +1187,7 @@ export function oneWayProblem(view: RoadView, stretch: OrderedStretch): string |
   for (const [endTile, outward] of [[firstTile, stretch.entryArms[0]], [lastTile, stretch.lastExit]] as const) {
     const step = DIRECTION_STEP[outward];
     const beyond = view.get(endTile.x + step.dx, endTile.z + step.dz);
-    if (!beyond || armDirections(beyond.connections).length < 3) return "A one-way street has to join a junction at both ends.";
+    if (!beyond || (armDirections(beyond.connections).length < 3 && beyond.slipSide === undefined)) return "A one-way street has to join a junction at both ends.";
   }
   return null;
 }
@@ -1154,7 +1221,7 @@ function dropBrokenOneWays(view: RoadView, changes: RoadChanges): void {
   }
   const checked = new Set<string>();
   for (const candidate of candidates.values()) {
-    if (checked.has(tileKey(candidate.x, candidate.z))) continue;
+    if (checked.has(tileKey(candidate.x, candidate.z)) || candidate.slipSide !== undefined) continue;
     const stretch = armDirections(candidate.connections).length === 2 ? orderedStretch(overlay, candidate) : null;
     const members = stretch ? stretch.tiles : [candidate];
     for (const member of members) checked.add(tileKey(member.x, member.z));

@@ -1,7 +1,7 @@
 import { isHighwayRow } from "../sim/highway/highwayLayout";
 import { isStructureTile, kindOfLevel, structureLevelOf, structureMembers, STRUCTURE_NAMES, topmostTileAt } from "../sim/roads/structures";
 import { findTool, formatSignedUsd, formatUsd, type ToolDefinition } from "../sim/catalog";
-import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
+import { parkingBaysChange, planPath, proposeCityGate, proposeCityGateRemoval, proposeDemolish, proposeRoad, proposeSlipRoads, proposeTrafficControl, proposeTrafficControlRemoval, proposeStructure, proposeStructureOverRoad, pathFollowsRoad, proposeStructureRemoval, hasTrafficControl, TRAFFIC_CONTROLS, proposeUpgrade, connectedRoadTiles, continuesStraightFrom, oneWayStateOf, proposeOneWay, proposeOneWayAt, proposeBranchLane, planBranchLanePath, extensionSpec, UPGRADE_COST_PER_TILE_USD, type RoadBuildSpec, type RoadProposal, type TileCoordinate, type TrafficControl } from "../sim/roads/roadEditing";
 import { OverlayRoadView } from "../sim/roads/roadNetwork";
 import { parkingBaysOf } from "../sim/roads/roadLayout";
 import { armDirections, describeLanes, isFootpath, tileCentre, ROAD_KIND_LABELS, roadKey, tileKey, type RoadKind, type RoadTile } from "../sim/roads/roadTypes";
@@ -60,6 +60,7 @@ const CONTROL_ACTION_LABELS: Record<TrafficControl, string> = {
 };
 
 const EXTEND_TOOL_ID = "extend-road";
+const SLIP_LANE_TOOL_ID = "slip-lane";
 const RAIL_TOOL_ID = "rail";
 const RAIL_EXTEND_HINT = "Drag from the end of the railway outwards to extend it.";
 
@@ -97,7 +98,7 @@ export interface RoadToolContext {
 type Phase = "idle" | "dragging" | "previewing";
 
 export function isRoadTool(tool: ToolDefinition): boolean {
-  return tool.id in ROAD_TOOL_SPECS || tool.id in UNDERPASS_TOOLS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road" || tool.id === RAIL_TOOL_ID;
+  return tool.id === SLIP_LANE_TOOL_ID || tool.id in ROAD_TOOL_SPECS || tool.id in UNDERPASS_TOOLS || tool.id === EXTEND_TOOL_ID || tool.id in UPGRADE_TOOLS || TAP_TOOLS.has(tool.id) || tool.id === "remove-road" || tool.id === RAIL_TOOL_ID;
 }
 
 export class RoadTools {
@@ -216,6 +217,7 @@ export class RoadTools {
     const network = this.context.simulation().roads;
     const path = planPath(this.dragStart, this.dragEnd);
     if (tool.id === EXTEND_TOOL_ID && this.extendProfile) return proposeRoad(network, path, this.extendProfile);
+    if (tool.id === SLIP_LANE_TOOL_ID) return proposeBranchLane(network, planBranchLanePath(network, this.dragStart, this.dragEnd), tool.costUsd);
     const underpass = UNDERPASS_TOOLS[tool.id];
     if (underpass) {
       const continued = continuesStraightFrom(network, path);
@@ -656,6 +658,7 @@ function firstUseHint(toolId: string): string {
   if (toolId === "roundabout") return "Tap any junction. The ring grows to fit the roads, with one lane per lane of the widest road.";
   if (toolId === "u-turn") return "Tap a straight piece of any two-way road. On avenues it opens the median.";
   if (toolId === "one-way") return "Tap a street between two junctions. Tap again to flip it, a third time to make it two-way.";
+  if (toolId === SLIP_LANE_TOOL_ID) return "Start on the ground right beside a straight road, drag a tile or two along it, then away until you reach another road. Drag in the direction traffic flows on that side to make an exit; drag against it to make an entry that merges in.";
   if (toolId === "slip-roads") return "Tap the highway where you want an exit and an entrance.";
   if (toolId === "city-gate") return "Tap a straight road, ideally the avenue from the highway.";
   if (toolId === "footpath") return "Drag a path for people on foot, on its own or up to a road. Stop beside a road: walkers step onto its pavement. Buildings can face a footpath.";

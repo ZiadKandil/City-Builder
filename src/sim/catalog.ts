@@ -56,6 +56,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "traffic-light", category: "traffic", unlocked: true, name: "Traffic Light", costUsd: 4500, costUnit: "each", upkeepMonthlyUsd: 25 }),
   tool({ id: "crosswalk", category: "traffic", unlocked: true, name: "Crosswalk", costUsd: 400, costUnit: "each", upkeepMonthlyUsd: 2 }),
   tool({ id: "u-turn", category: "traffic", unlocked: true, name: "U-Turn", costUsd: 2500, costUnit: "each", upkeepMonthlyUsd: 8 }),
+  tool({ id: "slip-lane", category: "traffic", unlocked: true, name: "Slip Lane", costUsd: 900, costUnit: "tile", upkeepMonthlyUsd: 5 }),
   tool({ id: "one-way", category: "traffic", unlocked: true, name: "One-Way", costUsd: 150, costUnit: "each", upkeepMonthlyUsd: 1 }),
   tool({ id: "parking-lot", category: "traffic", unlocked: true, name: "Parking Lot", costUsd: 65000, costUnit: "each", upkeepMonthlyUsd: 450, parkingBays: 52, footprintTiles: { width: 2, depth: 2 }, influenceRadiusTiles: 12 }),
   tool({ id: "parking-garage", category: "traffic", unlocked: true, name: "Parking Garage", costUsd: 18000000, costUnit: "each", upkeepMonthlyUsd: 12000, parkingBays: 720, footprintTiles: { width: 2, depth: 3 }, influenceRadiusTiles: 18 }),

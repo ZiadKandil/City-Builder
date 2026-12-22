@@ -1,5 +1,6 @@
 import { formatSignedUsd, formatUsd } from "../sim/catalog";
-import { commuteText, openJobLines, vacantHomeLines } from "../sim/cityMetrics";
+import { commuteText, openJobReasons, vacantHomeReasons } from "../sim/cityMetrics";
+import type { ProblemKind } from "../sim/life/cityLife";
 import type { CityStatistics, GameSpeed } from "../sim/worldState";
 import { createElement, escapeHtml, formatCount, onPress, setTextIfChanged } from "./dom";
 import { icon, ICONS } from "./icons";
@@ -24,7 +25,13 @@ export interface HudHandlers {
   onOpenMenu: () => void;
   onRenameCity: () => void;
   onCycleSpeed: () => void;
+  onShowProblem: (kind: ProblemKind) => void;
 }
+
+type BriefLine = string | { text: string; show: ProblemKind | null };
+
+const VACANT_HOME_PROBLEMS: Partial<Record<string, ProblemKind>> = { "no-road": "homes-no-road", appeal: "homes-unattractive" };
+const OPEN_JOB_PROBLEMS: Partial<Record<string, ProblemKind>> = { "no-road": "work-no-road", "hard-to-reach": "work-hard-to-reach" };
 
 type ChipKey = "city" | "date" | "rank" | "money" | "population" | "jobs" | "parking" | "happiness";
 
@@ -160,11 +167,21 @@ export class Hud {
   private renderBrief(key: ChipKey): void {
     if (!this.snapshot) return;
     const { title, lines } = this.describe(key, this.snapshot);
-    const html = `<strong>${escapeHtml(title)}</strong>${lines.map((line) => `<span>${escapeHtml(line)}</span>`).join("")}`;
-    if (this.brief.innerHTML !== html) this.brief.innerHTML = html;
+    const html = `<strong>${escapeHtml(title)}</strong>${lines.map((line) => (typeof line === "string" || !line.show ? `<span>${escapeHtml(typeof line === "string" ? line : line.text)}</span>` : `<span class="brief-line-with-action">${escapeHtml(line.text)} <button class="brief-show" data-problem="${line.show}" data-testid="brief-show-${line.show}">Show</button></span>`)).join("")}`;
+    if (this.brief.innerHTML !== html) {
+      this.brief.innerHTML = html;
+      this.brief.querySelectorAll<HTMLButtonElement>(".brief-show").forEach((button) => {
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (this.briefHideTimer !== null) window.clearTimeout(this.briefHideTimer);
+          this.briefHideTimer = null;
+          this.handlers.onShowProblem(button.dataset.problem as ProblemKind);
+        });
+      });
+    }
   }
 
-  private describe(key: ChipKey, snapshot: HudSnapshot): { title: string; lines: string[] } {
+  private describe(key: ChipKey, snapshot: HudSnapshot): { title: string; lines: BriefLine[] } {
     const statistics = snapshot.statistics;
     switch (key) {
       case "city":
@@ -188,7 +205,7 @@ export class Hud {
         const utilities = statistics.housingCapacity > 0 ? [`Water ${Math.round(statistics.waterDemand).toLocaleString("en-US")} of ${Math.round(statistics.waterSupply).toLocaleString("en-US")} m³/day · power ${statistics.powerDemand} of ${statistics.powerSupply} MW.`] : [];
         return {
           title: `${statistics.population.toLocaleString("en-US")} residents`,
-          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`, ...(waiting.length > 0 ? waiting : vacantHomeLines(statistics)), ...utilities, ...commute] : ["No homes yet. Build roads, then apartments."],
+          lines: statistics.housingCapacity > 0 ? [`Homes for ${statistics.housingCapacity.toLocaleString("en-US")} · ${vacant.toLocaleString("en-US")} vacant.`, ...(waiting.length > 0 ? waiting : vacantHomeReasons(statistics).map((entry) => ({ text: entry.text, show: VACANT_HOME_PROBLEMS[entry.reason] ?? null }))), ...utilities, ...commute] : ["No homes yet. Build roads, then apartments."],
         };
       }
       case "jobs":
@@ -198,7 +215,7 @@ export class Hud {
             statistics.jobsTotal > 0
               ? [
                   `${(statistics.jobsTotal - statistics.jobsFilled).toLocaleString("en-US")} jobs still open.`,
-                  ...openJobLines(statistics),
+                  ...openJobReasons(statistics).map((entry) => ({ text: entry.text, show: OPEN_JOB_PROBLEMS[entry.reason] ?? null })),
                   statistics.workforce > 0 ? `${Math.round(Math.max(0, ((statistics.workforce - statistics.jobsFilled) / statistics.workforce) * 100))}% of ${statistics.workforce.toLocaleString("en-US")} workers are unemployed.` : "Workers come from the homes you build.",
                 ]
               : ["No workplaces yet. Shops, offices and factories add jobs."],
@@ -212,7 +229,7 @@ export class Hud {
                   `Street parking ${(statistics.parkingStreetBays ?? 0).toLocaleString("en-US")} bays · lots and garages ${Math.max(0, statistics.parkingTotal - (statistics.parkingStreetBays ?? 0)).toLocaleString("en-US")} spaces.`,
                   `People need about ${statistics.parkingDemand.toLocaleString("en-US")} spaces at busy times.`,
                   statistics.circlingDrivers > 0 ? `${statistics.circlingDrivers} drivers are circling, looking for a space.` : "Drivers park in bays near where they are going.",
-                  ...(statistics.homesWithoutParking > 0 ? [`${statistics.homesWithoutParking} home${statistics.homesWithoutParking === 1 ? " has" : "s have"} no parking nearby.`] : []),
+                  ...(statistics.homesWithoutParking > 0 ? [{ text: `${statistics.homesWithoutParking} home${statistics.homesWithoutParking === 1 ? " has" : "s have"} no parking nearby.`, show: "homes-no-parking" as ProblemKind }] : []),
                 ]
               : ["No parking yet. Add parking lanes so people can drive."],
         };

@@ -220,6 +220,18 @@ body.in-game .ui-layer > * {
   color: var(--text-dim);
 }
 
+.chip-brief .brief-show {
+  margin-left: 6px;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  background: #ffb020;
+  color: #1b1b1b;
+  font: inherit;
+  font-weight: 600;
+  pointer-events: auto;
+}
+
 .dock {
   position: absolute;
   left: 0;
