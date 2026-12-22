@@ -3,7 +3,7 @@ import { mergePainted, paintGeometry } from "../geometryKit";
 import { VEHICLE_DIMENSIONS } from "../../sim/units";
 import type { VehicleKind } from "../../sim/traffic/vehicles";
 
-export const LAMP_ROLE = { brake: 0, leftIndicator: 1, rightIndicator: 2, headlight: 3, signalRed: 0, signalAmber: 1, signalGreen: 2, walkRed: 3, walkGreen: 4 } as const;
+export const LAMP_ROLE = { brake: 0, leftIndicator: 1, rightIndicator: 2, headlight: 3, beaconRed: 4, beaconBlue: 5, signalRed: 0, signalAmber: 1, signalGreen: 2, walkRed: 3, walkGreen: 4 } as const;
 
 const PAINT = 0xffffff;
 const GLASS = 0x26303a;
@@ -29,9 +29,16 @@ const SHAPES: Record<VehicleKind, VehicleShape> = {
   bus: { bodyBottom: 0.4, bodyTop: 1.25, cabinTop: 3.0, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.5 },
   "school-bus": { bodyBottom: 0.45, bodyTop: 1.3, cabinTop: 2.9, cabinStart: -0.5, cabinEnd: 0.38, cabinInset: 0.02, wheelRadius: 0.5 },
   ambulance: { bodyBottom: 0.4, bodyTop: 1.2, cabinTop: 2.7, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.4 },
+  "fire-truck": { bodyBottom: 0.5, bodyTop: 1.4, cabinTop: 2.95, cabinStart: -0.5, cabinEnd: 0.5, cabinInset: 0.02, wheelRadius: 0.5 },
+  "police-car": { bodyBottom: 0.3, bodyTop: 0.95, cabinTop: 1.45, cabinStart: -0.32, cabinEnd: 0.2, cabinInset: 0.1, wheelRadius: 0.33 },
 };
 
-export const FIXED_LIVERY_KINDS: readonly VehicleKind[] = ["bus", "school-bus", "ambulance"];
+export const FIXED_LIVERY_KINDS: readonly VehicleKind[] = ["bus", "school-bus", "ambulance", "fire-truck", "police-car"];
+const FIRE_RED = 0xc8231c;
+const FIRE_CHROME = 0xd9dcdf;
+const LADDER_GREY = 0xb5b9bd;
+const POLICE_BLUE = 0x1d3a6e;
+const POLICE_WHITE = 0xf4f5f6;
 const BUS_LIVERY = 0x2f6db5;
 const SCHOOL_BUS_YELLOW = 0xf2b134;
 const AMBULANCE_WHITE = 0xf6f6f3;
@@ -90,6 +97,31 @@ export function buildVehicleBodyGeometry(kind: VehicleKind): BufferGeometry {
     parts.push(box(1.2, 1.2, 0.04, -cabLength / 2, shape.bodyTop + 0.85, -width / 2 - 0.01, AMBULANCE_STRIPE));
     parts.push(box(0.35, 0.22, width - 0.4, length / 2 - cabLength - 0.3, shape.cabinTop + 0.11, 0, AMBULANCE_BEACON));
     parts.push(box(length - 0.2, 0.2, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
+  } else if (kind === "fire-truck") {
+    const cabLength = 2.2;
+    parts.push(box(cabLength, shape.cabinTop - shape.bodyBottom, width, length / 2 - cabLength / 2, (shape.bodyBottom + shape.cabinTop) / 2, 0, FIRE_RED));
+    parts.push(box(0.06, 0.8, width - 0.3, length / 2 + 0.005, shape.cabinTop - 0.6, 0, GLASS));
+    parts.push(box(0.9, 0.7, width + 0.02, length / 2 - 0.8, shape.cabinTop - 0.6, 0, GLASS));
+    const bodyLength = length - cabLength - 0.15;
+    parts.push(box(bodyLength, shape.cabinTop - 0.1 - shape.bodyBottom, width, -length / 2 + bodyLength / 2, (shape.bodyBottom + shape.cabinTop - 0.1) / 2, 0, FIRE_RED));
+    for (const door of [-0.35, 0, 0.35]) {
+      for (const side of [1, -1]) parts.push(box(bodyLength * 0.28, 1.1, 0.04, -length / 2 + bodyLength / 2 + door * bodyLength, shape.bodyTop + 0.35, side * (width / 2 + 0.01), FIRE_CHROME));
+    }
+    parts.push(box(bodyLength + 0.6, 0.12, 0.5, -length / 2 + bodyLength / 2 + 0.3, shape.cabinTop + 0.15, 0.45, LADDER_GREY));
+    parts.push(box(bodyLength + 0.6, 0.12, 0.5, -length / 2 + bodyLength / 2 + 0.3, shape.cabinTop + 0.15, -0.45, LADDER_GREY));
+    parts.push(box(length - 0.2, 0.12, width + 0.04, 0, shape.bodyBottom + 0.25, 0, FIRE_CHROME));
+    parts.push(box(length - 0.2, 0.25, width - 0.4, 0, shape.bodyBottom - 0.05, 0, TRIM));
+  } else if (kind === "police-car") {
+    parts.push(box(length, bodyHeight, width, 0, (shape.bodyBottom + shape.bodyTop) / 2, 0, POLICE_WHITE));
+    parts.push(box(length * 0.5, bodyHeight * 0.55, width + 0.02, -length * 0.02, (shape.bodyBottom + shape.bodyTop) / 2, 0, POLICE_BLUE));
+    const cabinLength = length * (shape.cabinEnd - shape.cabinStart);
+    const cabinCentre = length * (shape.cabinStart + shape.cabinEnd) / 2;
+    const cabinWidth = width - shape.cabinInset * 2;
+    const glassHeight = shape.cabinTop - shape.bodyTop - 0.08;
+    parts.push(box(cabinLength, glassHeight, cabinWidth, cabinCentre, shape.bodyTop + glassHeight / 2, 0, GLASS));
+    parts.push(box(cabinLength - 0.1, 0.08, cabinWidth - 0.04, cabinCentre, shape.cabinTop - 0.04, 0, POLICE_WHITE));
+    parts.push(box(0.12, 0.16, width - 0.3, length / 2 - 0.02, shape.bodyBottom + 0.12, 0, TRIM));
+    parts.push(box(0.12, 0.16, width - 0.3, -length / 2 + 0.02, shape.bodyBottom + 0.12, 0, TRIM));
   } else if (kind === "truck") {
     const cabLength = length * (shape.cabinEnd - shape.cabinStart) + 0.4;
     const cabCentre = length / 2 - cabLength / 2;
@@ -146,6 +178,12 @@ export function buildVehicleLampGeometry(kind: VehicleKind): BufferGeometry {
     parts.push(lampBox(0.06, 0.12, 0.14, rear, lampHeight + 0.16, side * (sideInset + 0.08), indicatorRole));
     parts.push(lampBox(0.06, 0.1, 0.14, front, lampHeight + 0.02, side * (sideInset + 0.08), indicatorRole));
     parts.push(lampBox(0.06, 0.14, 0.32, front, lampHeight - 0.02, side * (sideInset - 0.14), LAMP_ROLE.headlight));
+  }
+  if (kind === "police-car" || kind === "fire-truck") {
+    const roofY = kind === "police-car" ? shape.cabinTop + 0.1 : shape.cabinTop + 0.12;
+    const centre = kind === "police-car" ? length * (shape.cabinStart + shape.cabinEnd) / 2 : length / 2 - 1.1;
+    parts.push(lampBox(0.3, 0.16, width * 0.32, centre, roofY, width * 0.2, kind === "police-car" ? LAMP_ROLE.beaconBlue : LAMP_ROLE.beaconRed));
+    parts.push(lampBox(0.3, 0.16, width * 0.32, centre, roofY, -width * 0.2, LAMP_ROLE.beaconRed));
   }
   if (kind === "ambulance" || kind === "school-bus") {
     const roofY = shape.cabinTop + (kind === "ambulance" ? 0.3 : 0.05);

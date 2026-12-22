@@ -17,6 +17,8 @@ export const VEHICLE_DIMENSIONS = {
   bus: { width: 2.5, length: 11 },
   "school-bus": { width: 2.4, length: 10 },
   ambulance: { width: 2.1, length: 6 },
+  "fire-truck": { width: 2.5, length: 8.5 },
+  "police-car": { width: 1.85, length: 4.8 },
 } as const;
 
 export function tileToMetres(tile: number): number {

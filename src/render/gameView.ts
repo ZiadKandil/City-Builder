@@ -11,6 +11,8 @@ import { BuildingRenderer } from "./buildings/buildingRenderer";
 import { QualityGovernor } from "./qualityGovernor";
 import { RailRenderer } from "./rail/railRenderer";
 import { TerrainRenderer } from "./terrainRenderer";
+import { IncidentRenderer } from "./incidentRenderer";
+import { FlightRenderer } from "./flightRenderer";
 import { groundWaterTime } from "./ground";
 
 
@@ -28,6 +30,8 @@ export class GameView {
   readonly buildings: BuildingRenderer;
   readonly quality: QualityGovernor;
   readonly terrain: TerrainRenderer;
+  readonly incidents: IncidentRenderer;
+  readonly flights: FlightRenderer;
   private readonly ground: Mesh;
 
   constructor(readonly canvas: HTMLCanvasElement, seed: number) {
@@ -53,6 +57,8 @@ export class GameView {
     this.buildings = new BuildingRenderer(this.scene);
     this.traffic = new TrafficRenderer(this.scene);
     this.rail = new RailRenderer(this.scene);
+    this.incidents = new IncidentRenderer(this.scene);
+    this.flights = new FlightRenderer(this.scene);
     this.resize();
   }
 

@@ -1,4 +1,4 @@
-import { landProblemFor } from "../land/landTypes";
+import { landProblemFor, type LandView } from "../land/landTypes";
 import { isHighwayRow } from "../highway/highwayLayout";
 import { cityGatePillarRectangles } from "../roads/cityGateLayout";
 import { rectanglesOverlap, roadFootprint, type Rectangle } from "../roads/roadFootprint";
@@ -235,6 +235,7 @@ function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: n
   const land = world.roads.landView?.() ?? null;
   const landProblem = tiles.map((tile) => landProblemFor(land, tile.x, tile.z)).find((problem) => problem !== null);
   if (landProblem) return refused({ reason: landProblem === "water" ? "Buildings can't stand in water. Build on dry land." : "Buildings can't stand on a mountain slope. Flatten the land first.", blockingBuildings: [], blockingRoads: [] });
+  if (WATERFRONT_TYPES.includes(candidate.typeId) && !backsOntoWater(land, candidate, tiles)) return refused({ reason: "This needs water behind it. Place it on a shore with its back to a lake, river or the sea.", blockingBuildings: [], blockingRoads: [] });
   const roadsOnLot = tiles.flatMap((tile) => [world.roads.get(tile.x, tile.z), world.roads.getAt?.(tile.x, tile.z, 1)]).filter((tile): tile is RoadTile => !!tile);
   if (world.rails && tiles.some((tile) => world.rails!.get(tile.x, tile.z))) return refused({ reason: "A railway runs here. Build beside it instead.", blockingBuildings: [], blockingRoads: [] });
   if (roadsOnLot.length > 0) return refused({ reason: "A road is in the way. Move it next to the road instead.", blockingBuildings: [], blockingRoads: roadsOnLot });
@@ -251,6 +252,24 @@ function assessPlacement(world: PlacementWorld, candidate: Building, ignoreId: n
   const gateBlockers = nearbyRoads.filter((road) => road.cityGate && cityGatePillarRectangles(road).some((pillar) => rectanglesOverlap(pillar, lot)));
   if (gateBlockers.length > 0) return refused({ reason: "The City Gate stands here.", blockingBuildings: [], blockingRoads: gateBlockers });
   return { problem: null, fit: fitted.fit };
+}
+
+export const WATERFRONT_TYPES: readonly string[] = ["port", "yacht-marina"];
+const WATERFRONT_SHARE = 0.5;
+
+function backsOntoWater(land: LandView | null, candidate: Building, tiles: Array<{ x: number; z: number }>): boolean {
+  if (!land) return false;
+  const minX = Math.min(...tiles.map((tile) => tile.x));
+  const maxX = Math.max(...tiles.map((tile) => tile.x));
+  const minZ = Math.min(...tiles.map((tile) => tile.z));
+  const maxZ = Math.max(...tiles.map((tile) => tile.z));
+  const behind: Array<{ x: number; z: number }> = [];
+  if (candidate.facing === NORTH) for (let x = minX; x <= maxX; x++) behind.push({ x, z: maxZ + 1 });
+  else if (candidate.facing === SOUTH) for (let x = minX; x <= maxX; x++) behind.push({ x, z: minZ - 1 });
+  else if (candidate.facing === EAST) for (let z = minZ; z <= maxZ; z++) behind.push({ x: minX - 1, z });
+  else for (let z = minZ; z <= maxZ; z++) behind.push({ x: maxX + 1, z });
+  const wet = behind.filter((tile) => land.isWater(tile.x, tile.z)).length;
+  return wet >= Math.ceil(behind.length * WATERFRONT_SHARE);
 }
 
 function candidateFor(typeId: string, anchor: { x: number; z: number }, facing: Direction, template: Omit<Building, "x" | "z" | "facing">): Building {

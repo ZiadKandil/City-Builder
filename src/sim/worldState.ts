@@ -1,3 +1,5 @@
+import type { TourismStatistics } from "./tourism/tourism";
+import type { IncidentTally } from "./services/incidents";
 import type { Biome, LandTile } from "./land/landTypes";
 import type { OpenJobReason, VacantHomeReason } from "./life/cityLife";
 import { NORTH, SOUTH, type RoadTile } from "./roads/roadTypes";
@@ -55,6 +57,8 @@ export interface CityStatistics {
   waterDemand: number;
   powerSupply: number;
   powerDemand: number;
+  incidents?: IncidentTally;
+  tourism?: TourismStatistics;
 }
 
 export interface WorldState {

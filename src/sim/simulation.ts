@@ -7,6 +7,8 @@ import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
 import { LandMap } from "./land/landMap";
 import { growZones, zoneDemand, type ZoneDemand } from "./growth/zoneGrowth";
+import { assessTourism, landScenery, type LandScenery } from "./tourism/tourism";
+import { emptyTally, hasTimedOut, nearestStation, ON_SCENE_MINUTES, RESPONDER_FOR, rollNewIncidents, type Incident, type IncidentKind, type IncidentTally, type IncidentWorld } from "./services/incidents";
 import type { LandProposal } from "./land/landEditing";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
@@ -55,7 +57,7 @@ const RESIDENTS_PER_AMBULANCE = 700;
 const WALKERS_PER_RESIDENT = 0.065;
 const METRES_OF_PAVEMENT_PER_BACKGROUND_WALKER = 150;
 
-export type SimulationEvent = { type: "buildings-grown"; buildings: Building[] } | { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
+export type SimulationEvent = { type: "incident"; incident: Incident; building: Building; responding: boolean } | { type: "incident-over"; incident: Incident; building: Building } | { type: "buildings-grown"; buildings: Building[] } | { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
 
 export interface UndoResult {
   label: string;
@@ -258,6 +260,119 @@ export class Simulation {
   }
 
   zoneDemand: ZoneDemand = { homes: 0, shops: 0, industry: 0 };
+  incidents: Incident[] = [];
+  private nextIncidentId = 1;
+
+  get incidentTally(): IncidentTally {
+    this.world.statistics.incidents ??= emptyTally();
+    return this.world.statistics.incidents;
+  }
+
+  private incidentWorld(): IncidentWorld {
+    const services = this.world.statistics.services;
+    const coverage: Record<IncidentKind, number> = { fire: services.fire.capacityPercent, crime: services.police.capacityPercent, medical: services.health.capacityPercent };
+    return {
+      buildings: [...this.buildings.all()],
+      elapsedMinutes: this.world.elapsedGameMinutes,
+      population: this.world.statistics.population,
+      coveragePercent: (kind) => coverage[kind],
+      reachesRoad: (building) => reachesRoad(this.roads, building),
+      seed: this.world.seed,
+    };
+  }
+
+  private servicePlaceOf(building: Building, role: ServicePlace["role"]): ServicePlace {
+    const entrance = entranceOf(building);
+    return { buildingId: building.id, role, weight: 1, entranceX: entrance.x, entranceZ: entrance.z };
+  }
+
+  private dispatchFor(incident: Incident, world: IncidentWorld): boolean {
+    const station = nearestStation(world, incident);
+    const scene = this.buildings.get(incident.buildingId);
+    if (!station || !scene) return false;
+    incident.stage = "dispatched";
+    incident.stationId = station.id;
+    this.traffic.vehicles.dispatchResponder({
+      incidentId: incident.id,
+      kind: RESPONDER_FOR[incident.kind],
+      station: this.servicePlaceOf(station, incident.kind === "medical" ? "hospital" : "business"),
+      scene: this.servicePlaceOf(scene, incident.kind === "medical" ? "home" : "business"),
+      sceneSeconds: ON_SCENE_MINUTES[incident.kind] / (GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED * Math.max(1, this.world.speed)),
+    });
+    return true;
+  }
+
+  startIncidentAt(kind: IncidentKind, buildingId: number): Incident | null {
+    const building = this.buildings.get(buildingId);
+    if (!building || this.incidents.some((incident) => incident.buildingId === buildingId)) return null;
+    const incident: Incident = { id: this.nextIncidentId++, kind, buildingId, startedMinutes: this.world.elapsedGameMinutes, stage: "waiting", stationId: null, arrivedMinutes: null };
+    this.incidents.push(incident);
+    this.countIncident(incident);
+    const responding = this.dispatchFor(incident, this.incidentWorld());
+    this.emit({ type: "incident", incident, building, responding });
+    return incident;
+  }
+
+  private countIncident(incident: Incident): void {
+    const tally = this.incidentTally;
+    if (incident.kind === "fire") tally.fires++;
+    else if (incident.kind === "crime") tally.crimes++;
+    else tally.emergencies++;
+  }
+
+  private startIncidents(hours: number): void {
+    if (hours <= 0 || this.world.statistics.population <= 0) return;
+    const world = this.incidentWorld();
+    for (const incident of this.incidents) if (incident.stage === "waiting") this.dispatchFor(incident, world);
+    const created = rollNewIncidents(world, this.incidents, hours, () => this.nextIncidentId++);
+    for (const incident of created) {
+      const building = this.buildings.get(incident.buildingId);
+      if (!building) continue;
+      this.incidents.push(incident);
+      this.countIncident(incident);
+      const responding = this.dispatchFor(incident, world);
+      this.emit({ type: "incident", incident, building, responding });
+    }
+  }
+
+  private updateIncidents(settleOffscreen: boolean): void {
+    if (this.incidents.length === 0) return;
+    const now = this.world.elapsedGameMinutes;
+    for (const incidentId of this.traffic.vehicles.takeResponderArrivals()) {
+      const incident = this.incidents.find((candidate) => candidate.id === incidentId);
+      if (incident && incident.stage === "dispatched") {
+        incident.stage = "on-scene";
+        incident.arrivedMinutes = now;
+      }
+    }
+    const tally = this.incidentTally;
+    for (const incident of this.incidents) {
+      if (settleOffscreen && incident.stage === "dispatched") {
+        incident.stage = "on-scene";
+        incident.arrivedMinutes = now - ON_SCENE_MINUTES[incident.kind];
+      }
+      if (incident.stage === "on-scene" && incident.arrivedMinutes !== null && now - incident.arrivedMinutes >= ON_SCENE_MINUTES[incident.kind]) {
+        incident.stage = "resolved";
+        tally.answered++;
+      } else if (hasTimedOut(incident, now) || (settleOffscreen && incident.stage === "waiting")) {
+        incident.stage = "failed";
+        tally.unanswered++;
+        if (incident.kind === "fire") this.burnDown(incident.buildingId);
+      } else continue;
+      const building = this.buildings.get(incident.buildingId);
+      if (building) this.emit({ type: "incident-over", incident, building });
+    }
+    this.incidents = this.incidents.filter((incident) => incident.stage !== "resolved" && incident.stage !== "failed");
+    this.traffic.vehicles.keepDispatchesFor(new Set(this.incidents.map((incident) => incident.id)));
+  }
+
+  private burnDown(buildingId: number): void {
+    const building = this.buildings.get(buildingId);
+    if (!building) return;
+    this.incidentTally.burnedDown++;
+    this.buildings.apply(new Map([[building.id, { ...building, constructionStartMinutes: this.world.elapsedGameMinutes, occupants: 0 }]]));
+    this.syncBuildings();
+  }
 
   private growCity(hours: number): void {
     const elapsed = this.world.elapsedGameMinutes;
@@ -290,6 +405,7 @@ export class Simulation {
 
   refreshLife(hours: number): void {
     this.growCity(hours);
+    this.startIncidents(hours);
     const buildings = [...this.buildings.all()];
     const currentResidents = buildings.reduce((total, building) => total + (definitionOf(building.typeId).residents ? building.occupants ?? 0 : 0), 0);
     const services = serviceCapacities(buildings, this.world.elapsedGameMinutes, currentResidents);
@@ -309,7 +425,28 @@ export class Simulation {
     }
     this.life = life;
     this.applyLifeStatistics(life);
+    this.assessTourism(buildings, life);
     this.traffic.setTripPlan(buildings.length > 0 ? this.tripPlan(life) : null, buildings.length > 0 ? this.pedestrianTarget(life) : null);
+  }
+
+  private sceneryCache: { version: number; scenery: LandScenery } | null = null;
+
+  private assessTourism(buildings: Building[], life: CityLifeAssessment): void {
+    if (!this.sceneryCache || this.sceneryCache.version !== this.land.version) this.sceneryCache = { version: this.land.version, scenery: landScenery(this.land) };
+    const industryJobs = buildings.reduce((total, building) => total + (specOf(building.typeId).industry ? life.byBuilding.get(building.id)?.occupants ?? 0 : 0), 0);
+    this.world.statistics.tourism = assessTourism(
+      {
+        buildings,
+        isOperating: (building) => {
+          const entry = life.byBuilding.get(building.id);
+          return !!entry && entry.complete && entry.roadAccess;
+        },
+        land: this.land,
+        population: life.population,
+        industryJobs,
+      },
+      this.sceneryCache.scenery,
+    );
   }
 
   private applyLifeStatistics(life: CityLifeAssessment): void {
@@ -443,6 +580,7 @@ export class Simulation {
         const hours = Math.min(MAXIMUM_CATCH_UP_HOURS, hour - this.lifeHour);
         this.lifeHour = hour;
         this.refreshLife(hours);
+        this.updateIncidents(true);
       }
     }
     this.accumulatedSeconds = 0;
@@ -470,7 +608,10 @@ export class Simulation {
     this.announceCompletions(previousMinutes);
     const after = dateFromElapsedMinutes(this.world.elapsedGameMinutes);
     if (after.absoluteDay !== before.absoluteDay) this.emit({ type: "new-day", date: after });
-    if (after.absoluteMonth !== before.absoluteMonth) this.emit({ type: "new-month", date: after });
+    if (after.absoluteMonth !== before.absoluteMonth) {
+      this.world.statistics.incidents = emptyTally();
+      this.emit({ type: "new-month", date: after });
+    }
     const hour = Math.floor(this.world.elapsedGameMinutes / 60);
     if (hour !== this.lifeHour) {
       const hours = Math.min(MAXIMUM_CATCH_UP_HOURS, hour - this.lifeHour);
@@ -479,6 +620,7 @@ export class Simulation {
     }
     this.traffic.setMinuteOfDay(after.hour * 60 + after.minute);
     this.traffic.tick(stepSeconds, this.world.speed);
+    this.updateIncidents(false);
     this.secondsSinceTrafficStatistics += stepSeconds;
     if (this.secondsSinceTrafficStatistics >= TRAFFIC_STATISTICS_INTERVAL_SECONDS) {
       this.secondsSinceTrafficStatistics = 0;

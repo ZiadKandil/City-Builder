@@ -1028,3 +1028,51 @@ body.tray-open .active-tool {
   font-size: 11px;
   color: var(--text-dim);
 }
+
+.incident-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.tourism-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tourism-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.tourism-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.tourism-value {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.tourism-label {
+  font-size: 10px;
+  line-height: 1.15;
+  opacity: 0.75;
+}
+
+.tourism-hint {
+  font-size: 12px;
+  line-height: 1.3;
+  opacity: 0.9;
+}

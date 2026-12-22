@@ -6,6 +6,7 @@ import { gatedCompound, officeSkyscraper, residentialSkyscraper, techPark, villa
 import { gasPowerPlant, pumpingStation, solarFarm, waterTower, waterTreatment, windTurbine } from "./utilityModels";
 import { parkingGarage, parkingLot } from "./parkingModels";
 import { house, townhouses } from "./houseModels";
+import { airport, beachResort, cargoPort, cityHotel, guesthouse, yachtMarina } from "./tourismModels";
 import { busDepot, metroStation, trainStation } from "./transitModels";
 import { botanicalGarden, communityGarden, dogPark, playground, pond, skatePark, sportsField, urbanForest } from "./natureModels";
 import { bakery, bowlingArcade, cafe, cinema, clockTower, fountainPlaza, gymSports, museum, observationTower, restaurant, shoppingMall, theatre } from "./leisureModels";
@@ -18,6 +19,12 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "corner-shops": cornerShops,
   house,
   townhouses,
+  guesthouse,
+  "city-hotel": cityHotel,
+  "beach-resort": beachResort,
+  "yacht-marina": yachtMarina,
+  airport,
+  port: cargoPort,
   supermarket,
   "office-block": officeBlock,
   bank: () => bank(),
@@ -75,7 +82,7 @@ const MODEL_BUILDERS: Record<string, (variant: number) => BuildingModel> = {
   "botanical-garden": () => botanicalGarden(),
 };
 
-const VARIED_TYPES = new Set(["house", "townhouses", "apartment-building", "apartment-tower", "corner-shops", "supermarket", "office-block", "park", "cafe", "restaurant", "residential-skyscraper", "office-skyscraper", "villa", "warehouse"]);
+const VARIED_TYPES = new Set(["house", "townhouses", "guesthouse", "city-hotel", "beach-resort", "yacht-marina", "airport", "port", "apartment-building", "apartment-tower", "corner-shops", "supermarket", "office-block", "park", "cafe", "restaurant", "residential-skyscraper", "office-skyscraper", "villa", "warehouse"]);
 const cache = new Map<string, BuildingModel>();
 
 export function modelVariant(typeId: string, variant: number): number {
