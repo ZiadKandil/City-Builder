@@ -9,6 +9,7 @@ import { Simulation } from "../src/sim/simulation";
 import { placeFinished, simulationWithRoads, UTILITIES_LAYOUT } from "./support/livedInCity";
 import { RoadNetwork } from "../src/sim/roads/roadNetwork";
 import { STREET } from "./support/testCity";
+import { finalLandProposalFor } from "../src/tools/landTools";
 
 function landWorld(simulation: Simulation) {
   return { land: simulation.land, roads: simulation.roads, rails: simulation.rails, buildingAt: (x: number, z: number) => simulation.buildings.atTile(x, z)?.id };
@@ -69,30 +70,66 @@ describe("land: water, mountains and ground types", () => {
   });
 });
 
-describe("zoning and growth", () => {
-  it("grows homes, shops and industry on zoned land beside roads, and nothing on unzoned land", () => {
+function zone(simulation: Simulation, toolId: string, from: [number, number], to: [number, number]) {
+  const proposal = finalLandProposalFor(simulation, toolId, { x: from[0], z: from[1] }, { x: to[0], z: to[1] })!;
+  if (proposal.valid) simulation.applyLandProposal(proposal);
+  return proposal;
+}
+
+describe("zoning builds right away", () => {
+  function streets(): Simulation {
     const simulation = simulationWithRoads(new RoadNetwork());
     for (const [from, to] of [[[0, 0], [16, 0]], [[0, 8], [16, 8]], [[0, 0], [0, 8]], [[16, 0], [16, 20]], [[0, 20], [16, 20]]] as Array<[[number, number], [number, number]]>) {
       const built = road(simulation, from, to);
       expect(built.reason).toBeNull();
       simulation.applyRoadChanges(built.changes, "Street");
     }
+    return simulation;
+  }
+
+  it("puts up homes, shops and industry beside roads the moment the zone is marked", () => {
+    const simulation = streets();
+    const homes = zone(simulation, "zone-homes", [1, 1], [15, 3]);
+    expect(homes.valid).toBe(true);
+    expect(homes.buildings!.length).toBeGreaterThan(3);
+    expect(homes.summary).toMatch(/builds \d+ home buildings/);
+    const shops = zone(simulation, "zone-shops", [1, 5], [7, 7]);
+    const industry = zone(simulation, "zone-industry", [1, 21], [15, 23]);
+    const all = [...simulation.buildings.all()];
+    expect(all.length).toBe(homes.buildings!.length + shops.buildings!.length + industry.buildings!.length);
+    expect(all.some((building) => ["house", "townhouses"].includes(building.typeId))).toBe(true);
+    expect(all.some((building) => ["corner-shops"].includes(building.typeId))).toBe(true);
+    expect(all.some((building) => ["workshop", "warehouse"].includes(building.typeId))).toBe(true);
+    for (const building of all) expect(simulation.land.zoneAt(building.x, building.z)).toBeDefined();
+  });
+
+  it("does not add buildings by itself as time passes", () => {
+    const simulation = streets();
     for (const [typeId, anchor] of UTILITIES_LAYOUT) expect(placeFinished(simulation, typeId, anchor)).not.toBeNull();
-    expect(paint(simulation, { kind: "zone", zone: "homes" }, [1, 1], [15, 3]).valid).toBe(true);
-    expect(paint(simulation, { kind: "zone", zone: "homes" }, [9, 5], [15, 7]).valid).toBe(true);
-    expect(paint(simulation, { kind: "zone", zone: "shops" }, [1, 5], [7, 7]).valid).toBe(true);
-    expect(paint(simulation, { kind: "zone", zone: "industry" }, [1, 21], [15, 23]).valid).toBe(true);
-    expect(simulation.land.zoneAt(0, 0)).toBeUndefined();
-    for (let hour = 0; hour < 240; hour++) {
+    zone(simulation, "zone-homes", [1, 1], [15, 3]);
+    const before = [...simulation.buildings.all()].length;
+    for (let hour = 0; hour < 72; hour++) {
       simulation.world.elapsedGameMinutes += 60;
       simulation.refreshLife(1);
     }
-    const grown = [...simulation.buildings.all()].filter((building) => building.grown);
-    const typeIds = new Set(grown.map((building) => building.typeId));
-    expect(grown.length).toBeGreaterThan(5);
-    expect([...typeIds].some((typeId) => ["house", "townhouses", "apartment-building"].includes(typeId))).toBe(true);
-    expect([...typeIds].some((typeId) => ["workshop", "warehouse", "factory"].includes(typeId))).toBe(true);
-    for (const building of grown) expect(simulation.land.zoneAt(building.x, building.z)).toBeDefined();
-    expect(simulation.zoneDemand.homes).toBeLessThanOrEqual(1);
+    expect([...simulation.buildings.all()].length).toBe(before);
+  });
+
+  it("one undo removes the zone and its buildings together", () => {
+    const simulation = streets();
+    zone(simulation, "zone-homes", [1, 1], [15, 3]);
+    simulation.undo();
+    expect([...simulation.buildings.all()].length).toBe(0);
+    expect(simulation.land.zoneAt(5, 1)).toBeUndefined();
+  });
+
+  it("marking already-zoned empty land beside a new road fills it", () => {
+    const simulation = simulationWithRoads(new RoadNetwork());
+    expect(zone(simulation, "zone-homes", [1, 1], [8, 2]).buildings!.length).toBe(0);
+    const built = road(simulation, [0, 0], [10, 0]);
+    simulation.applyRoadChanges(built.changes, "Street");
+    const again = zone(simulation, "zone-homes", [1, 1], [8, 2]);
+    expect(again.valid).toBe(true);
+    expect(again.buildings!.length).toBeGreaterThan(0);
   });
 });

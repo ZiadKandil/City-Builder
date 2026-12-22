@@ -27,7 +27,7 @@ import { PlacementCard } from "./ui/placementCard";
 import { RoadCard } from "./ui/roadCard";
 import { ActiveToolBar } from "./ui/activeToolBar";
 import { isRoadTool, RoadTools } from "./tools/roadTools";
-import { isLandTool, LandTools, landProposalFor } from "./tools/landTools";
+import { finalLandProposalFor, isLandTool, LandTools } from "./tools/landTools";
 import type { Biome } from "./sim/land/landTypes";
 import { BuildingTools } from "./tools/buildingTools";
 import { isBuildingTool } from "./sim/buildings/buildingTypes";
@@ -156,6 +156,7 @@ export class Game {
       toaster: this.toaster,
       placementCard,
       showBlockingBuildings: (buildingIds) => this.view.buildings.showBlockers(buildingIds.map((id) => this.simulation.buildings.get(id)).filter((building) => building !== undefined)),
+      showPlannedBuildings: (buildings) => this.view.buildings.showPlanned(buildings),
       onLandChanged: () => this.handleLandChanged(),
       onToolChanged: (tool) => {
         this.gestures.setToolMode(tool !== null);
@@ -254,7 +255,7 @@ export class Game {
   }
 
   debugPaintLand(toolId: string, from: [number, number], to: [number, number]): { valid: boolean; reason: string | null } {
-    const proposal = landProposalFor(this.simulation, toolId, { x: from[0], z: from[1] }, { x: to[0], z: to[1] });
+    const proposal = finalLandProposalFor(this.simulation, toolId, { x: from[0], z: from[1] }, { x: to[0], z: to[1] });
     if (!proposal) return { valid: false, reason: "unknown tool" };
     if (proposal.valid) {
       this.simulation.applyLandProposal(proposal);
@@ -595,10 +596,6 @@ export class Game {
     this.simulation.warmUpTraffic();
     this.simulation.onEvent((event) => {
       if (event.type === "new-month") this.toaster.show(`${formatMonthYear(event.date)} begins.`);
-      if (event.type === "buildings-grown") {
-        this.refreshTreeClearance();
-        this.toaster.show(event.buildings.length === 1 ? `A new ${definitionOf(event.buildings[0].typeId).name.toLowerCase()} is going up in your zone.` : `${event.buildings.length} new buildings are going up in your zones.`);
-      }
       if (event.type === "building-complete") {
         if (!event.building.grown) this.toaster.show(`${definitionOf(event.building.typeId).name} is finished.`);
         this.refreshTreeClearance();
@@ -835,6 +832,7 @@ export class Game {
   private handleLandChanged(): void {
     this.refreshTreeClearance();
     this.dock.setUndoAvailable(this.simulation.undoHistory.canUndo);
+    this.refreshHud();
     this.lastAutosave = Math.min(this.lastAutosave, performance.now() - AUTOSAVE_INTERVAL_MS + 3000);
   }
 

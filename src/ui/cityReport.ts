@@ -109,7 +109,7 @@ export class CityReport {
     const headerHtml = `<strong>City Report</strong><span>Happiness ${happiness} · World #${snapshot.overallRank} · Safest #${snapshot.safetyRank} of ${snapshot.totalCities}</span>`;
     if (this.header.innerHTML !== headerHtml) this.header.innerHTML = headerHtml;
     const demand = snapshot.demand
-      ? `<div class="demand-row" data-testid="zone-demand"><span class="demand-title">Zone demand</span>${DEMAND_LABELS.map(([key, label]) => `<span class="demand-item demand-${key}"><span class="demand-name">${label}</span><span class="demand-bar"><span style="width:${Math.round(Math.max(0, snapshot.demand![key]) * 100)}%"></span></span><span class="demand-word">${demandWord(snapshot.demand![key])}</span></span>`).join("")}</div>`
+      ? `<div class="demand-row" data-testid="zone-demand"><span class="demand-title">What to zone next</span>${DEMAND_LABELS.map(([key, label]) => `<span class="demand-item demand-${key}"><span class="demand-name">${label}</span><span class="demand-bar"><span style="width:${Math.round(Math.max(0, snapshot.demand![key]) * 100)}%"></span></span><span class="demand-word">${demandWord(snapshot.demand![key])}</span></span>`).join("")}</div>`
       : "";
     const tourism = snapshot.tourism ? tourismHtml(snapshot.tourism) : "";
     const rows = demand + tourism + snapshot.metrics.map((metric) => this.rowHtml(metric)).join("");

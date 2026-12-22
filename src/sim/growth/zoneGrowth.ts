@@ -1,8 +1,9 @@
 import { proposeBuilding, reachesRoad, type PlacementWorld } from "../buildings/buildingPlacement";
 import { definitionOf, footprintTiles, type Building } from "../buildings/buildingTypes";
+import type { BuildingView } from "../buildings/buildingSet";
 import { hashToUnit } from "../random";
 import type { CityStatistics } from "../worldState";
-import type { LandTile, ZoneKind } from "../land/landTypes";
+import type { ZoneKind } from "../land/landTypes";
 
 export interface ZoneDemand {
   homes: number;
@@ -10,12 +11,8 @@ export interface ZoneDemand {
   industry: number;
 }
 
-export interface GrowthWorld extends PlacementWorld {
-  zoneTiles: () => Iterable<LandTile>;
+export interface ZoneFillWorld extends PlacementWorld {
   zoneAt: (x: number, z: number) => ZoneKind | undefined;
-  buildingAt: (x: number, z: number) => Building | undefined;
-  allocateId: () => number;
-  place: (building: Building) => void;
 }
 
 interface GrowthChoice {
@@ -52,9 +49,7 @@ const NEWCOMERS_BASE = 80;
 const NEWCOMER_SHARE_OF_POPULATION = 0.04;
 const SHOP_JOBS_PER_RESIDENT = 0.12;
 const SHOP_TYPES = new Set(["corner-shops", "supermarket", "office-block", "bank", "office-skyscraper", "shopping-mall", "cafe", "restaurant", "bakery"]);
-const MAXIMUM_GROWTH_PER_HOUR = 3;
-const MAXIMUM_GROWTH_PER_CALL = 12;
-const CANDIDATES_PER_BUILDING = 30;
+const MOST_BUILDINGS_PER_ZONING = 400;
 
 export function zoneDemand(statistics: CityStatistics, buildings: Iterable<Building>, underConstruction: Iterable<Building>): ZoneDemand {
   let shopJobs = 0;
@@ -103,42 +98,55 @@ function footprintArea(typeId: string): number {
   return footprint.width * footprint.depth;
 }
 
-export function growZones(world: GrowthWorld, demand: ZoneDemand, population: number, hours: number, elapsedMinutes: number, seed: number): Building[] {
-  const budget = Math.min(MAXIMUM_GROWTH_PER_CALL, Math.max(0, hours) * MAXIMUM_GROWTH_PER_HOUR);
-  if (budget <= 0) return [];
-  const emptyByZone: Record<ZoneKind, Array<{ x: number; z: number }>> = { homes: [], shops: [], industry: [] };
-  for (const tile of world.zoneTiles()) {
-    if (!tile.zone || world.buildingAt(tile.x, tile.z)) continue;
-    emptyByZone[tile.zone].push({ x: tile.x, z: tile.z });
+class PlannedBuildings implements BuildingView {
+  private readonly planned = new Map<number, Building>();
+  private readonly plannedTiles = new Map<string, Building>();
+
+  constructor(private readonly existing: BuildingView) {}
+
+  add(building: Building): void {
+    this.planned.set(building.id, building);
+    for (const tile of footprintTiles(building)) this.plannedTiles.set(`${tile.x},${tile.z}`, building);
   }
-  const grown: Building[] = [];
-  const zones = (["homes", "shops", "industry"] as ZoneKind[]).filter((zone) => demand[zone] > 0.05 && emptyByZone[zone].length > 0).sort((a, b) => demand[b] - demand[a]);
-  let attempt = 0;
-  for (const zone of zones) {
-    const share = Math.max(1, Math.round(budget * demand[zone] / Math.max(0.01, zones.reduce((sum, other) => sum + Math.max(0, demand[other]), 0))));
-    let builtHere = 0;
-    const tiles = emptyByZone[zone];
-    for (let tries = 0; tries < share * CANDIDATES_PER_BUILDING && builtHere < share && grown.length < budget && tiles.length > 0; tries++) {
-      attempt++;
-      const index = Math.floor(hashToUnit(seed + 913, Math.floor(elapsedMinutes), attempt) * tiles.length);
-      const tile = tiles[index];
-      if (world.buildingAt(tile.x, tile.z)) {
-        tiles.splice(index, 1);
-        continue;
-      }
-      const building = tryGrowAt(world, zone, tile, population, hashToUnit(seed + 917, tile.x, tile.z + attempt), elapsedMinutes);
-      if (!building) continue;
-      world.place(building);
-      grown.push(building);
-      builtHere++;
-    }
+
+  get(id: number): Building | undefined {
+    return this.planned.get(id) ?? this.existing.get(id);
   }
-  return grown;
+
+  atTile(x: number, z: number): Building | undefined {
+    return this.plannedTiles.get(`${x},${z}`) ?? this.existing.atTile(x, z);
+  }
+
+  *all(): Iterable<Building> {
+    yield* this.existing.all();
+    yield* this.planned.values();
+  }
+
+  list(): Building[] {
+    return [...this.planned.values()];
+  }
 }
 
-function tryGrowAt(world: GrowthWorld, zone: ZoneKind, tile: { x: number; z: number }, population: number, roll: number, elapsedMinutes: number): Building | null {
+export function planZoneBuildings(world: ZoneFillWorld, zone: ZoneKind, tiles: ReadonlyArray<{ x: number; z: number }>, population: number, firstId: number, elapsedMinutes: number, seed: number): Building[] {
+  const buildings = new PlannedBuildings(world.buildings);
+  const planningWorld: ZoneFillWorld = { ...world, buildings };
+  const ordered = [...tiles].sort((a, b) => a.z - b.z || a.x - b.x);
+  let nextId = firstId;
+  for (const tile of ordered) {
+    if (buildings.list().length >= MOST_BUILDINGS_PER_ZONING) break;
+    if (buildings.atTile(tile.x, tile.z) || world.zoneAt(tile.x, tile.z) !== zone) continue;
+    const roll = hashToUnit(seed + 917, tile.x, tile.z);
+    const building = buildAt(planningWorld, zone, tile, population, roll, nextId, elapsedMinutes);
+    if (!building) continue;
+    buildings.add(building);
+    nextId++;
+  }
+  return buildings.list();
+}
+
+function buildAt(world: ZoneFillWorld, zone: ZoneKind, tile: { x: number; z: number }, population: number, roll: number, id: number, elapsedMinutes: number): Building | null {
   for (const typeId of pickType(zone, population, roll)) {
-    const proposal = proposeBuilding(world, { typeId, anchor: tile, facing: null, existing: null, newId: world.allocateId(), elapsedMinutes, variant: Math.floor(roll * 997) });
+    const proposal = proposeBuilding(world, { typeId, anchor: tile, facing: null, existing: null, newId: id, elapsedMinutes, variant: Math.floor(roll * 997) });
     if (!proposal.valid) continue;
     const building: Building = { ...proposal.building, grown: true };
     if (!footprintTiles(building).every((covered) => world.zoneAt(covered.x, covered.z) === zone)) continue;

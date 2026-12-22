@@ -2,6 +2,8 @@ import { findTool, formatUsd, type ToolDefinition } from "../sim/catalog";
 import { planPath } from "../sim/roads/roadEditing";
 import { proposeLandEdit, rectangleTiles, riverTiles, type LandBrush, type LandCoordinate, type LandProposal } from "../sim/land/landEditing";
 import { METRES_PER_TILE } from "../sim/units";
+import { landKey } from "../sim/land/landTypes";
+import { footprintTiles, type Building } from "../sim/buildings/buildingTypes";
 import type { Surface } from "../sim/land/landTypes";
 import type { Simulation } from "../sim/simulation";
 import type { CameraRig } from "../render/cameraRig";
@@ -33,9 +35,9 @@ const SHAPE_TOOLS: Record<string, LandBrush> = {
 };
 
 const FIRST_USE_HINTS: Record<string, string> = {
-  "zone-homes": "Drag beside roads to zone for homes. Houses and apartments appear on their own when people want to move in.",
-  "zone-shops": "Drag beside roads to zone for shops and offices. They open when residents need somewhere to shop and work.",
-  "zone-industry": "Drag beside roads to zone for industry. Workshops and factories appear when people need jobs. Keep it away from homes: it's noisy.",
+  "zone-homes": "Drag beside roads to zone for homes, then tap Build. Homes go up on every tile that touches a road.",
+  "zone-shops": "Drag beside roads to zone for shops and offices, then tap Build. They go up on every tile that touches a road.",
+  "zone-industry": "Drag beside roads to zone for industry, then tap Build. Keep it away from homes: it's noisy.",
   "zone-remove": "Drag to remove zoning. Buildings already standing stay.",
   "land-raise": "Drag a box to raise the land one step. Drag again over the middle to build a taller mountain.",
   "land-lower": "Drag over hills to bring them down one step.",
@@ -58,6 +60,7 @@ export interface LandToolContext {
   toaster: Toaster;
   placementCard: PlacementCard;
   showBlockingBuildings: (buildingIds: number[]) => void;
+  showPlannedBuildings: (buildings: Building[]) => void;
   onLandChanged: () => void;
   onToolChanged: (tool: ToolDefinition | null) => void;
 }
@@ -81,6 +84,34 @@ export function landProposalFor(simulation: Simulation, toolId: string, start: L
   if (!brush) return null;
   const world = { land: simulation.land, roads: simulation.roads, rails: simulation.rails, buildingAt: (x: number, z: number) => simulation.buildings.atTile(x, z)?.id };
   return proposeLandEdit(world, brush, landTilesFor(brush, start, end));
+}
+
+const ZONE_BUILDING_WORDS: Record<string, [string, string]> = {
+  homes: ["home building", "home buildings"],
+  shops: ["shop or office", "shops and offices"],
+  industry: ["industrial building", "industrial buildings"],
+};
+
+export function finalLandProposalFor(simulation: Simulation, toolId: string, start: LandCoordinate, end: LandCoordinate): LandProposal | null {
+  const proposal = landProposalFor(simulation, toolId, start, end);
+  const brush = landBrushFor(toolId);
+  if (!proposal || !brush || brush.kind !== "zone" || !brush.zone) return proposal;
+  if (proposal.blockingRoads.length > 0 || proposal.blockingBuildingIds.length > 0) return proposal;
+  const zone = brush.zone;
+  const zoneAfter = (x: number, z: number) => {
+    const key = landKey(x, z);
+    return proposal.changes.has(key) ? (proposal.changes.get(key)?.zone ?? undefined) : simulation.land.zoneAt(x, z);
+  };
+  const tiles = landTilesFor(brush, start, end);
+  const buildings = simulation.planZoneFill(zone, tiles, zoneAfter);
+  const emptyTiles = tiles.filter((tile) => zoneAfter(tile.x, tile.z) === zone && !simulation.buildings.atTile(tile.x, tile.z) && !buildings.some((building) => footprintTiles(building).some((covered) => covered.x === tile.x && covered.z === tile.z))).length;
+  const [one, many] = ZONE_BUILDING_WORDS[zone];
+  const buildingCost = buildings.reduce((total, building) => total + (findTool(building.typeId)?.costUsd ?? 0), 0);
+  const notes = [buildings.length > 0 ? `builds ${buildings.length} ${buildings.length === 1 ? one : many}` : "", emptyTiles > 0 ? `${emptyTiles} tile${emptyTiles === 1 ? "" : "s"} too far from a road stay empty` : ""].filter((note) => note);
+  const summary = [proposal.tileCount > 0 ? proposal.summary : "", ...notes].filter((part) => part).join(" · ");
+  if (!proposal.valid && proposal.tileCount === 0 && buildings.length > 0) return { ...proposal, valid: true, reason: null, buildings, summary, costUsd: proposal.costUsd + buildingCost };
+  if (proposal.valid && buildings.length === 0) return { ...proposal, buildings, summary, reason: null };
+  return { ...proposal, buildings, summary, costUsd: proposal.costUsd + buildingCost };
 }
 
 export class LandTools {
@@ -145,6 +176,12 @@ export class LandTools {
   dragEndAt(screenX: number, screenY: number): void {
     if (!this.dragStart) return;
     this.dragMoveTo(screenX, screenY);
+    const tool = this.activeTool;
+    const brush = tool ? landBrushFor(tool.id) : null;
+    if (tool && brush?.kind === "zone" && brush.zone && this.dragEnd) {
+      this.proposal = finalLandProposalFor(this.context.simulation(), tool.id, this.dragStart, this.dragEnd);
+      this.context.showPlannedBuildings(this.proposal?.buildings ?? []);
+    }
     const proposal = this.proposal;
     this.dragStart = null;
     this.dragEnd = null;
@@ -206,6 +243,7 @@ export class LandTools {
     this.dragEnd = null;
     this.proposal = null;
     this.context.placementCard.hide();
+    this.context.showPlannedBuildings([]);
     this.context.terrain.showBrush(null, [], VALID_BRUSH_COLOUR);
     this.context.activeToolBar.hideDragLabel();
     const roads = this.context.simulation().roads;

@@ -1,4 +1,5 @@
 import { dateFromElapsedMinutes, GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED, type CalendarDate } from "./calendar";
+import type { ZoneKind } from "./land/landTypes";
 import { buildRankingTable, type RankingTable } from "./rankings";
 import { computeCityMetrics, overallHappiness, type CityMetric } from "./cityMetrics";
 import type { GameSpeed, WorldState } from "./worldState";
@@ -6,7 +7,7 @@ import { RoadNetwork, type RoadChanges } from "./roads/roadNetwork";
 import { computeRoadTotals } from "./roads/roadEditing";
 import { UndoHistory } from "./undoHistory";
 import { LandMap } from "./land/landMap";
-import { growZones, zoneDemand, type ZoneDemand } from "./growth/zoneGrowth";
+import { planZoneBuildings, zoneDemand, type ZoneDemand } from "./growth/zoneGrowth";
 import { assessTourism, landScenery, type LandScenery } from "./tourism/tourism";
 import type { LandProposal } from "./land/landEditing";
 import { TrafficSystem } from "./traffic/trafficSystem";
@@ -56,7 +57,7 @@ const RESIDENTS_PER_AMBULANCE = 700;
 const WALKERS_PER_RESIDENT = 0.065;
 const METRES_OF_PAVEMENT_PER_BACKGROUND_WALKER = 150;
 
-export type SimulationEvent = { type: "buildings-grown"; buildings: Building[] } | { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
+export type SimulationEvent = { type: "new-month"; date: CalendarDate } | { type: "new-day"; date: CalendarDate } | { type: "building-complete"; building: Building };
 
 export interface UndoResult {
   label: string;
@@ -155,8 +156,11 @@ export class Simulation {
 
   applyLandProposal(proposal: LandProposal): void {
     const before = this.land.apply(proposal.changes);
-    this.undoHistory.push({ label: proposal.title, roadsBefore: new Map(), buildingsBefore: new Map(), landBefore: before });
+    const buildings = proposal.buildings ?? [];
+    const buildingsBefore = buildings.length > 0 ? this.buildings.apply(new Map(buildings.map((building) => [building.id, building]))) : new Map();
+    this.undoHistory.push({ label: proposal.title, roadsBefore: new Map(), buildingsBefore, landBefore: before });
     this.syncLand();
+    if (buildings.length > 0) this.syncBuildings();
   }
 
   syncLand(): void {
@@ -259,37 +263,18 @@ export class Simulation {
   }
 
   zoneDemand: ZoneDemand = { homes: 0, shops: 0, industry: 0 };
-  private growCity(hours: number): void {
+  private measureZoneDemand(): void {
     const elapsed = this.world.elapsedGameMinutes;
     const all = [...this.buildings.all()];
     this.zoneDemand = zoneDemand(this.world.statistics, all, all.filter((building) => !isComplete(building, elapsed)));
-    if (hours <= 0) return;
-    const zoneTiles = [...this.land.all()].filter((tile) => tile.zone);
-    if (zoneTiles.length === 0) return;
-    const grown = growZones(
-      {
-        roads: this.roads,
-        buildings: this.buildings,
-        rails: this.rails,
-        zoneTiles: () => zoneTiles,
-        zoneAt: (x, z) => this.land.zoneAt(x, z),
-        buildingAt: (x, z) => this.buildings.atTile(x, z),
-        allocateId: () => this.buildings.nextId(),
-        place: (building) => this.buildings.apply(new Map([[building.id, building]])),
-      },
-      this.zoneDemand,
-      this.world.statistics.population,
-      hours,
-      elapsed,
-      this.world.seed,
-    );
-    if (grown.length === 0) return;
-    this.syncBuildings();
-    this.emit({ type: "buildings-grown", buildings: grown });
+  }
+
+  planZoneFill(zone: ZoneKind, tiles: ReadonlyArray<{ x: number; z: number }>, zoneAfter: (x: number, z: number) => ZoneKind | undefined): Building[] {
+    return planZoneBuildings({ roads: this.roads, buildings: this.buildings, rails: this.rails, zoneAt: zoneAfter }, zone, tiles, this.world.statistics.population, this.buildings.nextId(), this.world.elapsedGameMinutes, this.world.seed);
   }
 
   refreshLife(hours: number): void {
-    this.growCity(hours);
+    this.measureZoneDemand();
     const buildings = [...this.buildings.all()];
     const currentResidents = buildings.reduce((total, building) => total + (definitionOf(building.typeId).residents ? building.occupants ?? 0 : 0), 0);
     const services = serviceCapacities(buildings, this.world.elapsedGameMinutes, currentResidents);

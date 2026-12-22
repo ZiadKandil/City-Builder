@@ -3,6 +3,7 @@ import type { RailView } from "../rail/railNetwork";
 import type { RoadTile } from "../roads/roadTypes";
 import { landEditableAt, landKey, MAXIMUM_LAND_HEIGHT, SURFACE_LABELS, ZONE_LABELS, type LandTile, type LandView, type Surface, type ZoneKind } from "./landTypes";
 import type { LandChanges } from "./landMap";
+import type { Building } from "../buildings/buildingTypes";
 
 export type LandBrush = { kind: "zone"; zone: ZoneKind | null } | { kind: "surface"; surface: Surface } | { kind: "lake" } | { kind: "river" } | { kind: "raise" } | { kind: "lower" } | { kind: "flatten" };
 
@@ -23,6 +24,7 @@ export interface LandProposal {
   blockingRoads: RoadTile[];
   blockingBuildingIds: number[];
   tileCount: number;
+  buildings?: Building[];
 }
 
 export interface LandCoordinate {

@@ -62,6 +62,8 @@ interface InstancedGroup {
   meshes: InstancedMesh[];
 }
 
+const MOST_PLANNED_PREVIEWS = 160;
+
 export class BuildingRenderer {
   private readonly root = new Group();
   private readonly overlayRoot = new Group();
@@ -76,6 +78,8 @@ export class BuildingRenderer {
   private readonly forecourtGeometry = new BoxGeometry(1, 0.08, 1);
   private readonly forecourtMaterial = new MeshStandardMaterial({ color: 0xbdb6a8, roughness: 0.95 });
   private ghost: Group | null = null;
+  private planned: Group | null = null;
+  private readonly plannedMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: 0.8, transparent: true, opacity: 0.6, depthWrite: true });
   private selection: Group | null = null;
   private blockers: Group | null = null;
 
@@ -304,6 +308,20 @@ export class BuildingRenderer {
     placeModel(mesh, building, 0.05);
     group.add(mesh);
     this.ghost = group;
+    this.overlayRoot.add(group);
+  }
+
+  showPlanned(buildings: readonly Building[]): void {
+    this.planned = this.clearOverlay(this.planned);
+    if (buildings.length === 0) return;
+    const group = new Group();
+    for (const building of buildings.slice(0, MOST_PLANNED_PREVIEWS)) {
+      if (!hasModel(building.typeId)) continue;
+      const mesh = new Mesh(buildingModel(building.typeId, building.variant).geometry, this.plannedMaterial);
+      placeModel(mesh, building, 0.05);
+      group.add(mesh);
+    }
+    this.planned = group;
     this.overlayRoot.add(group);
   }
 
