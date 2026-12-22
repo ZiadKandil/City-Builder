@@ -25,6 +25,32 @@ describe("fires, crime and emergencies", () => {
     expect(simulation.incidentTally.burnedDown).toBe(0);
   });
 
+  it("with enough stations every emergency settles by itself, even while the game is closed", () => {
+    const { simulation } = livedInCity();
+    simulation.catchUpTimeAway(2 * 24 * 60 * 60);
+    for (let step = 0; step < 3000; step++) simulation.step(0.1);
+    simulation.catchUpTimeAway(5 * 24 * 60 * 60);
+    const tally = simulation.incidentTally;
+    expect(tally.fires + tally.crimes + tally.emergencies).toBeGreaterThan(0);
+    expect(tally.unanswered).toBe(0);
+    expect(tally.burnedDown).toBe(0);
+    expect(simulation.incidents.every((incident) => incident.stage !== "waiting")).toBe(true);
+  });
+
+  it("an emergency is settled on time even if the responder never gets there", () => {
+    const { simulation } = livedInCity();
+    simulation.refreshLife(0);
+    const target = [...simulation.buildings.all()].find((building) => building.typeId === "apartment-building")!;
+    const incident = simulation.startIncidentAt("medical", target.id)!;
+    expect(incident.stage).toBe("dispatched");
+    simulation.traffic.vehicles.vehicles = simulation.traffic.vehicles.vehicles.filter((vehicle) => !vehicle.emergency);
+    (simulation.traffic.vehicles as unknown as { pendingDispatches: unknown[] }).pendingDispatches = [];
+    simulation.world.elapsedGameMinutes = incident.resolveByMinutes! + 1;
+    simulation.step(0.1);
+    expect(simulation.incidents.length).toBe(0);
+    expect(simulation.incidentTally.answered).toBe(1);
+  });
+
   it("with no fire station the fire burns the building down and it is rebuilt", () => {
     const simulation = simulationWithRoads(gridCity(2, 8));
     addUtilities(simulation);

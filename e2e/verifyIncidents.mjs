@@ -58,12 +58,15 @@ for (let sample = 0; sample < 480; sample++) {
 }
 check(stages.some((incident) => incident.kind === "fire" && incident.stage === "on-scene"), `the fire truck reaches the fire (${JSON.stringify(stages)})`);
 await shot("i02-truck-at-the-fire");
-check(/Fire at Apartment Tower! Fire truck on the way/.test(await toastText()), `a toast announces the fire (${await toastText()})`);
+await page.evaluate(() => window.cityGame.debugFastForwardHours(1));
+const leftOver = await page.evaluate(() => window.cityGame.debugIncidents());
+check(leftOver.length === 0, `both emergencies settle by themselves (${JSON.stringify(leftOver)})`);
+check(!/Fire at|Break-in at/.test(await toastText()), `handled emergencies need no attention from the player (${await toastText()})`);
 
 await tap("report-button");
 await page.waitForTimeout(500);
 const tally = await page.locator('[data-testid="incident-tally"]').textContent();
-check(/1 fire/.test(tally) && /1 break-in/.test(tally), `the city report counts this month's emergencies (${tally})`);
+check(/1 fire/.test(tally) && /1 break-in/.test(tally) && /2 answered/.test(tally) && /0 with no help/.test(tally), `the city report counts this month's emergencies (${tally})`);
 await tap("report-button");
 
 check(consoleErrors.length === 0, `no console errors (${consoleErrors.slice(0, 3).join(" | ")})`);

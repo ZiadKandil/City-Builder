@@ -29,7 +29,7 @@ import { ActiveToolBar } from "./ui/activeToolBar";
 import { isRoadTool, RoadTools } from "./tools/roadTools";
 import { isLandTool, LandTools, landProposalFor } from "./tools/landTools";
 import type { Biome } from "./sim/land/landTypes";
-import { INCIDENT_NOUNS } from "./sim/services/incidents";
+import { INCIDENT_NOUNS, type Incident } from "./sim/services/incidents";
 import { BuildingTools } from "./tools/buildingTools";
 import { isBuildingTool } from "./sim/buildings/buildingTypes";
 import { groundGridOpacity } from "./render/ground";
@@ -40,6 +40,8 @@ import type { Direction, RoadTile } from "./sim/roads/roadTypes";
 import { proposeBuilding } from "./sim/buildings/buildingPlacement";
 import { buildingCentre, constructionMinutes, constructionProgress, definitionOf, lotRectangle, type Building } from "./sim/buildings/buildingTypes";
 import { PROBLEM_NOUNS, problemBuildingIds, type ProblemKind } from "./sim/life/cityLife";
+
+const SERVICE_WARNING_GAP_MINUTES = 6 * 60;
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
@@ -231,6 +233,19 @@ export class Game {
       camera: this.view.cameraRig.snapshot(),
       renderInfo: { calls: this.view.renderer.info.render.calls, triangles: this.view.renderer.info.render.triangles },
     };
+  }
+
+  private readonly lastServiceWarningMinutes = new Map<string, number>();
+
+  private warnAboutMissingService(incident: Incident, building: Building): void {
+    const now = this.simulation.world.elapsedGameMinutes;
+    const last = this.lastServiceWarningMinutes.get(incident.kind);
+    if (last !== undefined && now - last < SERVICE_WARNING_GAP_MINUTES) return;
+    this.lastServiceWarningMinutes.set(incident.kind, now);
+    const help = { fire: "Fire Station", crime: "Police Station", medical: "Hospital" }[incident.kind];
+    const noun = INCIDENT_NOUNS[incident.kind];
+    const name = definitionOf(building.typeId).name;
+    this.toaster.show(incident.problem === "overloaded" ? `${noun} at ${name}, but every ${help} is busy. Build another ${help} (Services).` : `${noun} at ${name}, and no ${help} is close enough. Build one nearby (Services).`);
   }
 
   private operatingAirports(): Building[] {
@@ -599,13 +614,7 @@ export class Game {
     this.simulation.warmUpTraffic();
     this.simulation.onEvent((event) => {
       if (event.type === "new-month") this.toaster.show(`${formatMonthYear(event.date)} begins.`);
-      if (event.type === "incident") {
-        const name = definitionOf(event.building.typeId).name;
-        const help = { fire: "Fire Station", crime: "Police Station", medical: "Hospital" }[event.incident.kind];
-        const responder = { fire: "Fire truck", crime: "Police", medical: "Ambulance" }[event.incident.kind];
-        const noun = INCIDENT_NOUNS[event.incident.kind];
-        this.toaster.show(event.responding ? `${noun} at ${name}! ${responder} on the way.` : `${noun} at ${name}, and nobody can respond. Build a ${help} nearby (Services).`);
-      }
+      if (event.type === "incident" && !event.responding) this.warnAboutMissingService(event.incident, event.building);
       if (event.type === "incident-over" && event.incident.stage === "failed" && event.incident.kind === "fire") {
         this.toaster.show(`${definitionOf(event.building.typeId).name} burned down and is being rebuilt. A Fire Station nearby would have saved it.`);
         this.refreshTreeClearance();

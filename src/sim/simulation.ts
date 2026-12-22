@@ -8,7 +8,7 @@ import { UndoHistory } from "./undoHistory";
 import { LandMap } from "./land/landMap";
 import { growZones, zoneDemand, type ZoneDemand } from "./growth/zoneGrowth";
 import { assessTourism, landScenery, type LandScenery } from "./tourism/tourism";
-import { emptyTally, hasTimedOut, nearestStation, ON_SCENE_MINUTES, RESPONDER_FOR, rollNewIncidents, type Incident, type IncidentKind, type IncidentTally, type IncidentWorld } from "./services/incidents";
+import { emptyTally, hasTimedOut, newIncident, ON_SCENE_MINUTES, planResponse, RESPONDER_FOR, rollNewIncidents, type Incident, type IncidentKind, type IncidentTally, type IncidentWorld } from "./services/incidents";
 import type { LandProposal } from "./land/landEditing";
 import { TrafficSystem } from "./traffic/trafficSystem";
 import { BuildingSet } from "./buildings/buildingSet";
@@ -261,6 +261,7 @@ export class Simulation {
 
   zoneDemand: ZoneDemand = { homes: 0, shops: 0, industry: 0 };
   incidents: Incident[] = [];
+  private catchingUp = false;
   private nextIncidentId = 1;
 
   get incidentTally(): IncidentTally {
@@ -287,11 +288,20 @@ export class Simulation {
   }
 
   private dispatchFor(incident: Incident, world: IncidentWorld): boolean {
-    const station = nearestStation(world, incident);
     const scene = this.buildings.get(incident.buildingId);
-    if (!station || !scene) return false;
+    if (!scene) return false;
+    const plan = planResponse(world, incident);
+    if ("problem" in plan) {
+      incident.problem = plan.problem;
+      return false;
+    }
+    const station = plan.station;
     incident.stage = "dispatched";
+    incident.problem = null;
     incident.stationId = station.id;
+    incident.arriveByMinutes = plan.arriveByMinutes;
+    incident.resolveByMinutes = plan.resolveByMinutes;
+    if (this.catchingUp || plan.resolveByMinutes <= this.world.elapsedGameMinutes) return true;
     this.traffic.vehicles.dispatchResponder({
       incidentId: incident.id,
       kind: RESPONDER_FOR[incident.kind],
@@ -305,7 +315,7 @@ export class Simulation {
   startIncidentAt(kind: IncidentKind, buildingId: number): Incident | null {
     const building = this.buildings.get(buildingId);
     if (!building || this.incidents.some((incident) => incident.buildingId === buildingId)) return null;
-    const incident: Incident = { id: this.nextIncidentId++, kind, buildingId, startedMinutes: this.world.elapsedGameMinutes, stage: "waiting", stationId: null, arrivedMinutes: null };
+    const incident = newIncident(this.nextIncidentId++, kind, buildingId, this.world.elapsedGameMinutes);
     this.incidents.push(incident);
     this.countIncident(incident);
     const responding = this.dispatchFor(incident, this.incidentWorld());
@@ -335,26 +345,26 @@ export class Simulation {
     }
   }
 
-  private updateIncidents(settleOffscreen: boolean): void {
+  private updateIncidents(): void {
     if (this.incidents.length === 0) return;
     const now = this.world.elapsedGameMinutes;
     for (const incidentId of this.traffic.vehicles.takeResponderArrivals()) {
       const incident = this.incidents.find((candidate) => candidate.id === incidentId);
-      if (incident && incident.stage === "dispatched") {
-        incident.stage = "on-scene";
-        incident.arrivedMinutes = now;
+      if (incident && incident.stage === "dispatched" && incident.arriveByMinutes !== null && now < incident.arriveByMinutes) {
+        incident.arriveByMinutes = now;
+        incident.resolveByMinutes = now + ON_SCENE_MINUTES[incident.kind];
       }
     }
     const tally = this.incidentTally;
     for (const incident of this.incidents) {
-      if (settleOffscreen && incident.stage === "dispatched") {
+      if (incident.stage === "dispatched" && incident.arriveByMinutes !== null && now >= incident.arriveByMinutes) {
         incident.stage = "on-scene";
-        incident.arrivedMinutes = now - ON_SCENE_MINUTES[incident.kind];
+        incident.arrivedMinutes = incident.arriveByMinutes;
       }
-      if (incident.stage === "on-scene" && incident.arrivedMinutes !== null && now - incident.arrivedMinutes >= ON_SCENE_MINUTES[incident.kind]) {
+      if (incident.stage === "on-scene" && incident.resolveByMinutes !== null && now >= incident.resolveByMinutes) {
         incident.stage = "resolved";
         tally.answered++;
-      } else if (hasTimedOut(incident, now) || (settleOffscreen && incident.stage === "waiting")) {
+      } else if (hasTimedOut(incident, now)) {
         incident.stage = "failed";
         tally.unanswered++;
         if (incident.kind === "fire") this.burnDown(incident.buildingId);
@@ -571,6 +581,7 @@ export class Simulation {
     if (this.world.speed === 0 || !(realSeconds >= MINIMUM_AWAY_REAL_SECONDS)) return 0;
     const awayMinutes = Math.min(realSeconds * GAME_MINUTES_PER_REAL_SECOND_AT_NORMAL_SPEED * this.world.speed, MAXIMUM_AWAY_GAME_MINUTES);
     const target = this.world.elapsedGameMinutes + awayMinutes;
+    this.catchingUp = true;
     while (this.world.elapsedGameMinutes < target) {
       const previousMinutes = this.world.elapsedGameMinutes;
       this.world.elapsedGameMinutes = Math.min(target, previousMinutes + MAXIMUM_CATCH_UP_HOURS * 60);
@@ -580,9 +591,10 @@ export class Simulation {
         const hours = Math.min(MAXIMUM_CATCH_UP_HOURS, hour - this.lifeHour);
         this.lifeHour = hour;
         this.refreshLife(hours);
-        this.updateIncidents(true);
+        this.updateIncidents();
       }
     }
+    this.catchingUp = false;
     this.accumulatedSeconds = 0;
     this.warmUpTraffic();
     return awayMinutes;
@@ -620,7 +632,7 @@ export class Simulation {
     }
     this.traffic.setMinuteOfDay(after.hour * 60 + after.minute);
     this.traffic.tick(stepSeconds, this.world.speed);
-    this.updateIncidents(false);
+    this.updateIncidents();
     this.secondsSinceTrafficStatistics += stepSeconds;
     if (this.secondsSinceTrafficStatistics >= TRAFFIC_STATISTICS_INTERVAL_SECONDS) {
       this.secondsSinceTrafficStatistics = 0;

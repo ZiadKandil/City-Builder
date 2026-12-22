@@ -4,6 +4,7 @@ import { hashToUnit } from "../random";
 export type IncidentKind = "fire" | "crime" | "medical";
 export type ResponderKind = "fire-truck" | "police-car" | "ambulance";
 export type IncidentStage = "waiting" | "dispatched" | "on-scene" | "resolved" | "failed";
+export type IncidentProblem = "no-station" | "overloaded";
 
 export interface Incident {
   id: number;
@@ -13,6 +14,13 @@ export interface Incident {
   stage: IncidentStage;
   stationId: number | null;
   arrivedMinutes: number | null;
+  arriveByMinutes: number | null;
+  resolveByMinutes: number | null;
+  problem: IncidentProblem | null;
+}
+
+export function newIncident(id: number, kind: IncidentKind, buildingId: number, startedMinutes: number): Incident {
+  return { id, kind, buildingId, startedMinutes, stage: "waiting", stationId: null, arrivedMinutes: null, arriveByMinutes: null, resolveByMinutes: null, problem: null };
 }
 
 export const RESPONDER_FOR: Record<IncidentKind, ResponderKind> = { fire: "fire-truck", crime: "police-car", medical: "ambulance" };
@@ -77,13 +85,32 @@ export function rollNewIncidents(world: IncidentWorld, active: Incident[], hours
       let roll = hashToUnit(world.seed + 977 + index, hour, kind.length * 31 + index) * total;
       const chosen = candidates.find((_, candidateIndex) => (roll -= weights[candidateIndex]) < 0) ?? candidates[candidates.length - 1];
       if (created.some((incident) => incident.buildingId === chosen.id)) continue;
-      created.push({ id: nextId(), kind, buildingId: chosen.id, startedMinutes: world.elapsedMinutes - hashToUnit(world.seed + 5, hour, index) * Math.min(59, hours * 60), stage: "waiting", stationId: null, arrivedMinutes: null });
+      created.push(newIncident(nextId(), kind, chosen.id, world.elapsedMinutes - hashToUnit(world.seed + 5, hour, index) * Math.min(59, hours * 60)));
     }
   }
   return created;
 }
 
+const TURNOUT_MINUTES = 2;
+const RESPONSE_METRES_PER_MINUTE = 650;
+
+export type ResponsePlan = { station: Building; arriveByMinutes: number; resolveByMinutes: number } | { problem: IncidentProblem };
+
+export function planResponse(world: IncidentWorld, incident: Incident): ResponsePlan {
+  const found = nearestStationWithDistance(world, incident);
+  if (!found) return { problem: "no-station" };
+  const share = Math.min(1, world.coveragePercent(incident.kind) / 100);
+  const attempt = Math.floor(world.elapsedMinutes / 60);
+  if (share < 1 && hashToUnit(world.seed + 71, incident.id, attempt) > share) return { problem: "overloaded" };
+  const arriveByMinutes = (incident.problem ? world.elapsedMinutes : incident.startedMinutes) + TURNOUT_MINUTES + found.distance / RESPONSE_METRES_PER_MINUTE;
+  return { station: found.building, arriveByMinutes, resolveByMinutes: arriveByMinutes + ON_SCENE_MINUTES[incident.kind] };
+}
+
 export function nearestStation(world: IncidentWorld, incident: Incident): Building | null {
+  return nearestStationWithDistance(world, incident)?.building ?? null;
+}
+
+function nearestStationWithDistance(world: IncidentWorld, incident: Incident): { building: Building; distance: number } | null {
   const target = world.buildings.find((building) => building.id === incident.buildingId);
   if (!target) return null;
   let best: { building: Building; distance: number } | null = null;
@@ -93,9 +120,9 @@ export function nearestStation(world: IncidentWorld, incident: Incident): Buildi
     if (distance > STATION_REACH_METRES) continue;
     if (!best || distance < best.distance) best = { building, distance };
   }
-  return best?.building ?? null;
+  return best;
 }
 
 export function hasTimedOut(incident: Incident, elapsedMinutes: number): boolean {
-  return incident.stage !== "on-scene" && elapsedMinutes - incident.startedMinutes > GIVE_UP_MINUTES[incident.kind];
+  return incident.stage === "waiting" && elapsedMinutes - incident.startedMinutes > GIVE_UP_MINUTES[incident.kind];
 }
