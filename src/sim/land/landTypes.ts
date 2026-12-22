@@ -19,7 +19,7 @@ export const BIOME_DETAILS: Record<Biome, string> = {
 };
 export const SURFACE_LABELS: Record<Surface, string> = { grass: "Grass", forest: "Forest", desert: "Desert Sand", beach: "Beach", snow: "Snow", rock: "Rock" };
 
-export const LAND_HALF_EXTENT_TILES = 128;
+export const LAND_HALF_EXTENT_TILES = 512;
 export const MAXIMUM_LAND_HEIGHT = 6;
 export const METRES_PER_LAND_LEVEL = 7;
 export const WATER_SURFACE_DEPTH_METRES = 0.9;
@@ -29,6 +29,7 @@ export interface LandTile {
   z: number;
   surface?: Surface;
   water?: boolean;
+  sea?: boolean;
   height?: number;
   zone?: ZoneKind;
 }

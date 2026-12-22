@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proposeLandEdit, rectangleTiles, riverTiles, type LandBrush } from "../src/sim/land/landEditing";
+import { BrushStroke, proposeLandEdit, rectangleTiles, riverTiles, type LandBrush } from "../src/sim/land/landEditing";
 import { planPath, proposeRoad, proposeStructure } from "../src/sim/roads/roadEditing";
 import { proposeRail } from "../src/sim/rail/railEditing";
 import { migrateSave } from "../src/save/migrations";
@@ -47,8 +47,14 @@ describe("land: water, mountains and ground types", () => {
     const simulation = simulationWithRoads(new RoadNetwork());
     const built = road(simulation, [0, 0], [10, 0]);
     simulation.applyRoadChanges(built.changes, "Street");
-    expect(paint(simulation, { kind: "lake" }, [4, -2], [6, 2]).reason).toContain("road");
-    expect(paint(simulation, { kind: "raise" }, [4, -2], [6, 2]).valid).toBe(false);
+    expect(paint(simulation, { kind: "lake" }, [4, 0], [6, 0]).reason).toContain("Roads or buildings");
+    expect(paint(simulation, { kind: "raise" }, [4, 0], [6, 0]).valid).toBe(false);
+    const aroundRoad = paint(simulation, { kind: "lake" }, [4, -2], [6, 2]);
+    expect(aroundRoad.valid).toBe(true);
+    expect(aroundRoad.summary).toContain("left as they are");
+    expect(simulation.land.isWater(5, 0)).toBe(false);
+    expect(simulation.land.isWater(5, 2)).toBe(true);
+    simulation.undo();
     expect(paint(simulation, { kind: "surface", surface: "desert" }, [0, -3], [10, 3]).valid).toBe(true);
     expect(simulation.land.surfaceAt(5, 0)).toBe("desert");
     expect(simulation.land.surfaceAt(30, 30)).toBe("grass");
@@ -131,5 +137,44 @@ describe("zoning builds right away", () => {
     const again = zone(simulation, "zone-homes", [1, 1], [8, 2]);
     expect(again.valid).toBe(true);
     expect(again.buildings!.length).toBeGreaterThan(0);
+  });
+});
+
+describe("sea and brush painting", () => {
+  it("paints sea with a beach along its shore", () => {
+    const simulation = simulationWithRoads(new RoadNetwork());
+    const sea = paint(simulation, { kind: "sea" }, [0, 40], [20, 60]);
+    expect(sea.valid).toBe(true);
+    expect(simulation.land.isWater(10, 50)).toBe(true);
+    expect(simulation.land.get(10, 50)?.sea).toBe(true);
+    expect(simulation.land.surfaceAt(10, 39)).toBe("beach");
+    expect(simulation.land.surfaceAt(21, 50)).toBe("beach");
+    expect(simulation.land.surfaceAt(10, 30)).toBe("grass");
+    expect(sea.summary).toContain("beach tiles");
+  });
+
+  it("can shape land far from the city centre", () => {
+    const simulation = simulationWithRoads(new RoadNetwork());
+    expect(paint(simulation, { kind: "lake" }, [300, 300], [310, 310]).valid).toBe(true);
+    expect(paint(simulation, { kind: "sea" }, [-500, 200], [-480, 220]).valid).toBe(true);
+    const tooFar = paint(simulation, { kind: "lake" }, [600, 600], [610, 610]);
+    expect(tooFar.valid).toBe(false);
+    expect(tooFar.reason).toContain("edge of the map");
+  });
+
+  it("a brush stroke paints a round trail the width of the brush", () => {
+    const stroke = new BrushStroke(5);
+    stroke.extendTo({ x: 0, z: 0 });
+    stroke.extendTo({ x: 10, z: 0 });
+    const has = (x: number, z: number) => stroke.tiles.some((tile) => tile.x === x && tile.z === z);
+    expect(has(5, 0)).toBe(true);
+    expect(has(5, 2)).toBe(true);
+    expect(has(5, -2)).toBe(true);
+    expect(has(5, 3)).toBe(false);
+    expect(has(-2, 2)).toBe(false);
+    const small = new BrushStroke(1);
+    small.extendTo({ x: 0, z: 0 });
+    small.extendTo({ x: 3, z: 0 });
+    expect(small.tiles.length).toBe(4);
   });
 });

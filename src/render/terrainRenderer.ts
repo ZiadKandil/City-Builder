@@ -10,7 +10,7 @@ const CHUNK_TILES = 16;
 const LATTICE_PER_CHUNK = CHUNK_TILES * 2;
 const SNOW_LINE_METRES = METRES_PER_LAND_LEVEL * 4;
 const LIFT_METRES = 0.03;
-const BRUSH_CAPACITY = 2400;
+const BRUSH_CAPACITY = 8000;
 
 const SLOPE_COLOURS: Record<Surface, number> = { grass: 0x4d6b2c, forest: 0x34502a, desert: 0xb98d5a, beach: 0xcdb487, snow: 0xe9eef3, rock: 0x777068 };
 const CLIFF_COLOUR: Record<Surface, number> = { grass: 0x6f665a, forest: 0x5e584e, desert: 0xa06f45, beach: 0xa88e68, snow: 0x8d8f95, rock: 0x625c55 };

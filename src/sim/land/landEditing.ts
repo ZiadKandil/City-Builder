@@ -1,11 +1,11 @@
 import type { RoadView } from "../roads/roadLayout";
 import type { RailView } from "../rail/railNetwork";
 import type { RoadTile } from "../roads/roadTypes";
-import { landEditableAt, landKey, MAXIMUM_LAND_HEIGHT, SURFACE_LABELS, ZONE_LABELS, type LandTile, type LandView, type Surface, type ZoneKind } from "./landTypes";
+import { insideLandArea, landEditableAt, landKey, MAXIMUM_LAND_HEIGHT, SURFACE_LABELS, ZONE_LABELS, type LandTile, type LandView, type Surface, type ZoneKind } from "./landTypes";
 import type { LandChanges } from "./landMap";
 import type { Building } from "../buildings/buildingTypes";
 
-export type LandBrush = { kind: "zone"; zone: ZoneKind | null } | { kind: "surface"; surface: Surface } | { kind: "lake" } | { kind: "river" } | { kind: "raise" } | { kind: "lower" } | { kind: "flatten" };
+export type LandBrush = { kind: "zone"; zone: ZoneKind | null } | { kind: "surface"; surface: Surface } | { kind: "lake" } | { kind: "sea" } | { kind: "river" } | { kind: "raise" } | { kind: "lower" } | { kind: "flatten" };
 
 export interface LandWorld {
   land: LandView;
@@ -35,7 +35,7 @@ export interface LandCoordinate {
 export const MAXIMUM_BRUSH_SIDE_TILES = 48;
 const RIVER_WIDTH_TILES = 2;
 
-const COST_PER_TILE_USD: Record<LandBrush["kind"], number> = { zone: 0, surface: 40, lake: 350, river: 350, raise: 700, lower: 500, flatten: 500 };
+const COST_PER_TILE_USD: Record<LandBrush["kind"], number> = { zone: 0, surface: 40, lake: 350, sea: 300, river: 350, raise: 700, lower: 500, flatten: 500 };
 
 export function brushTitle(brush: LandBrush): string {
   switch (brush.kind) {
@@ -45,6 +45,8 @@ export function brushTitle(brush: LandBrush): string {
       return SURFACE_LABELS[brush.surface];
     case "lake":
       return "Lake";
+    case "sea":
+      return "Sea";
     case "river":
       return "River";
     case "raise":
@@ -107,11 +109,19 @@ function nextTile(world: LandWorld, x: number, z: number, brush: LandBrush): Lan
     case "surface": {
       const next: LandTile = { ...current, surface: brush.surface };
       delete next.water;
+      delete next.sea;
       return next;
     }
     case "lake":
     case "river": {
       const next: LandTile = { ...current, water: true };
+      delete next.sea;
+      delete next.height;
+      delete next.zone;
+      return next;
+    }
+    case "sea": {
+      const next: LandTile = { ...current, water: true, sea: true };
       delete next.height;
       delete next.zone;
       return next;
@@ -119,6 +129,7 @@ function nextTile(world: LandWorld, x: number, z: number, brush: LandBrush): Lan
     case "raise": {
       const next: LandTile = { ...current, height: Math.min(MAXIMUM_LAND_HEIGHT, (current.height ?? 0) + 1) };
       delete next.water;
+      delete next.sea;
       delete next.zone;
       return next;
     }
@@ -132,6 +143,7 @@ function nextTile(world: LandWorld, x: number, z: number, brush: LandBrush): Lan
       const next: LandTile = { ...current };
       delete next.height;
       delete next.water;
+      delete next.sea;
       return next;
     }
   }
@@ -140,7 +152,24 @@ function nextTile(world: LandWorld, x: number, z: number, brush: LandBrush): Lan
 function sameLand(first: LandTile | undefined, second: LandTile | null): boolean {
   const a = first ?? { surface: undefined, water: undefined, height: undefined };
   const b = second ?? { surface: undefined, water: undefined, height: undefined };
-  return a.surface === b.surface && !!a.water === !!b.water && (a.height ?? 0) === (b.height ?? 0) && (first?.zone ?? null) === (second?.zone ?? null);
+  return a.surface === b.surface && !!a.water === !!b.water && !!(first?.sea) === !!(second?.sea) && (a.height ?? 0) === (b.height ?? 0) && (first?.zone ?? null) === (second?.zone ?? null);
+}
+
+const NEIGHBOURS: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+function addBeachesAroundSea(world: LandWorld, changes: LandChanges): void {
+  const seaKeys = [...changes.entries()].filter(([, tile]) => tile?.sea).map(([, tile]) => tile!);
+  for (const sea of seaKeys) {
+    for (const [dx, dz] of NEIGHBOURS) {
+      const x = sea.x + dx;
+      const z = sea.z + dz;
+      const key = landKey(x, z);
+      if (changes.has(key) || !landEditableAt(x, z)) continue;
+      const current = world.land.get(x, z);
+      if (current?.water || current?.height || current?.surface === "beach" || current?.surface === "rock") continue;
+      changes.set(key, { ...(current ?? {}), x, z, surface: "beach" });
+    }
+  }
 }
 
 export function proposeLandEdit(world: LandWorld, brush: LandBrush, requested: LandCoordinate[]): LandProposal {
@@ -149,8 +178,8 @@ export function proposeLandEdit(world: LandWorld, brush: LandBrush, requested: L
   const changes: LandChanges = new Map();
   const blockingRoads = new Map<string, RoadTile>();
   const blockingBuildingIds = new Set<number>();
-  let railBlocked = false;
-  const makesWater = brush.kind === "lake" || brush.kind === "river";
+  let skippedTiles = 0;
+  const makesWater = brush.kind === "lake" || brush.kind === "river" || brush.kind === "sea";
   const raises = brush.kind === "raise";
   for (const { x, z } of coordinates) {
     const next = nextTile(world, x, z, brush);
@@ -159,17 +188,72 @@ export function proposeLandEdit(world: LandWorld, brush: LandBrush, requested: L
       const obstacles = obstaclesAt(world, x, z, makesWater, true);
       for (const road of obstacles.roads) blockingRoads.set(`${road.x},${road.z},${road.level ?? 0}`, road);
       if (obstacles.buildingId !== undefined) blockingBuildingIds.add(obstacles.buildingId);
-      if (obstacles.rail) railBlocked = true;
+      if (obstacles.roads.length > 0 || obstacles.buildingId !== undefined || obstacles.rail) {
+        skippedTiles++;
+        continue;
+      }
     }
     changes.set(landKey(x, z), next);
   }
+  const shapedTiles = changes.size;
+  if (brush.kind === "sea") addBeachesAroundSea(world, changes);
   const tileCount = changes.size;
-  const summary = `${tileCount} tile${tileCount === 1 ? "" : "s"}`;
-  const base = { changes, title, summary, costUsd: tileCount * COST_PER_TILE_USD[brush.kind], blockingRoads: [...blockingRoads.values()], blockingBuildingIds: [...blockingBuildingIds], tileCount };
-  if (requested.length > 0 && coordinates.length === 0) return { ...base, valid: false, reason: "The highway runs here, and the land beyond the map edge can't be changed." };
+  const skippedNote = skippedTiles > 0 ? ` · ${skippedTiles} tile${skippedTiles === 1 ? "" : "s"} left as they are (roads or buildings)` : "";
+  const beachNote = tileCount > shapedTiles ? ` · ${tileCount - shapedTiles} beach tiles along the shore` : "";
+  const summary = `${shapedTiles} tile${shapedTiles === 1 ? "" : "s"}${beachNote}${skippedNote}`;
+  const base = { changes, title, summary, costUsd: shapedTiles * COST_PER_TILE_USD[brush.kind] + (tileCount - shapedTiles) * COST_PER_TILE_USD.surface, blockingRoads: [...blockingRoads.values()], blockingBuildingIds: [...blockingBuildingIds], tileCount };
+  if (requested.length > 0 && coordinates.length === 0) return { ...base, valid: false, reason: requested.some((coordinate) => insideLandArea(coordinate.x, coordinate.z)) ? "The highway runs here. Land under it can't be changed." : "This is past the edge of the map. Land can be shaped up to 8 km from the city centre." };
+  if (tileCount === 0 && skippedTiles > 0) return { ...base, valid: false, reason: makesWater ? "Roads or buildings cover all of this. Water can only flow under bridges." : "Roads or buildings cover all of this. Hills can only rise over tunnels." };
   if (tileCount === 0) return { ...base, valid: false, reason: brush.kind === "zone" ? (brush.zone ? "This land is already zoned like that, or it's road, water or mountain." : "There's no zone here to remove.") : "The land here already looks like that." };
-  if (blockingRoads.size > 0) return { ...base, valid: false, reason: makesWater ? "A road is in the way. Water can only flow under bridges or over tunnels." : "A road is in the way. Hills can only rise over tunnels." };
-  if (blockingBuildingIds.size > 0) return { ...base, valid: false, reason: "A building is in the way. Move or remove it first." };
-  if (railBlocked) return { ...base, valid: false, reason: "A railway is in the way. Remove that piece of track first." };
   return { ...base, valid: true, reason: null };
+}
+
+export const BRUSH_SIZES = [1, 3, 5, 9, 15] as const;
+export const MOST_STROKE_TILES = 8000;
+
+export function brushStamp(centre: LandCoordinate, size: number): LandCoordinate[] {
+  const radius = (size - 1) / 2;
+  const reach = Math.ceil(radius);
+  const tiles: LandCoordinate[] = [];
+  for (let dz = -reach; dz <= reach; dz++) {
+    for (let dx = -reach; dx <= reach; dx++) {
+      if (dx * dx + dz * dz <= (radius + 0.35) * (radius + 0.35)) tiles.push({ x: centre.x + dx, z: centre.z + dz });
+    }
+  }
+  return tiles;
+}
+
+export function lineBetween(from: LandCoordinate, to: LandCoordinate): LandCoordinate[] {
+  const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z));
+  const points: LandCoordinate[] = [];
+  for (let step = 0; step <= steps; step++) {
+    const share = steps === 0 ? 0 : step / steps;
+    points.push({ x: Math.round(from.x + (to.x - from.x) * share), z: Math.round(from.z + (to.z - from.z) * share) });
+  }
+  return points;
+}
+
+export class BrushStroke {
+  private readonly seen = new Set<string>();
+  readonly tiles: LandCoordinate[] = [];
+  private last: LandCoordinate | null = null;
+
+  constructor(private readonly size: number) {}
+
+  extendTo(point: LandCoordinate): boolean {
+    const path = this.last ? lineBetween(this.last, point) : [point];
+    this.last = point;
+    let added = false;
+    for (const centre of path) {
+      for (const tile of brushStamp(centre, this.size)) {
+        if (this.tiles.length >= MOST_STROKE_TILES) return added;
+        const key = landKey(tile.x, tile.z);
+        if (this.seen.has(key)) continue;
+        this.seen.add(key);
+        this.tiles.push(tile);
+        added = true;
+      }
+    }
+    return added;
+  }
 }

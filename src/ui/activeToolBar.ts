@@ -5,6 +5,8 @@ export class ActiveToolBar {
   private readonly element: HTMLElement;
   private readonly label: HTMLElement;
   private readonly dragLabel: HTMLElement;
+  private readonly options: HTMLElement;
+  private optionHandler: ((id: string) => void) | null = null;
 
   constructor(parent: HTMLElement, onDeselect: () => void) {
     this.element = createElement("button", "active-tool");
@@ -14,7 +16,26 @@ export class ActiveToolBar {
     onPress(this.element, onDeselect);
     this.dragLabel = createElement("div", "drag-label");
     this.dragLabel.dataset.testid = "drag-label";
-    parent.append(this.element, this.dragLabel);
+    this.options = createElement("div", "tool-options");
+    this.options.dataset.testid = "tool-options";
+    this.options.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-option]");
+      if (!button) return;
+      event.stopPropagation();
+      this.optionHandler?.(button.dataset.option!);
+    });
+    parent.append(this.element, this.options, this.dragLabel);
+  }
+
+  showOptions(title: string, choices: Array<{ id: string; label: string }>, selected: string, onPick: (id: string) => void): void {
+    this.optionHandler = onPick;
+    this.options.innerHTML = `<span class="tool-options-title">${escapeHtml(title)}</span>${choices.map((choice) => `<button class="tool-option${choice.id === selected ? " selected" : ""}" data-option="${escapeHtml(choice.id)}" data-testid="brush-${escapeHtml(choice.id)}"><span class="brush-dot" style="--dot:${Math.min(18, 4 + Number(choice.id))}px"></span>${escapeHtml(choice.label)}</button>`).join("")}`;
+    this.options.classList.add("visible");
+  }
+
+  hideOptions(): void {
+    this.optionHandler = null;
+    this.options.classList.remove("visible");
   }
 
   show(toolName: string): void {
@@ -25,6 +46,7 @@ export class ActiveToolBar {
 
   hide(): void {
     this.element.classList.remove("visible");
+    this.hideOptions();
     document.body.classList.remove("tool-active");
     this.hideDragLabel();
   }

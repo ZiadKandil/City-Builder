@@ -1,6 +1,6 @@
 import { findTool, formatUsd, type ToolDefinition } from "../sim/catalog";
 import { planPath } from "../sim/roads/roadEditing";
-import { proposeLandEdit, rectangleTiles, riverTiles, type LandBrush, type LandCoordinate, type LandProposal } from "../sim/land/landEditing";
+import { BRUSH_SIZES, BrushStroke, proposeLandEdit, rectangleTiles, riverTiles, type LandBrush, type LandCoordinate, type LandProposal } from "../sim/land/landEditing";
 import { METRES_PER_TILE } from "../sim/units";
 import { landKey } from "../sim/land/landTypes";
 import { footprintTiles, type Building } from "../sim/buildings/buildingTypes";
@@ -31,18 +31,27 @@ const SHAPE_TOOLS: Record<string, LandBrush> = {
   "land-lower": { kind: "lower" },
   "land-flatten": { kind: "flatten" },
   "land-lake": { kind: "lake" },
+  "land-sea": { kind: "sea" },
   "land-river": { kind: "river" },
 };
+
+const BRUSH_SIZE_LABELS: Record<number, string> = { 1: "1", 3: "3", 5: "5", 9: "9", 15: "15" };
+const DEFAULT_BRUSH_SIZE = 5;
+
+export function paintsFreehand(brush: LandBrush): boolean {
+  return brush.kind === "surface" || brush.kind === "raise" || brush.kind === "lower" || brush.kind === "flatten" || brush.kind === "lake" || brush.kind === "sea";
+}
 
 const FIRST_USE_HINTS: Record<string, string> = {
   "zone-homes": "Drag beside roads to zone for homes, then tap Build. Homes go up on every tile that touches a road.",
   "zone-shops": "Drag beside roads to zone for shops and offices, then tap Build. They go up on every tile that touches a road.",
   "zone-industry": "Drag beside roads to zone for industry, then tap Build. Keep it away from homes: it's noisy.",
   "zone-remove": "Drag to remove zoning. Buildings already standing stay.",
-  "land-raise": "Drag a box to raise the land one step. Drag again over the middle to build a taller mountain.",
-  "land-lower": "Drag over hills to bring them down one step.",
-  "land-flatten": "Drag to make land flat and dry again: removes hills, lakes and rivers.",
-  "land-lake": "Drag a box to dig a lake. Roads cross water only on bridges.",
+  "land-raise": "Pick a brush size and paint over the land to raise it one step. Paint again over the middle for a taller mountain, then tap Build.",
+  "land-lower": "Paint over hills to bring them down one step, then tap Build.",
+  "land-flatten": "Paint to make land flat and dry again: removes hills, lakes, rivers and sea.",
+  "land-lake": "Pick a brush size and paint a lake with your finger, then tap Build. Roads cross water only on bridges.",
+  "land-sea": "Paint the sea with a big brush, then tap Build. A sandy beach appears along the shore. Ships and yachts can sail on it.",
   "land-river": "Drag a line to dig a river two tiles wide. Use the Bridge tool to cross it.",
 };
 
@@ -82,8 +91,12 @@ export function landTilesFor(brush: LandBrush, start: LandCoordinate, end: LandC
 export function landProposalFor(simulation: Simulation, toolId: string, start: LandCoordinate, end: LandCoordinate): LandProposal | null {
   const brush = landBrushFor(toolId);
   if (!brush) return null;
+  return landProposalForTiles(simulation, brush, landTilesFor(brush, start, end));
+}
+
+export function landProposalForTiles(simulation: Simulation, brush: LandBrush, tiles: LandCoordinate[]): LandProposal {
   const world = { land: simulation.land, roads: simulation.roads, rails: simulation.rails, buildingAt: (x: number, z: number) => simulation.buildings.atTile(x, z)?.id };
-  return proposeLandEdit(world, brush, landTilesFor(brush, start, end));
+  return proposeLandEdit(world, brush, tiles);
 }
 
 const ZONE_BUILDING_WORDS: Record<string, [string, string]> = {
@@ -119,6 +132,8 @@ export class LandTools {
   private dragStart: LandCoordinate | null = null;
   private dragEnd: LandCoordinate | null = null;
   private proposal: LandProposal | null = null;
+  private stroke: BrushStroke | null = null;
+  private brushSize = DEFAULT_BRUSH_SIZE;
   private hintShown = new Set<string>();
 
   constructor(private readonly context: LandToolContext) {}
@@ -135,6 +150,7 @@ export class LandTools {
     this.clearPreview();
     this.activeTool = tool;
     this.context.activeToolBar.show(tool.name);
+    this.showBrushSizes();
     this.context.onToolChanged(tool);
     if (!this.hintShown.has(tool.id)) {
       this.hintShown.add(tool.id);
@@ -142,9 +158,31 @@ export class LandTools {
     }
   }
 
+  private showBrushSizes(): void {
+    const brush = this.activeTool ? landBrushFor(this.activeTool.id) : null;
+    if (!brush || !paintsFreehand(brush)) {
+      this.context.activeToolBar.hideOptions();
+      return;
+    }
+    this.context.activeToolBar.showOptions(
+      "Brush",
+      BRUSH_SIZES.map((size) => ({ id: String(size), label: BRUSH_SIZE_LABELS[size] })),
+      String(this.brushSize),
+      (id) => {
+        this.brushSize = Number(id);
+        this.showBrushSizes();
+      },
+    );
+  }
+
+  get currentBrushSize(): number {
+    return this.brushSize;
+  }
+
   deselect(): void {
     this.clearPreview();
     this.activeTool = null;
+    this.context.activeToolBar.hideOptions();
     this.context.activeToolBar.hide();
     this.context.onToolChanged(null);
   }
@@ -162,6 +200,11 @@ export class LandTools {
     this.clearPreview();
     this.dragStart = tile;
     this.dragEnd = tile;
+    const brush = landBrushFor(this.activeTool.id);
+    if (brush && paintsFreehand(brush)) {
+      this.stroke = new BrushStroke(this.brushSize);
+      this.stroke.extendTo(tile);
+    }
     this.refresh(screenX, screenY);
   }
 
@@ -170,6 +213,7 @@ export class LandTools {
     const tile = this.tileAt(screenX, screenY);
     if (!tile || (this.dragEnd && tile.x === this.dragEnd.x && tile.z === this.dragEnd.z)) return;
     this.dragEnd = tile;
+    if (this.stroke && !this.stroke.extendTo(tile)) return;
     this.refresh(screenX, screenY);
   }
 
@@ -185,6 +229,7 @@ export class LandTools {
     const proposal = this.proposal;
     this.dragStart = null;
     this.dragEnd = null;
+    this.stroke = null;
     this.context.activeToolBar.hideDragLabel();
     if (!proposal) {
       this.clearPreview();
@@ -224,11 +269,11 @@ export class LandTools {
     const simulation = this.context.simulation();
     const brush = landBrushFor(tool.id);
     if (!brush) return;
-    const tiles = landTilesFor(brush, this.dragStart, this.dragEnd);
-    const proposal = landProposalFor(simulation, tool.id, this.dragStart, this.dragEnd);
+    const tiles = this.stroke ? this.stroke.tiles : landTilesFor(brush, this.dragStart, this.dragEnd);
+    const proposal = this.stroke ? landProposalForTiles(simulation, brush, this.stroke.tiles) : landProposalFor(simulation, tool.id, this.dragStart, this.dragEnd);
     this.proposal = proposal;
     const valid = proposal?.valid ?? false;
-    const colour = !valid && proposal?.tileCount ? INVALID_BRUSH_COLOUR : brush.kind === "zone" && brush.zone ? ZONE_BRUSH_COLOURS[brush.zone] : brush.kind === "lake" || brush.kind === "river" ? WATER_BRUSH_COLOUR : VALID_BRUSH_COLOUR;
+    const colour = !valid && proposal?.tileCount ? INVALID_BRUSH_COLOUR : brush.kind === "zone" && brush.zone ? ZONE_BRUSH_COLOURS[brush.zone] : brush.kind === "lake" || brush.kind === "river" || brush.kind === "sea" ? WATER_BRUSH_COLOUR : VALID_BRUSH_COLOUR;
     this.context.terrain.showBrush(simulation.land, tiles, colour);
     this.context.roadRenderer.showHighlights(simulation.roads, proposal?.blockingRoads ?? [], []);
     this.context.showBlockingBuildings(proposal?.blockingBuildingIds ?? []);
@@ -239,6 +284,7 @@ export class LandTools {
   }
 
   private clearPreview(): void {
+    this.stroke = null;
     this.dragStart = null;
     this.dragEnd = null;
     this.proposal = null;

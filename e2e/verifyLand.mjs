@@ -51,6 +51,39 @@ check((await landAt(5, 7))?.water === true, "tapping Build digs the lake");
 await tap("tool-land-lake").catch(() => undefined);
 await page.evaluate(() => document.querySelector('[data-testid="active-tool-close"]')?.click());
 
+await tap("dock-land");
+await page.waitForTimeout(300);
+await tap("tool-land-sea");
+await page.waitForTimeout(200);
+check(await page.locator('[data-testid="tool-options"]').isVisible(), "painting tools show brush sizes");
+await shot("l03c-brush-sizes");
+await tap("brush-15");
+await lookAt(20 * 16, 50 * 16, 420, 0);
+await page.waitForTimeout(400);
+{
+  const points = [[8, 44], [16, 50], [26, 46], [34, 54], [26, 58], [12, 56]];
+  const first = await screenOf(...points[0]);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  for (const point of points.slice(1)) {
+    const screen = await screenOf(...point);
+    await page.mouse.move(screen.x, screen.y, { steps: 8 });
+  }
+  await page.mouse.up();
+}
+await page.waitForTimeout(500);
+const seaCard = await page.locator('[data-testid="placement-card"]').innerText();
+check(/Sea · \d+ tiles · \d+ beach tiles/.test(seaCard), `free-hand sea stroke asks first (${seaCard.replace(/\s+/g, " ")})`);
+await shot("l03d-sea-preview");
+await tap("placement-confirm");
+await page.waitForTimeout(800);
+check((await landAt(16, 50))?.sea === true, "the painted sea is there");
+await page.evaluate(() => document.querySelector('[data-testid="active-tool-close"]')?.click());
+await page.waitForTimeout(600);
+await shot("l03e-sea-built");
+const farAway = await page.evaluate(() => window.cityGame.debugPaintLand("land-lake", [300, 300], [306, 306]));
+check(farAway.valid, `land far from the centre can be shaped (${farAway.reason})`);
+
 const blocked = await road("street", [5, 2], [5, 14]);
 check(!blocked.valid && /bridge/i.test(blocked.reason ?? ""), `a street can't run across the lake (${blocked.reason})`);
 const bridged = await page.evaluate(() => {

@@ -47,6 +47,7 @@ export const TOOL_CATALOG: ToolDefinition[] = [
   tool({ id: "land-lower", category: "land", unlocked: true, name: "Lower Land", costUsd: 500, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "land-flatten", category: "land", unlocked: true, name: "Flatten", costUsd: 500, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "land-lake", category: "land", unlocked: true, name: "Lake", costUsd: 350, costUnit: "tile", upkeepMonthlyUsd: 0 }),
+  tool({ id: "land-sea", category: "land", unlocked: true, name: "Sea", costUsd: 300, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "land-river", category: "land", unlocked: true, name: "River", costUsd: 350, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "land-grass", category: "land", unlocked: true, name: "Grass", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),
   tool({ id: "land-forest", category: "land", unlocked: true, name: "Forest", costUsd: 40, costUnit: "tile", upkeepMonthlyUsd: 0 }),

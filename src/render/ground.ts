@@ -51,7 +51,7 @@ export function paintGroundFromLand(land: LandView): void {
   const fallback = SURFACES.indexOf(BIOME_SURFACE[land.biome]);
   landTexels.fill(0);
   for (let index = 0; index < LAND_TEXTURE_SIDE * LAND_TEXTURE_SIDE; index++) landTexels[index * 4] = fallback;
-  const changed = land as LandView & { all?: () => Iterable<{ x: number; z: number; surface?: string; water?: boolean; zone?: ZoneKind }> };
+  const changed = land as LandView & { all?: () => Iterable<{ x: number; z: number; surface?: string; water?: boolean; sea?: boolean; zone?: ZoneKind }> };
   for (const tile of changed.all?.() ?? []) {
     const column = tile.x + LAND_HALF_EXTENT_TILES;
     const row = tile.z + LAND_HALF_EXTENT_TILES;
@@ -60,6 +60,7 @@ export function paintGroundFromLand(land: LandView): void {
     landTexels[offset] = tile.surface ? SURFACES.indexOf(tile.surface as (typeof SURFACES)[number]) : fallback;
     landTexels[offset + 1] = tile.water ? 255 : 0;
     landTexels[offset + 2] = tile.zone ? ZONE_KINDS.indexOf(tile.zone) + 1 : 0;
+    landTexels[offset + 3] = tile.sea ? 255 : 0;
   }
   outsideSurface.value = fallback;
   landTexture.needsUpdate = true;
@@ -78,11 +79,11 @@ vec3 surfaceColour(float surface, float meadow, float patches) {
   if (surface < 4.5) return mix(vec3(0.86, 0.9, 0.95), vec3(0.97, 0.98, 1.0), smoothstep(0.3, 0.8, meadow)) * (0.96 + patches * 0.05);
   return mix(vec3(0.42, 0.4, 0.37), vec3(0.56, 0.53, 0.49), smoothstep(0.3, 0.8, patches));
 }
-vec2 landSample(ivec2 tile) {
+vec3 landSample(ivec2 tile) {
   ivec2 texel = tile + ivec2(int(uLandHalfExtent));
-  if (texel.x < 0 || texel.y < 0 || texel.x >= int(uLandHalfExtent) * 2 || texel.y >= int(uLandHalfExtent) * 2) return vec2(uOutsideSurface, 0.0);
+  if (texel.x < 0 || texel.y < 0 || texel.x >= int(uLandHalfExtent) * 2 || texel.y >= int(uLandHalfExtent) * 2) return vec3(uOutsideSurface, 0.0, 0.0);
   vec4 value = texelFetch(uLandTexture, texel, 0);
-  return vec2(value.r * 255.0, value.g);
+  return vec3(value.r * 255.0, value.g, value.a);
 }
 `;
 
@@ -111,10 +112,11 @@ export function createGround(): Mesh {
         vec2 tilePoint = groundPoint / 16.0 - 0.5;
         ivec2 baseTile = ivec2(floor(tilePoint));
         vec2 blend = smoothstep(0.3, 0.7, fract(tilePoint));
-        vec2 s00 = landSample(baseTile);
-        vec2 s10 = landSample(baseTile + ivec2(1, 0));
-        vec2 s01 = landSample(baseTile + ivec2(0, 1));
-        vec2 s11 = landSample(baseTile + ivec2(1, 1));
+        vec3 s00 = landSample(baseTile);
+        vec3 s10 = landSample(baseTile + ivec2(1, 0));
+        vec3 s01 = landSample(baseTile + ivec2(0, 1));
+        vec3 s11 = landSample(baseTile + ivec2(1, 1));
+        float seaAmount = mix(mix(s00.z, s10.z, blend.x), mix(s01.z, s11.z, blend.x), blend.y);
         vec3 grassColour = mix(
           mix(surfaceColour(s00.x, meadow, patches), surfaceColour(s10.x, meadow, patches), blend.x),
           mix(surfaceColour(s01.x, meadow, patches), surfaceColour(s11.x, meadow, patches), blend.x),
@@ -143,6 +145,11 @@ export function createGround(): Mesh {
           float ripple = groundNoise(groundPoint / 5.0 + vec2(uWaterTime * 0.35, uWaterTime * 0.2)) * 0.5 + groundNoise(groundPoint / 11.0 - vec2(uWaterTime * 0.15, -uWaterTime * 0.25)) * 0.5;
           float depth = smoothstep(0.5, 1.0, waterAmount);
           vec3 water = mix(vec3(0.16, 0.42, 0.5), vec3(0.06, 0.24, 0.38), depth) * (0.9 + ripple * 0.22);
+          float swell = groundNoise(groundPoint / 26.0 + vec2(uWaterTime * 0.09, uWaterTime * 0.05));
+          vec3 seaWater = mix(vec3(0.1, 0.5, 0.58), vec3(0.02, 0.17, 0.36), smoothstep(0.55, 1.0, seaAmount)) * (0.88 + ripple * 0.16 + swell * 0.12);
+          float foam = smoothstep(0.5, 0.62, waterAmount) * (1.0 - smoothstep(0.62, 0.8, waterAmount)) * smoothstep(0.55, 0.85, ripple) * seaAmount;
+          water = mix(water, seaWater, smoothstep(0.2, 0.6, seaAmount));
+          water = mix(water, vec3(0.93, 0.96, 0.97), foam * 0.7);
           vec3 shore = vec3(0.82, 0.74, 0.55);
           grassColour = mix(grassColour, shore, smoothstep(0.08, 0.35, waterAmount) * (1.0 - smoothstep(0.4, 0.55, waterAmount)));
           grassColour = mix(grassColour, water, smoothstep(0.42, 0.56, waterAmount));
