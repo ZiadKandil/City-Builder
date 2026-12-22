@@ -88,6 +88,49 @@ if (plane) {
   await shot("t05-plane");
 }
 
+const shipping = await page.evaluate(() => window.cityGame.debugShipping());
+check(shipping.cargoShipsPerWeek > 0, `cargo ships are scheduled (${shipping.cargoShipsPerWeek} a week)`);
+const seenShip = [];
+const seenYacht = [];
+for (let step = 0; step < 60; step++) {
+  await page.evaluate(() => window.cityGame.debugFastForwardHours(0.2));
+  await pause(120);
+  const state = await page.evaluate(() => window.cityGame.debugShipping());
+  if (state.ships[0].visible) seenShip.push(state.ships[0]);
+  state.yachts.filter((yacht) => yacht.visible).forEach((yacht) => seenYacht.push(yacht));
+}
+const shipSpread = seenShip.length ? Math.max(...seenShip.map((ship) => Math.hypot(ship.x - seenShip[0].x, ship.z - seenShip[0].z))) : 0;
+check(shipSpread > 60, `the cargo ship sails across the water (moved ${Math.round(shipSpread)} m)`);
+const yachtSpread = seenYacht.length ? Math.max(...seenYacht.map((yacht) => Math.hypot(yacht.x - seenYacht[0].x, yacht.z - seenYacht[0].z))) : 0;
+check(yachtSpread > 40, `yachts sail out of the marina (moved ${Math.round(yachtSpread)} m)`);
+const onWater = await page.evaluate(() => {
+  const { ships, yachts } = window.cityGame.debugShipping();
+  const land = window.cityGame.debugState.world.land;
+  const water = new Set(land.filter((tile) => tile.water).map((tile) => `${tile.x},${tile.z}`));
+  return [...ships, ...yachts].filter((boat) => boat.visible).every((boat) => water.has(`${Math.floor(boat.x / 16)},${Math.floor(boat.z / 16)}`));
+});
+check(onWater, "boats stay on water");
+const sailing = seenShip.find((ship) => Math.hypot(ship.x - seenShip[0].x, ship.z - seenShip[0].z) > 60) ?? seenShip[0];
+if (sailing) {
+  for (let step = 0; step < 40; step++) {
+    const state = await page.evaluate(() => window.cityGame.debugShipping());
+    const ship = state.ships[0];
+    if (ship.visible && Math.hypot(ship.x - seenShip[0].x, ship.z - seenShip[0].z) > 60) {
+      await lookAt(ship.x, ship.z, 200, 0);
+      break;
+    }
+    await page.evaluate(() => window.cityGame.debugFastForwardHours(0.2));
+  }
+  await pause(400);
+  await shot("t07-cargo-ship-sailing");
+}
+const yacht = (await page.evaluate(() => window.cityGame.debugShipping())).yachts.find((entry) => entry.visible);
+if (yacht) {
+  await lookAt(yacht.x, yacht.z, 70, 0);
+  await pause(400);
+  await shot("t08-yacht-sailing");
+}
+
 check(consoleErrors.length === 0, `no console errors (${consoleErrors.slice(0, 3).join(" | ")})`);
 await browser.close();
 server.stop();

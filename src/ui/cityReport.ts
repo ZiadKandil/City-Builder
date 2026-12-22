@@ -2,7 +2,6 @@ import { GRADE_LABELS, type CityMetric, type MetricId } from "../sim/cityMetrics
 import { createElement, escapeHtml, onPress } from "./dom";
 import { icon } from "./icons";
 import type { ZoneDemand } from "../sim/growth/zoneGrowth";
-import type { IncidentTally } from "../sim/services/incidents";
 import type { TourismLimit, TourismStatistics } from "../sim/tourism/tourism";
 
 export interface CityReportSnapshot {
@@ -13,7 +12,6 @@ export interface CityReportSnapshot {
   safetyRank: number;
   totalCities: number;
   demand?: ZoneDemand;
-  incidents?: IncidentTally;
   tourism?: TourismStatistics;
 }
 
@@ -113,12 +111,8 @@ export class CityReport {
     const demand = snapshot.demand
       ? `<div class="demand-row" data-testid="zone-demand"><span class="demand-title">Zone demand</span>${DEMAND_LABELS.map(([key, label]) => `<span class="demand-item demand-${key}"><span class="demand-name">${label}</span><span class="demand-bar"><span style="width:${Math.round(Math.max(0, snapshot.demand![key]) * 100)}%"></span></span><span class="demand-word">${demandWord(snapshot.demand![key])}</span></span>`).join("")}</div>`
       : "";
-    const tally = snapshot.incidents;
-    const emergencies = tally
-      ? `<div class="incident-row" data-testid="incident-tally"><span class="demand-title">Emergencies this month</span><span>${tally.fires} fire${tally.fires === 1 ? "" : "s"} · ${tally.crimes} break-in${tally.crimes === 1 ? "" : "s"} · ${tally.emergencies} medical</span><span>${tally.answered} answered · ${tally.unanswered} with no help${tally.burnedDown ? ` · ${tally.burnedDown} burned down` : ""}</span></div>`
-      : "";
     const tourism = snapshot.tourism ? tourismHtml(snapshot.tourism) : "";
-    const rows = demand + tourism + emergencies + snapshot.metrics.map((metric) => this.rowHtml(metric)).join("");
+    const rows = demand + tourism + snapshot.metrics.map((metric) => this.rowHtml(metric)).join("");
     if (rows !== this.lastRenderedHtml) {
       this.lastRenderedHtml = rows;
       this.list.innerHTML = rows;

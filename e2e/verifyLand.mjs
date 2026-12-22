@@ -42,7 +42,12 @@ await lookAt(6 * 16, 8 * 16, 260, 0);
 await page.waitForTimeout(300);
 await dragTiles([2, 5], [9, 10]);
 await page.waitForTimeout(400);
-check((await landAt(5, 7))?.water === true, "dragging with the Lake tool digs a lake");
+check(await page.locator('[data-testid="placement-card"]').isVisible(), "dragging the Lake tool asks before digging");
+check((await landAt(5, 7))?.water !== true, "nothing changes until Build is tapped");
+await shot("l03b-lake-confirm");
+await tap("placement-confirm");
+await page.waitForTimeout(400);
+check((await landAt(5, 7))?.water === true, "tapping Build digs the lake");
 await tap("tool-land-lake").catch(() => undefined);
 await page.evaluate(() => document.querySelector('[data-testid="active-tool-close"]')?.click());
 

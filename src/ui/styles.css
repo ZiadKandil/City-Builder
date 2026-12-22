@@ -1029,14 +1029,6 @@ body.tray-open .active-tool {
   color: var(--text-dim);
 }
 
-.incident-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px 10px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-}
 
 .tourism-row {
   display: flex;

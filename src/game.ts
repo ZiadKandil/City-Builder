@@ -29,7 +29,6 @@ import { ActiveToolBar } from "./ui/activeToolBar";
 import { isRoadTool, RoadTools } from "./tools/roadTools";
 import { isLandTool, LandTools, landProposalFor } from "./tools/landTools";
 import type { Biome } from "./sim/land/landTypes";
-import { INCIDENT_NOUNS, type Incident } from "./sim/services/incidents";
 import { BuildingTools } from "./tools/buildingTools";
 import { isBuildingTool } from "./sim/buildings/buildingTypes";
 import { groundGridOpacity } from "./render/ground";
@@ -40,8 +39,6 @@ import type { Direction, RoadTile } from "./sim/roads/roadTypes";
 import { proposeBuilding } from "./sim/buildings/buildingPlacement";
 import { buildingCentre, constructionMinutes, constructionProgress, definitionOf, lotRectangle, type Building } from "./sim/buildings/buildingTypes";
 import { PROBLEM_NOUNS, problemBuildingIds, type ProblemKind } from "./sim/life/cityLife";
-
-const SERVICE_WARNING_GAP_MINUTES = 6 * 60;
 
 const AUTOSAVE_INTERVAL_MS = 45_000;
 const HUD_REFRESH_INTERVAL_MS = 250;
@@ -157,6 +154,7 @@ export class Game {
       roadRenderer: this.view.roads,
       activeToolBar,
       toaster: this.toaster,
+      placementCard,
       showBlockingBuildings: (buildingIds) => this.view.buildings.showBlockers(buildingIds.map((id) => this.simulation.buildings.get(id)).filter((building) => building !== undefined)),
       onLandChanged: () => this.handleLandChanged(),
       onToolChanged: (tool) => {
@@ -235,42 +233,24 @@ export class Game {
     };
   }
 
-  private readonly lastServiceWarningMinutes = new Map<string, number>();
-
-  private warnAboutMissingService(incident: Incident, building: Building): void {
-    const now = this.simulation.world.elapsedGameMinutes;
-    const last = this.lastServiceWarningMinutes.get(incident.kind);
-    if (last !== undefined && now - last < SERVICE_WARNING_GAP_MINUTES) return;
-    this.lastServiceWarningMinutes.set(incident.kind, now);
-    const help = { fire: "Fire Station", crime: "Police Station", medical: "Hospital" }[incident.kind];
-    const noun = INCIDENT_NOUNS[incident.kind];
-    const name = definitionOf(building.typeId).name;
-    this.toaster.show(incident.problem === "overloaded" ? `${noun} at ${name}, but every ${help} is busy. Build another ${help} (Services).` : `${noun} at ${name}, and no ${help} is close enough. Build one nearby (Services).`);
+  private operatingTransport(): Record<"airport" | "port" | "yacht-marina", Building[]> {
+    const operating: Record<"airport" | "port" | "yacht-marina", Building[]> = { airport: [], port: [], "yacht-marina": [] };
+    const life = this.simulation.life;
+    if (!life) return operating;
+    for (const building of this.simulation.buildings.all()) {
+      if (building.typeId !== "airport" && building.typeId !== "port" && building.typeId !== "yacht-marina") continue;
+      const entry = life.byBuilding.get(building.id);
+      if (entry?.complete && entry.roadAccess) operating[building.typeId].push(building);
+    }
+    return operating;
   }
 
-  private operatingAirports(): Building[] {
-    const life = this.simulation.life;
-    if (!life) return [];
-    const airports: Building[] = [];
-    for (const building of this.simulation.buildings.all()) {
-      if (building.typeId !== "airport") continue;
-      const entry = life.byBuilding.get(building.id);
-      if (entry?.complete && entry.roadAccess) airports.push(building);
-    }
-    return airports;
+  debugShipping(): { cargoShipsPerWeek: number; ships: Array<{ x: number; z: number; visible: boolean }>; yachts: Array<{ x: number; z: number; visible: boolean }> } {
+    return { cargoShipsPerWeek: this.simulation.world.statistics.tourism?.cargoShipsPerWeek ?? 0, ships: this.view.shipping.shipStates(), yachts: this.view.shipping.yachtStates() };
   }
 
   debugFlights(): { flightsPerDay: number; planes: Array<{ x: number; y: number; z: number } | null> } {
     return { flightsPerDay: this.simulation.world.statistics.tourism?.flightsPerDay ?? 0, planes: [0, 1, 2].map((index) => this.view.flights.planePosition(index)) };
-  }
-
-  debugStartIncident(kind: "fire" | "crime" | "medical", buildingId: number): { id: number; stage: string } | null {
-    const incident = this.simulation.startIncidentAt(kind, buildingId);
-    return incident ? { id: incident.id, stage: incident.stage } : null;
-  }
-
-  debugIncidents(): Array<{ id: number; kind: string; stage: string; buildingId: number }> {
-    return this.simulation.incidents.map((incident) => ({ id: incident.id, kind: incident.kind, stage: incident.stage, buildingId: incident.buildingId }));
   }
 
   debugPaintLand(toolId: string, from: [number, number], to: [number, number]): { valid: boolean; reason: string | null } {
@@ -516,8 +496,10 @@ export class Game {
     this.view.buildings.update(this.simulation.buildings.all(), this.simulation.world.elapsedGameMinutes, now / 1000, this.buildingTools.hiddenBuildingId);
     this.view.traffic.update(this.simulation.traffic, this.simulation.stepFraction, now / 1000, visible);
     this.view.rail.update(this.simulation, this.railRenderTime(), now / 1000);
-    this.view.incidents.update(this.simulation.incidents, (id) => this.simulation.buildings.get(id), now / 1000, this.view.cameraRig.viewHeightMetres);
-    this.view.flights.update(this.operatingAirports(), this.simulation.world.statistics.tourism?.flightsPerDay ?? 0, this.simulation.world.elapsedGameMinutes);
+    const transport = this.operatingTransport();
+    const tourism = this.simulation.world.statistics.tourism;
+    this.view.flights.update(transport.airport, tourism?.flightsPerDay ?? 0, this.simulation.world.elapsedGameMinutes);
+    this.view.shipping.update(transport.port, transport["yacht-marina"], this.simulation.land, tourism?.cargoShipsPerWeek ?? 0, this.simulation.world.elapsedGameMinutes);
     const renderStart = performance.now();
     this.recordTiming("sceneUpdateMs", renderStart - sceneUpdateStart);
     this.view.render(deltaSeconds, frameGapMs);
@@ -570,7 +552,6 @@ export class Game {
       safetyRank: rankings.playerSafetyRank,
       totalCities: rankings.totalCities,
       demand: this.simulation.zoneDemand,
-      incidents: this.simulation.incidentTally,
       tourism: this.simulation.world.statistics.tourism,
     });
   }
@@ -614,11 +595,6 @@ export class Game {
     this.simulation.warmUpTraffic();
     this.simulation.onEvent((event) => {
       if (event.type === "new-month") this.toaster.show(`${formatMonthYear(event.date)} begins.`);
-      if (event.type === "incident" && !event.responding) this.warnAboutMissingService(event.incident, event.building);
-      if (event.type === "incident-over" && event.incident.stage === "failed" && event.incident.kind === "fire") {
-        this.toaster.show(`${definitionOf(event.building.typeId).name} burned down and is being rebuilt. A Fire Station nearby would have saved it.`);
-        this.refreshTreeClearance();
-      }
       if (event.type === "buildings-grown") {
         this.refreshTreeClearance();
         this.toaster.show(event.buildings.length === 1 ? `A new ${definitionOf(event.buildings[0].typeId).name.toLowerCase()} is going up in your zone.` : `${event.buildings.length} new buildings are going up in your zones.`);

@@ -8,6 +8,7 @@ import type { CameraRig } from "../render/cameraRig";
 import type { TerrainRenderer } from "../render/terrainRenderer";
 import type { ActiveToolBar } from "../ui/activeToolBar";
 import type { Toaster } from "../ui/toaster";
+import type { PlacementCard } from "../ui/placementCard";
 import type { RoadRenderer } from "../render/roads/roadRenderer";
 
 const SURFACE_TOOLS: Record<string, Surface> = {
@@ -55,6 +56,7 @@ export interface LandToolContext {
   roadRenderer: RoadRenderer;
   activeToolBar: ActiveToolBar;
   toaster: Toaster;
+  placementCard: PlacementCard;
   showBlockingBuildings: (buildingIds: number[]) => void;
   onLandChanged: () => void;
   onToolChanged: (tool: ToolDefinition | null) => void;
@@ -105,7 +107,7 @@ export class LandTools {
     this.context.onToolChanged(tool);
     if (!this.hintShown.has(tool.id)) {
       this.hintShown.add(tool.id);
-      this.context.toaster.show(FIRST_USE_HINTS[tool.id] ?? `Drag a box to paint ${tool.name.toLowerCase()}. The tool stays on until you close it.`);
+      this.context.toaster.show(FIRST_USE_HINTS[tool.id] ?? `Drag a box to paint ${tool.name.toLowerCase()}, then tap Build. The tool stays on until you close it.`);
     }
   }
 
@@ -126,6 +128,7 @@ export class LandTools {
     if (!this.activeTool) return;
     const tile = this.tileAt(screenX, screenY);
     if (!tile) return;
+    this.clearPreview();
     this.dragStart = tile;
     this.dragEnd = tile;
     this.refresh(screenX, screenY);
@@ -143,13 +146,33 @@ export class LandTools {
     if (!this.dragStart) return;
     this.dragMoveTo(screenX, screenY);
     const proposal = this.proposal;
-    this.clearPreview();
-    if (!proposal) return;
-    if (!proposal.valid) {
-      this.context.toaster.show(proposal.reason ?? "The land can't be changed here.");
+    this.dragStart = null;
+    this.dragEnd = null;
+    this.context.activeToolBar.hideDragLabel();
+    if (!proposal) {
+      this.clearPreview();
       return;
     }
+    this.context.placementCard.show(
+      {
+        title: `${proposal.title} · ${proposal.summary}`,
+        costLine: proposal.costUsd > 0 ? formatUsd(proposal.costUsd) : "Free",
+        detailLines: [],
+        warning: null,
+        problem: proposal.valid ? null : (proposal.reason ?? "The land can't be changed here."),
+        confirmLabel: "Build",
+        canConfirm: proposal.valid,
+      },
+      () => this.confirm(),
+      () => this.clearPreview(),
+    );
+  }
+
+  private confirm(): void {
+    const proposal = this.proposal;
+    if (!proposal || !proposal.valid) return;
     this.context.simulation().applyLandProposal(proposal);
+    this.clearPreview();
     this.context.onLandChanged();
     this.context.toaster.show(proposal.costUsd > 0 ? `${proposal.title} · ${proposal.summary} · ${formatUsd(proposal.costUsd)}` : `${proposal.title} · ${proposal.summary}`);
   }
@@ -182,6 +205,7 @@ export class LandTools {
     this.dragStart = null;
     this.dragEnd = null;
     this.proposal = null;
+    this.context.placementCard.hide();
     this.context.terrain.showBrush(null, [], VALID_BRUSH_COLOUR);
     this.context.activeToolBar.hideDragLabel();
     const roads = this.context.simulation().roads;

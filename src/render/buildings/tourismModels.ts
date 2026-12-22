@@ -1,3 +1,4 @@
+import type { BufferGeometry } from "three";
 import { ModelKit, PALETTE, type BuildingModel } from "./modelKit";
 
 const HOTEL_WALLS = [0xf3ede2, 0xe4d6c0, 0xdfe5ea];
@@ -223,7 +224,6 @@ export function cargoPort(variant: number): BuildingModel {
     kit.box(x, 6, 2.5, 12, 1.1, 2.6, CONTAINER_COLOURS[(x + 70) % CONTAINER_COLOURS.length]);
   }
   kit.box(20, 30, 14, 14, 0, 0.1, PALETTE.asphalt);
-  cargoShip(kit, -58, 112);
   kit.lamp(-62, 46);
   kit.lamp(62, 46);
   return kit.finish();
@@ -289,4 +289,22 @@ export function airport(variant: number): BuildingModel {
   kit.box(0, -63.6, 192, 0.05, 0.4, 1.8, 0x9aa1a6);
   for (const x of [-88, 88]) kit.tree(x, 60, 0.9);
   return kit.finish();
+}
+
+export const CARGO_SHIP_LENGTH_METRES = 112;
+
+export function cargoShipGeometry(): BufferGeometry {
+  const kit = new ModelKit(8, 2);
+  cargoShip(kit, 0, CARGO_SHIP_LENGTH_METRES);
+  return kit.finish().geometry;
+}
+
+export function sailingYachtGeometry(): BufferGeometry {
+  const kit = new ModelKit(1, 1);
+  const length = 11;
+  yacht(kit, 0, 0, length, false, true);
+  kit.box(0.4, 0, 0.2, 0.2, 1.3, length * 1.15, PALETTE.metal);
+  kit.box(-1.5, 0, 3.6, 0.1, 1.8, length * 0.95, SAIL);
+  kit.box(2.5, 0, 3.4, 0.1, 1.8, length * 0.7, SAIL);
+  return kit.finish().geometry;
 }

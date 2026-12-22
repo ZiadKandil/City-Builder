@@ -23,14 +23,13 @@ import type { Pedestrian } from "../../sim/traffic/pedestrians";
 import { ROAD_HEIGHTS } from "../roads/roadGeometryBuilder";
 import { buildPedestrianGeometry, buildSignalLampGeometry, buildSignalPoleGeometry, buildVehicleBodyGeometry, buildVehicleLampGeometry, FIXED_LIVERY_KINDS } from "./trafficModels";
 
-const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus", "school-bus", "ambulance", "fire-truck", "police-car"];
+const VEHICLE_KINDS: VehicleKind[] = ["sedan", "suv", "van", "truck", "bus", "school-bus", "ambulance"];
 const FIXED_LIVERY_COLOUR = new Color(0xffffff);
 const VEHICLE_CAPACITY_PER_KIND = 700;
 const PEDESTRIAN_CAPACITY = 1200;
 const SIGNAL_CAPACITY = 800;
 const BUS_SHELTER_CAPACITY = 32;
 const INDICATOR_BLINKS_PER_SECOND = 1.5;
-const EMERGENCY_FLASHES_PER_SECOND = 2.5;
 const TELEPORT_DISTANCE_METRES = 25;
 const CULLING_MARGIN_METRES = 12;
 const ASPHALT_SURFACE_HEIGHT = ROAD_HEIGHTS.asphalt;
@@ -38,8 +37,8 @@ const ASPHALT_SURFACE_HEIGHT = ROAD_HEIGHTS.asphalt;
 const PAINT_COLOURS = [0xf2f2f0, 0xf2f2f0, 0xb8bcc2, 0x8d9299, 0x2a2c30, 0x1f2f4f, 0x8c1c1c, 0x2f4a36, 0xc9b99a, 0x2f6db5, 0x6d6f73];
 const CLOTHING_COLOURS = [0x2f5d8a, 0x9b3d3d, 0x3d7a4f, 0xd8c7a3, 0x4b4b52, 0xe0e0dc, 0x7a4f8c, 0xc98a2e, 0x24334a];
 
-const VEHICLE_LAMP_ON = [0xff2a1a, 0xffa31a, 0xffa31a, 0xfff6dc, 0xff2626, 0x2f74ff];
-const VEHICLE_LAMP_OFF = [0x5a1410, 0x6a4a1c, 0x6a4a1c, 0xc9c6bd, 0x5a1a1a, 0x1a2a5a];
+const VEHICLE_LAMP_ON = [0xff2a1a, 0xffa31a, 0xffa31a, 0xfff6dc];
+const VEHICLE_LAMP_OFF = [0x5a1410, 0x6a4a1c, 0x6a4a1c, 0xc9c6bd];
 const SIGNAL_LAMP_ON = [0xff2d1f, 0xffb020, 0x37e07a, 0xff3d2e, 0xf4f4f0];
 const SIGNAL_LAMP_OFF = [0x3a1512, 0x3a2c12, 0x123a22, 0x3a1512, 0x2a2c2e];
 
@@ -99,7 +98,7 @@ function lampMaterial(onColours: number[], offColours: number[], roleState: stri
   return material;
 }
 
-const VEHICLE_ROLE_STATE = "role == 0 ? lampState.x : role == 1 || role == 4 ? lampState.y : role == 2 || role == 5 ? lampState.z : lampState.w";
+const VEHICLE_ROLE_STATE = "role == 0 ? lampState.x : role == 1 ? lampState.y : role == 2 ? lampState.z : lampState.w";
 const SIGNAL_ROLE_STATE = "role == 0 ? lampState.x : role == 1 ? lampState.y : role == 2 ? lampState.z : role == 3 ? 1.0 - lampState.w : lampState.w";
 
 interface InstancedLayer {
@@ -139,7 +138,7 @@ export interface VisibleBounds {
   maxZ: number;
 }
 
-type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "braking" | "indicator" | "x" | "z" | "headingX" | "headingZ" | "previousX" | "previousZ" | "previousHeadingX" | "previousHeadingZ"> & { state: string; elevation?: number; previousElevation?: number; emergency?: boolean };
+type RenderableVehicle = Pick<Vehicle, "kind" | "colourSeed" | "opacity" | "braking" | "indicator" | "x" | "z" | "headingX" | "headingZ" | "previousX" | "previousZ" | "previousHeadingX" | "previousHeadingZ"> & { state: string; elevation?: number; previousElevation?: number };
 
 export class TrafficRenderer {
   private readonly bodies = new Map<VehicleKind, InstancedLayer>();
@@ -212,7 +211,6 @@ export class TrafficRenderer {
   private updateVehicles(groups: ReadonlyArray<readonly RenderableVehicle[]>, lifts: ReadonlyArray<((x: number, z: number) => number) | null>, interpolation: number, realTimeSeconds: number, visible: VisibleBounds): void {
     const counts = new Map<VehicleKind, number>(VEHICLE_KINDS.map((kind) => [kind, 0]));
     const blinkOn = (realTimeSeconds * INDICATOR_BLINKS_PER_SECOND) % 1 < 0.5 ? 1 : 0;
-    const fastBlink = Math.floor(realTimeSeconds * EMERGENCY_FLASHES_PER_SECOND * 2) % 2;
     for (const [groupIndex, vehicles] of groups.entries()) for (const vehicle of vehicles) {
       const lift = lifts[groupIndex];
       if (vehicle.x < visible.minX - CULLING_MARGIN_METRES || vehicle.x > visible.maxX + CULLING_MARGIN_METRES || vehicle.z < visible.minZ - CULLING_MARGIN_METRES || vehicle.z > visible.maxZ + CULLING_MARGIN_METRES) continue;
@@ -232,8 +230,7 @@ export class TrafficRenderer {
       body.opacity.setX(index, vehicle.opacity);
       lamp.opacity.setX(index, vehicle.opacity);
       const braking = vehicle.braking && vehicle.state !== "parked" ? 1 : 0;
-      if (vehicle.emergency) lamp.lampState!.setXYZW(index, braking, fastBlink, 1 - fastBlink, 0);
-      else lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 || vehicle.indicator === 2 ? blinkOn : 0, vehicle.indicator === 1 || vehicle.indicator === 2 ? blinkOn : 0, 0);
+      lamp.lampState!.setXYZW(index, braking, vehicle.indicator === -1 || vehicle.indicator === 2 ? blinkOn : 0, vehicle.indicator === 1 || vehicle.indicator === 2 ? blinkOn : 0, 0);
     }
     for (const kind of VEHICLE_KINDS) {
       const count = counts.get(kind)!;
