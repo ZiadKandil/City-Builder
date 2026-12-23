@@ -18,32 +18,46 @@ export interface ZoneFillWorld extends PlacementWorld {
 interface GrowthChoice {
   typeId: string;
   weight: number;
-  minimumPopulation: number;
 }
 
 const ZONE_BUILDINGS: Record<ZoneKind, GrowthChoice[]> = {
   homes: [
-    { typeId: "house", weight: 5, minimumPopulation: 0 },
-    { typeId: "townhouses", weight: 3, minimumPopulation: 0 },
-    { typeId: "apartment-building", weight: 2, minimumPopulation: 300 },
-    { typeId: "apartment-tower", weight: 1, minimumPopulation: 2500 },
-    { typeId: "residential-skyscraper", weight: 0.4, minimumPopulation: 9000 },
+    { typeId: "house", weight: 4 },
+    { typeId: "townhouses", weight: 3 },
+    { typeId: "villa", weight: 1 },
+    { typeId: "apartment-building", weight: 2.2 },
+    { typeId: "apartment-tower", weight: 1.4 },
+    { typeId: "residential-skyscraper", weight: 0.7 },
+    { typeId: "gated-compound", weight: 0.15 },
   ],
   shops: [
-    { typeId: "corner-shops", weight: 5, minimumPopulation: 0 },
-    { typeId: "supermarket", weight: 1.5, minimumPopulation: 400 },
-    { typeId: "office-block", weight: 1.5, minimumPopulation: 1200 },
-    { typeId: "bank", weight: 0.4, minimumPopulation: 2500 },
-    { typeId: "office-skyscraper", weight: 0.3, minimumPopulation: 12000 },
+    { typeId: "corner-shops", weight: 3 },
+    { typeId: "cafe", weight: 2 },
+    { typeId: "bakery", weight: 1.6 },
+    { typeId: "restaurant", weight: 1.6 },
+    { typeId: "bank", weight: 0.9 },
+    { typeId: "supermarket", weight: 1.3 },
+    { typeId: "office-block", weight: 1.5 },
+    { typeId: "office-skyscraper", weight: 0.6 },
+    { typeId: "tech-park", weight: 0.5 },
+    { typeId: "shopping-mall", weight: 0.3 },
   ],
   industry: [
-    { typeId: "workshop", weight: 4, minimumPopulation: 0 },
-    { typeId: "warehouse", weight: 3, minimumPopulation: 0 },
-    { typeId: "factory", weight: 1.5, minimumPopulation: 600 },
-    { typeId: "logistics-depot", weight: 1, minimumPopulation: 1500 },
-    { typeId: "food-processing", weight: 0.6, minimumPopulation: 3000 },
+    { typeId: "workshop", weight: 3 },
+    { typeId: "warehouse", weight: 2.5 },
+    { typeId: "recycling-centre", weight: 1 },
+    { typeId: "factory", weight: 1.6 },
+    { typeId: "logistics-depot", weight: 1.3 },
+    { typeId: "food-processing", weight: 0.9 },
+    { typeId: "chemical-plant", weight: 0.5 },
+    { typeId: "steel-mill", weight: 0.4 },
+    { typeId: "car-plant", weight: 0.3 },
   ],
 };
+
+export function zoneBuildingTypes(zone: ZoneKind): string[] {
+  return ZONE_BUILDINGS[zone].map((choice) => choice.typeId);
+}
 
 const NEWCOMERS_BASE = 80;
 const NEWCOMER_SHARE_OF_POPULATION = 0.04;
@@ -77,25 +91,11 @@ function clampDemand(value: number): number {
   return Math.max(-1, Math.min(1, value));
 }
 
-function pickType(zone: ZoneKind, population: number, roll: number): string[] {
-  const options = ZONE_BUILDINGS[zone].filter((choice) => population >= choice.minimumPopulation);
-  const total = options.reduce((sum, choice) => sum + choice.weight, 0);
-  let remaining = roll * total;
-  let first = options[0];
-  for (const choice of options) {
-    remaining -= choice.weight;
-    if (remaining <= 0) {
-      first = choice;
-      break;
-    }
-  }
-  const smaller = options.filter((choice) => choice !== first).sort((a, b) => footprintArea(a.typeId) - footprintArea(b.typeId));
-  return [first.typeId, ...smaller.map((choice) => choice.typeId)];
-}
-
-function footprintArea(typeId: string): number {
-  const footprint = definitionOf(typeId).footprintTiles ?? { width: 1, depth: 1 };
-  return footprint.width * footprint.depth;
+function typesByNeed(zone: ZoneKind, used: ReadonlyMap<string, number>, tile: { x: number; z: number }, seed: number): string[] {
+  return ZONE_BUILDINGS[zone]
+    .map((choice, index) => ({ typeId: choice.typeId, score: ((used.get(choice.typeId) ?? 0) + 1) / choice.weight + hashToUnit(seed + 919 + index, tile.x, tile.z) * 0.6 }))
+    .sort((a, b) => a.score - b.score)
+    .map((choice) => choice.typeId);
 }
 
 class PlannedBuildings implements BuildingView {
@@ -127,25 +127,26 @@ class PlannedBuildings implements BuildingView {
   }
 }
 
-export function planZoneBuildings(world: ZoneFillWorld, zone: ZoneKind, tiles: ReadonlyArray<{ x: number; z: number }>, population: number, firstId: number, elapsedMinutes: number, seed: number): Building[] {
+export function planZoneBuildings(world: ZoneFillWorld, zone: ZoneKind, tiles: ReadonlyArray<{ x: number; z: number }>, firstId: number, elapsedMinutes: number, seed: number): Building[] {
   const buildings = new PlannedBuildings(world.buildings);
   const planningWorld: ZoneFillWorld = { ...world, buildings };
   const ordered = [...tiles].sort((a, b) => a.z - b.z || a.x - b.x);
+  const used = new Map<string, number>();
   let nextId = firstId;
   for (const tile of ordered) {
     if (buildings.list().length >= MOST_BUILDINGS_PER_ZONING) break;
     if (buildings.atTile(tile.x, tile.z) || world.zoneAt(tile.x, tile.z) !== zone) continue;
-    const roll = hashToUnit(seed + 917, tile.x, tile.z);
-    const building = buildAt(planningWorld, zone, tile, population, roll, nextId, elapsedMinutes);
+    const building = buildAt(planningWorld, zone, tile, typesByNeed(zone, used, tile, seed), nextId, elapsedMinutes, hashToUnit(seed + 917, tile.x, tile.z));
     if (!building) continue;
     buildings.add(building);
+    used.set(building.typeId, (used.get(building.typeId) ?? 0) + 1);
     nextId++;
   }
   return buildings.list();
 }
 
-function buildAt(world: ZoneFillWorld, zone: ZoneKind, tile: { x: number; z: number }, population: number, roll: number, id: number, elapsedMinutes: number): Building | null {
-  for (const typeId of pickType(zone, population, roll)) {
+function buildAt(world: ZoneFillWorld, zone: ZoneKind, tile: { x: number; z: number }, typeIds: string[], id: number, elapsedMinutes: number, roll: number): Building | null {
+  for (const typeId of typeIds) {
     const proposal = proposeBuilding(world, { typeId, anchor: tile, facing: null, existing: null, newId: id, elapsedMinutes, variant: Math.floor(roll * 997) });
     if (!proposal.valid) continue;
     const building: Building = { ...proposal.building, grown: true };

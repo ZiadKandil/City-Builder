@@ -109,6 +109,17 @@ describe("zoning builds right away", () => {
     for (const building of all) expect(simulation.land.zoneAt(building.x, building.z)).toBeDefined();
   });
 
+  it("fills a zone with a mix of that zone's buildings, not one type", () => {
+    const simulation = streets();
+    const homes = zone(simulation, "zone-homes", [1, 1], [15, 7]);
+    const homeTypes = new Set(homes.buildings!.map((building) => building.typeId));
+    expect(homeTypes.size).toBeGreaterThanOrEqual(4);
+    const industry = zone(simulation, "zone-industry", [1, 9], [15, 19]);
+    const industryTypes = new Set(industry.buildings!.map((building) => building.typeId));
+    expect(industryTypes.size).toBeGreaterThanOrEqual(4);
+    for (const building of homes.buildings!) expect(["house", "townhouses", "villa", "apartment-building", "apartment-tower", "residential-skyscraper", "gated-compound"]).toContain(building.typeId);
+  });
+
   it("does not add buildings by itself as time passes", () => {
     const simulation = streets();
     for (const [typeId, anchor] of UTILITIES_LAYOUT) expect(placeFinished(simulation, typeId, anchor)).not.toBeNull();

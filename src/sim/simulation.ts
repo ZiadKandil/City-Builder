@@ -270,7 +270,7 @@ export class Simulation {
   }
 
   planZoneFill(zone: ZoneKind, tiles: ReadonlyArray<{ x: number; z: number }>, zoneAfter: (x: number, z: number) => ZoneKind | undefined): Building[] {
-    return planZoneBuildings({ roads: this.roads, buildings: this.buildings, rails: this.rails, zoneAt: zoneAfter }, zone, tiles, this.world.statistics.population, this.buildings.nextId(), this.world.elapsedGameMinutes, this.world.seed);
+    return planZoneBuildings({ roads: this.roads, buildings: this.buildings, rails: this.rails, zoneAt: zoneAfter }, zone, tiles, this.buildings.nextId(), this.world.elapsedGameMinutes, this.world.seed);
   }
 
   refreshLife(hours: number): void {
